@@ -68,7 +68,8 @@ powershell -ExecutionPolicy Bypass -File tools\verify-task.ps1 -Task T247 -Workt
   verify worktree after the checks and before the stop, so on this run's emulator when it booted; `-ScenarioTimeout`
   (1800 s) its ceiling. Its environment: `VERIFY_SERIAL` and `VERIFY_PORT` (only when this run booted: a run with no
   boot, or a sweep that boots and stops its own emulator, has none), `VERIFY_OUT` (`<Out>\scenario`, for its PNGs,
-  which join the screenshots), `VERIFY_WT`, `VERIFY_TASK`. Its output is quoted in `judge-input.md`; a non-zero exit
+  which join the screenshots), `VERIFY_WT`, `VERIFY_TASK`. For a step of `tools/areas-part.py` the file is
+  `tools\areas-scenario.ps1` (T621), with `AREAS_STEPS` set in the calling shell. Its output is quoted in `judge-input.md`; a non-zero exit
   fails the step.
 - `-Mapped` and `-SweepParts <parts>` (T401): the sweep parts the branch's files reach, by `tools/sweep-parts.py`,
   beside the brief's named parts, run by `tools\sweep.ps1 -Only` on the brief's emulator (below, The parts a change

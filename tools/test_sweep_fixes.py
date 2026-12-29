@@ -493,7 +493,7 @@ class AreasPart(unittest.TestCase):  # T610 (2) and (3)
             self.src = f.read()
 
     def test_server_of_its_own_cut_off_from_the_map_host(self):
-        [s] = ps_functions(["Get-AreasServer"], [{"fn": "Get-AreasServer", "args": [8988, "O/out", "O/sweep"]}])
+        [s] = ps_functions(["Get-AreasServer"], [{"fn": "Get-AreasServer", "args": [8988, "O/out", "O/sweep", "O/out/areas-cache"]}])
         self.assertEqual(s["argv"][:4], ["serve", "--live", "--port", "8988"])
         self.assertNotIn("--no-build-graphs", s["argv"], "such a server never says that a map's pieces are complete")
         self.assertTrue(s["argv"][s["argv"].index("--osm") + 1].endswith("rainier-outdoors.pmtiles"))
@@ -507,7 +507,28 @@ class AreasPart(unittest.TestCase):  # T610 (2) and (3)
         self.assertEqual(hosts, head.split("|"), "as the head of areas-part.py says")
         self.assertFalse([h for h in hosts if "openfreemap" in h])
         self.assertNotEqual(s["env"]["DYSTOPO_SYNC_DB"], "")
+        self.assertEqual(s["env"]["DYSTOPO_TILE_CACHE"], "O/out/areas-cache", "T621: not the shared one")
         self.assertEqual(s["phone"], "http://10.0.2.2:8988")
+
+    def test_a_set_that_is_absent_is_refused_with_the_command(self):  # T621
+        with tempfile.TemporaryDirectory(prefix="t621-") as d:
+            [a, b] = ps_functions(["Find-AreasCache"], [{"fn": "Find-AreasCache", "args": [[f"{d}/a", f"{d}/b"]]}, {"fn": "Find-AreasCache", "args": [[f"{d}/b", f"{d}/a"]]}])
+            self.assertEqual([os.path.normpath(x) for x in (a, b)], [os.path.normpath(f"{d}/{x}/areas-cache") for x in "ab"])
+            os.makedirs(f"{d}/b/areas-cache/openfreemap")
+            with open(f"{d}/b/areas-cache/openfreemap/planet.json", "w", encoding="utf-8") as f:
+                f.write("{}")
+            [a] = ps_functions(["Find-AreasCache"], [{"fn": "Find-AreasCache", "args": [[f"{d}/a", f"{d}/b"]]}])
+            self.assertEqual(os.path.normpath(a), os.path.normpath(f"{d}/b/areas-cache"))
+        body = self.src[self.src.index("function Assert-AreasCache"):self.src.index("function Get-AreasServer")]
+        self.assertIn("tools/areas-cache.py check --dir $dir", body)
+        self.assertIn('throw "refused: $($set.why)"', body)
+
+    def test_the_scenario_starts_the_sweeps_server(self):  # T621
+        with open(os.path.join(here, "areas-scenario.ps1"), encoding="utf-8") as f:
+            text = f.read()
+        for name in ("Get-AreasServer", "Find-AreasCache", "Assert-AreasCache", "Find-PiecesState", "Wait-MapPieces"):
+            self.assertIn(f"'{name}'", text)
+            self.assertIn(f"function {name}(", self.src)
 
     def test_dry_run_names_the_second_server_and_the_ceiling(self):
         f = FakeRepo()
@@ -543,6 +564,7 @@ class AreasPart(unittest.TestCase):  # T610 (2) and (3)
     def test_part_refuses_an_install_that_is_not_of_this_commit(self):
         start = self.src[self.src.index("function Start-AreasServer"):self.src.index("$null = Part 'areas' {")]
         self.assertLess(start.index('if (-not $script:devtoolBuilt) { throw "refused: '), start.index("Start-Server 'areas-server'"))
+        self.assertLess(start.index("Assert-AreasCache $py $areasCache"), start.index("Start-Server 'areas-server'"), "T621")
         self.assertLess(start.index("Start-Server 'areas-server'"), start.index("/version"))
         self.assertLess(start.index("/version"), start.index("Wait-MapPieces"))
         part = self.src[self.src.index("$null = Part 'areas' {"):self.src.index("# end T571\n        Stop-Server 'device-server'")]

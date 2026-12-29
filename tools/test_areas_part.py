@@ -1012,18 +1012,25 @@ class RoutePieces(unittest.TestCase):
         self.assertIn("HTTP 502", part.ground_problems(at, ["W"], FakeServer(dem=(502, b"", "HTTP 502")))[0])
 
     def test_the_tiles_a_failed_download_lacked(self):  # T619: a new build of the public map, of which a server that is cut off holds less
-        at, box = "http://10.0.2.2:8816", (-121.60, 46.83, -121.55, 46.87)  # in block 332/721
-        self.assertEqual(part.unanswered(at, box, FakeServer()), "")
-        server = FakeServer(lacks={(9, 83, 180), (10, 166, 360), (14, 0, 0)}, flat={(13, 1328, 2884)})
+        at, needs = "http://10.0.2.2:8816", {"osm": ({(332, 721)}, 14), "dem": ({(332, 721)}, 13)}
+        self.assertEqual(part.unanswered(at, needs, fetch=FakeServer()), "")
+        server = FakeServer(lacks={(9, 83, 180), (10, 166, 360), (11, 333, 721), (14, 0, 0)}, flat={(13, 1328, 2884), (14, 2656, 5768)})
         refuses = lambda url: (500, b"", "HTTP 500 java.net.ConnectException") if "/osm/" in url else server(url)
-        said = part.unanswered(at, box, refuses)
-        self.assertIn("not the app: it does not give map tile 9/83/180: HTTP 500 java.net.ConnectException; map tile 10/166/360: HTTP 500", said)
-        self.assertIn("map is of 20260101_000000_pt", said)
-        self.assertNotIn("elevation", said, "a tile that is only not made yet is given")
-        self.assertIn("elevation tile 13/1328/2884: HTTP 502", part.unanswered(at, box, FakeServer(flat={(13, 1328, 2884)}, dem=(502, b"", "HTTP 502"))))
+        self.assertEqual(part.unanswered(at, needs, fetch=refuses),
+                         "the server also lacks, of what this area still needs, map tile 9/83/180: HTTP 500 java.net.ConnectException; map tile 10/166/360: HTTP 500 "
+                         "java.net.ConnectException; its public map is of 20260101_000000_pt", "not the neighbour's 11/333/721, nor an elevation tile that is only not made yet")
+        self.assertEqual(part.unanswered(at, needs, lambda kind, t: t[0] == 14, refuses), "", "T621: those are on the phone")
+        said = part.unanswered(at, needs, fetch=FakeServer(flat={(13, 1328, 2884), (14, 2656, 5768)}, dem=(502, b"", "HTTP 502")))
+        self.assertIn("elevation tile 13/1328/2884: HTTP 502; its", said, "T621: z14 is deeper than the area goes")
         many = FakeServer(lacks={(14, x, 5770) for x in range(2656, 2664)})
-        self.assertEqual(part.unanswered(at, box, lambda url: (500, b"", None) if "/osm/" in url else many(url)).count("map tile"), 6)
-        self.assertIn("could not be asked: GET /live/sources: HTTP 404", part.unanswered(at, box, lambda url: (404, b"", "HTTP 404")))
+        self.assertEqual(part.unanswered(at, needs, fetch=lambda url: (500, b"", None) if "/osm/" in url else many(url)).count("map tile"), 6)
+        self.assertIn("could not be asked: GET /live/sources: HTTP 404", part.unanswered(at, needs, fetch=lambda url: (404, b"", "HTTP 404")))
+
+    def test_what_an_area_needs(self):  # T621
+        tiles = {"11": [[721, 332, 332]], "14": [[5768, 2656, 2671], [5776, 2656, 2657]]}
+        self.assertEqual(part.needs_of({"items": [{"kind": "tiles", "route": "osm", "tiles": tiles}, {"kind": "graph"}, {"kind": "tiles", "route": "dem", "tiles": {"13": [[2884, 1328, 1328]]}}]}),
+                         {"osm": ({(332, 721), (333, 721), (332, 722)}, 14), "dem": ({(332, 721)}, 13)})
+        self.assertEqual(part.needs_of({}), {})
 
     def test_which_circles_the_ground_is_asked_for(self):  # T578c
         rainier = {"pack": "rainier", "off": True, "bounds": [-121.95, 46.68, -121.45, 46.98]}

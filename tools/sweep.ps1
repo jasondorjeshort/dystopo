@@ -852,17 +852,31 @@ if ($closingWhy -and $noDrive.Count -and (Want 'features')) {
 # T610: the server that the part areas has to itself, on -BasePort+8. The phone's vector tiles must come from what this PC holds,
 # never from the public map host, so every host is behind a proxy that nobody answers but the elevation sources' (the head of
 # tools/areas-part.py). With its graph pass on (no --no-build-graphs): only a server that has made its map's routes says that the
-# map's pieces are complete, which the step server-pieces needs. Its sync database is its own.
+# map's pieces are complete, which the step server-pieces needs. Its sync database is its own. T621: and so is its tile cache, which
+# holds one version of the public map ([cacheDir], tools/areas-cache.py): the shared one goes on to a new version every week and then
+# holds next to nothing of it. tools/areas-scenario.ps1 reads these functions and Wait-MapPieces out of this file.
 $areasPort = $BasePort + 8
-function Get-AreasServer([int]$port, [string]$packDir, [string]$outDir) {
+function Find-AreasCache([string[]]$dirs) { # the first folder of [dirs] with a set in it, else where make puts one
+    foreach ($d in $dirs) { $c = Join-Path $d 'areas-cache'; if (Test-Path (Join-Path $c 'openfreemap\planet.json')) { return $c } }
+    Join-Path $dirs[0] 'areas-cache'
+}
+function Assert-AreasCache([string]$python, [string]$dir) { # refuses in areas-cache.py's words, which name the command to run
+    $said = & $python -I tools/areas-cache.py check --dir $dir
+    $set = try { "$said" | ConvertFrom-Json } catch { $null }
+    if (-not $set) { throw "refused: tools/areas-cache.py check said nothing about $dir" }
+    if (-not $set.ok) { throw "refused: $($set.why)" }
+}
+function Get-AreasServer([int]$port, [string]$packDir, [string]$outDir, [string]$cacheDir) {
     $dead = (@('https', 'http') | ForEach-Object { "-D$_.proxyHost=127.0.0.1 -D$_.proxyPort=9" }) -join ' '
     [ordered]@{ name = 'areas-server'; port = $port; phone = "http://10.0.2.2:$port"
         argv = @('serve', '--live', '--port', "$port", '--dem', (Join-Path $packDir 'rainier-dem.pmtiles'), '--osm', (Join-Path $packDir 'rainier-outdoors.pmtiles'))
         env = @{ DEVTOOL_OPTS = $dead + ' "-Dhttp.nonProxyHosts=localhost|127.*|prd-tnm.s3.amazonaws.com|tnmaccess.nationalmap.gov|copernicus-dem-30m.s3.amazonaws.com"'
-            DYSTOPO_SYNC_DB = (Join-Path $outDir 'areas-server.db') } }
+            DYSTOPO_SYNC_DB = (Join-Path $outDir 'areas-server.db')
+            DYSTOPO_TILE_CACHE = $cacheDir } }
 }
+$areasCache = Find-AreasCache (@($localOut, $DataDir) + $extraDirs)
 if ($DryRun) {
-    $as = Get-AreasServer $areasPort $localOut $Out
+    $as = Get-AreasServer $areasPort $localOut $Out $areasCache
     [ordered]@{ dryRun = $true; out = $Out; closing = [bool]$closingWhy; closingWhy = $closingWhy; data = $dataPlan
         driveFixtureMissing = $noDrive; refused = $(if ($refusal) { $refusal } else { $null })
         servers = @([ordered]@{ name = $as.name; port = $as.port; run = [bool]($DeviceServer -eq 'live' -and (Want 'areas')); command = "devtool.bat $($as.argv -join ' ')"; env = $as.env }) # T610
@@ -2282,7 +2296,8 @@ try {
         function Start-AreasServer {
             # An older install answers no /route/piece, and its figures would be another commit's.
             if (-not $script:devtoolBuilt) { throw "refused: devtool was not built from the swept commit $($meta.commit) (devtool-install.err.log), and an older install is not used" }
-            $as = Get-AreasServer $areasPort $localOut $Out
+            Assert-AreasCache $py $areasCache # T621
+            $as = Get-AreasServer $areasPort $localOut $Out $areasCache
             Start-Server 'areas-server' $devtool $as.argv $as.port '/stats' 180 $as.env
             # Asked once, it knows from its own copy which build of the vector map it holds; until then it reports every tile as lacking.
             $held = try { "$(((Invoke-WebRequest -UseBasicParsing -TimeoutSec 60 "http://127.0.0.1:$($as.port)/version").Content | ConvertFrom-Json).osm)" } catch { '' }
