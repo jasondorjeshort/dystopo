@@ -404,6 +404,30 @@ def alone(b, what, r, o, base):
     return bad
 
 
+def replaced(o):
+    """Problems, unless A's blocks took the place of B's own, layer by layer; [o]'s counts are of the tiles in the blocks of B's own area alone."""
+    bad = [] if o.get("older") else ["none of B's own blocks was made older, so nothing says that A's were the better ones"]
+    for layer in ("osm", "dem"):
+        first, then = (o[k]["blocks"][layer]["versions"] for k in ("own alone", "with the received one"))
+        ours = {k.split("@")[0] for k in first if "/" in k}  # an opened file's has no source before a slash
+        had = sum(n for k, n in first.items() if k.split("@")[0] in ours)
+        left = sum(n for k, n in then.items() if k.split("@")[0] in ours)
+        came = sum(n for k, n in then.items() if k.startswith("phone-"))
+        if not had or left * 2 > had or came * 2 < had:
+            bad.append(f"{layer}: B's own area had {had} tiles in blocks of its own, and beside the received one {left}, with {came} in A's: not replaced")
+    return bad
+
+
+def fetched_little(o):
+    """Problems, unless B's download over the received area left A's blocks there and fetched far fewer than that download does alone ([o] "older": all its blocks)."""
+    def files(origin, layer=None):
+        return sum(s["files"] for s in o["setsAfterDownload"] if s["origin"] == origin and layer in (None, s["layer"]))
+    bad = [f"{layer}: none of A's blocks is left after B's download over them" for layer in ("osm", "dem") if not files("peer", layer)]
+    if files("source") * 2 >= (o.get("older") or 0):
+        bad.append(f"B's download over the received area left {files('source')} blocks of the source, and {o.get('older')} where it was alone: not fewer than half")
+    return bad
+
+
 def beside_own(a, b, link, server, r):
     """An area of B's own over a part of A's: what it counts as here it can read, whoever brought it and whatever is removed since."""
     o = r["own"] = {}
@@ -423,6 +447,7 @@ def beside_own(a, b, link, server, r):
     if o["get"]["state"] != "done" or not o["get"]["whole"] or not o["get"]["written"]:
         bad.append(f"beside B's own area the transfer ended {o['get']}")
     bad += alone(b, "with the received one", r, o, base)
+    bad += replaced(o)
     remove(b, NAME)
     bad += alone(b, "the received one removed", r, o, base)
 
@@ -433,6 +458,7 @@ def beside_own(a, b, link, server, r):
     source(b, server)
     download(b, OWN, UPHILL, OWN_RADIUS_M)
     o["setsAfterDownload"] = [{k: g.get(k) for k in ("origin", "layer", "files")} for g in b.ask("/blocks").get("sets") or []]
+    bad += fetched_little(o)
     bad += alone(b, "downloaded over the received one", r, o, base)
     remove(b, NAME)
     bad += alone(b, "downloaded over it and it removed", r, o, base)

@@ -178,6 +178,11 @@ object PeerTransfers {
      */
     private fun isReplacing(id: String) = replacesFile(id, MapFiles.files.all())
 
+    /** [r] once all of it is here: its size is what it takes (T619), [counted], and no longer what the other phone's list said; null: it could not be counted. Pure. */
+    internal fun finished(r: Areas.Record, counted: Long?): Areas.Record = r.copy(
+        state = "done", error = null, autoResume = null, cancelled = false, cursor = null, bytes = counted ?: r.bytes, estimateBytes = counted ?: r.estimateBytes,
+    )
+
     /** As the loop ends an area ([AreaLoop]). */
     private fun over(j: Job, end: PeerIntake.End) {
         val id = end.place?.id ?: return
@@ -186,9 +191,10 @@ object PeerTransfers {
         val r = Areas.get(id) ?: return
         val manifest = AreaDownload.localManifest(r.area, r.source).copy(id = id)
         Areas.saveManifest(ownSource()?.serverKey?.let { r.versions[it] }?.let { manifest.copy(versions = it) } ?: manifest)
-        val bytes = Areas.countBytes(r) ?: r.bytes
+        val counted = Areas.countBytes(r)
+        val bytes = counted ?: r.bytes
         if (end.whole) {
-            Areas.update(id) { it.copy(state = "done", error = null, autoResume = null, cancelled = false, cursor = null, bytes = bytes, estimateBytes = maxOf(it.estimateBytes, bytes)) }
+            Areas.update(id) { finished(it, counted) }
             Areas.markBlocks(id, looseLeft = false)
         } else {
             Areas.update(id) { if (it.isWhole) it.copy(bytes = bytes) else it.copy(state = "partial", bytes = bytes, error = if (end.reason == PeerIntake.Reason.DONE) NOT_ALL else NOT_FINISHED) }

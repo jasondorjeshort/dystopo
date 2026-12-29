@@ -256,7 +256,7 @@ class PeerBlocksHostTest {
     }
 
     @Test
-    fun anOlderVersionOfTheSameSourceReplacesNothing() {
+    fun anOlderVersionOfTheSameSourceReplacesOnlyWhatIsLessDeep() {
         val p = Phone()
         p.download(mine)
         val before = p.store.all().associateBy { it.key }
@@ -293,6 +293,14 @@ class PeerBlocksHostTest {
             p.remove(theirs)
             p.wholeAndReadable(mine, "$what, $server: the second alone")
         }
+    }
+
+    /** T619's rule for a finished area: its size is what it takes, whatever the other phone's list said. */
+    @Test
+    fun aFinishedAreasSizeIsWhatItTakes() {
+        val r = record(theirs, home, v1).copy(state = "partial", error = PeerTransfers.NOT_FINISHED, estimateBytes = 500L)
+        for (counted in listOf(400L, 600L)) PeerTransfers.finished(r, counted).let { assertEquals(listOf<Any?>("done", null, counted, counted), listOf(it.state, it.error, it.bytes, it.estimateBytes)) }
+        assertEquals(500L, PeerTransfers.finished(r, null).estimateBytes)
     }
 
     // 6.
