@@ -1,6 +1,8 @@
 package io.github.jasondorjeshort.dystopo.app.areas
 
+import io.github.jasondorjeshort.dystopo.app.blocks.BlockGather
 import io.github.jasondorjeshort.dystopo.app.blocks.MoveCounts
+import io.github.jasondorjeshort.dystopo.app.online.Fetch
 import io.github.jasondorjeshort.dystopo.app.routing.AreaRouting
 import io.github.jasondorjeshort.dystopo.app.routing.MarkLook
 import io.github.jasondorjeshort.dystopo.areas.AreaAsk
@@ -8,6 +10,8 @@ import io.github.jasondorjeshort.dystopo.areas.AreaLimit
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
 import io.github.jasondorjeshort.dystopo.areas.Ask
+import io.github.jasondorjeshort.dystopo.areas.BlockKey
+import io.github.jasondorjeshort.dystopo.areas.BlockLayer
 import io.github.jasondorjeshort.dystopo.areas.BlockSet
 import io.github.jasondorjeshort.dystopo.areas.Want
 import java.io.File
@@ -301,6 +305,47 @@ internal class LoopRecordsTest {
         }
     }
 
+    /** T619: the budget was found used up at the last tiles, whose blocks were saved all the same: nothing is left, so the area is finished and says nothing of the budget. */
+    @Test
+    fun aWholeAreaIsFinishedThoughTheBudgetEndedItsPass() {
+        for (start in listOf(rec("pending"), rec("partial", 10 * mb), rec("done", 10 * mb).copy(raise = raise))) {
+            val p = phone(start)
+            p.app.budgetMb = 50
+            p.app.held = LoopApp.Held(52 * mb, 7, 7)
+            val r = p.pass(Reconciler.Reason.BUDGET, left = 0, tap = true, fetched = 7)!!
+            assertEquals(listOf<Any?>("done", null, null, null, 52 * mb, 52 * mb), listOf(r.state, r.error, r.autoResume, r.raise, r.bytes, r.estimateBytes))
+            assertTrue(r.isWhole)
+            assertNull(p.asks.of("a"))
+        }
+        assertEquals("partial", phone(rec("partial")).pass(Reconciler.Reason.BUDGET, left = 0, back = 1, tap = true)!!.state, "a block failed three times")
+    }
+
+    /** T619: each answer of the source is counted, then the size, then the budget: used up, the pass over that area is stopped, once a second at most. */
+    @Test
+    fun anAnswerOfTheSourceSetsTheBudgetOff() {
+        val p = phone(rec("pending"))
+        p.app.budgetMb = 50
+        val stopped = ArrayList<String>()
+        val progress = LoopProgress({ null }) { p.clock }
+        val tile = BlockGather.Tile(BlockKey(BlockLayer.MAP, 11, 331, 721), "home/osm", 12, 662, 1442)
+        assertTrue(p.loop.began(p.area(), p.asks.tap("a")))
+        val j = progress.begin(p.book.one(), "home", auto = false, trigger = "user")
+        fun answer(job: AreaDownload.Job? = j) = heard(job, tile, Fetch.Hit(ByteArray(100), cached = false), progress, p.loop, stopped::add)
+        p.app.came = 40 * mb
+        p.clock += 3_000
+        answer()
+        assertEquals(700L, p.book.one().bytes, "the row's size")
+        p.app.came = 60 * mb
+        answer()
+        assertEquals(emptyList(), stopped, "looked at just now")
+        p.clock += 1_000
+        answer(null)
+        assertEquals(emptyList(), stopped, "no pass is under way")
+        answer()
+        assertEquals(listOf("a"), stopped)
+        assertEquals(3, j.fetched.get())
+    }
+
     /** T619, T413: an Update holds the old and the new for a while; what the app fetches by itself was never let past the budget by a tap. */
     @Test
     fun anUpdateMayPassTheBudget() {
@@ -335,7 +380,7 @@ internal class LoopRecordsTest {
     @Test
     fun anUpdateCutShortLeavesTheAreaDone() {
         for (end in Reconciler.Reason.entries) for (left in listOf(3, 0)) {
-            if (end == Reconciler.Reason.DONE && left == 0) continue
+            if (left == 0 && (end == Reconciler.Reason.DONE || end == Reconciler.Reason.BUDGET)) continue // it is whole
             val r = phone(rec()).pass(end, left = left, tap = true, fetched = 2, why = "why")!!
             assertEquals("done", r.state, "$end")
             assertEquals("v0", r.versions["home"]!!["osm"], "$end")
@@ -622,7 +667,7 @@ internal class LoopRecordsTest {
             val p = phone(rec(state))
             p.pass(end, left = left, tap = tap, fetched = 1)
             assertEquals(0, p.app.countedUnderLock, "$state, tap $tap, $end, left $left")
-            if (state == "done" && !tap && (end != Reconciler.Reason.DONE || left > 0)) assertEquals(0, p.app.counted, "what is not written is not counted: $end")
+            if (state == "done" && !tap && (left > 0 || end != Reconciler.Reason.DONE && end != Reconciler.Reason.BUDGET)) assertEquals(0, p.app.counted, "what is not written is not counted: $end")
         }
     }
 

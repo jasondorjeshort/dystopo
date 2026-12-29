@@ -88,6 +88,7 @@ Amended 2026-12-26 (T573a), as built:
 - A cancel holds until a tap, for an Update too; a new area over the budget stays on the list and starts once the budget is raised.
 - Amended 2026-12-29 (T619): what a pass adds is reckoned from the size of the area's own tiles once it holds enough of them, and the ground beyond may
   be steeper. So the budget is looked at while a download runs too, by the bytes that came: used up, the pass ends and keeps what came.
+  It goes past the budget by what comes in a second and by the blocks under way, which are still saved; an area that this leaves whole is finished.
 - What is drawn from elevation (contours, shade, cliff sides) is stored under the names of the tiles it was made from: a tile's checksum in a block, its
   size as a loose tile. A loose tile that moves into a block with the same bytes so changes its name once, and what lies over it is made once more at its
   first ask after the move. The other way, a checksum for each loose tile, would read all of them at every look.

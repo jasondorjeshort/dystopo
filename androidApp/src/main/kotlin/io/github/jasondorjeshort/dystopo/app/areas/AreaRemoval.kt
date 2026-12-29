@@ -273,7 +273,11 @@ fun Areas.countBytes(r: Record): Long? = runCatching {
  * T615, T619: the size of all of [r], of which [held] bytes ([countBytes]) are on the phone: those and what its blocks still lack
  * ([AreaStanding.bytesLeft]), so a finished area's is what it takes. Looks at every block: not for a thread that draws.
  */
-internal fun Areas.plannedBytes(r: Record, held: Long): Long = held + (runCatching { AreaLoop.standing(r) }.onFailure { Log.w(TAG, "the plan of ${r.name} without what it lacks", it) }.getOrNull()?.bytesLeft ?: 0L)
+internal fun Areas.plannedBytes(r: Record, held: Long): Long =
+    plannedBytes(held, runCatching { AreaLoop.standing(r) }.onFailure { Log.w(TAG, "the plan of ${r.name} without what it lacks", it) }.getOrNull())
+
+/** T619: [held] and what [s] says is still lacking; null: how it stands is not known. Pure. */
+internal fun plannedBytes(held: Long, s: AreaStanding?): Long = held + (s?.bytesLeft ?: 0L)
 
 // T421 (ADR 0075, "Every holding listed"): what the pins hold, by kind
 @Volatile private var tripMemo: Triple<AreaPins, Long, Long>? = null

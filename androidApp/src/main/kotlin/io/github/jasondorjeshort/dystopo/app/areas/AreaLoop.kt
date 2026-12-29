@@ -317,13 +317,7 @@ internal object AreaLoop {
             drop = { route, path -> Areas.cacheKeys(route, path, held = false).forEach(s.cache::remove) },
             coarse = { route, path, got -> direct && s.direct.dropCoarseCopy(f, route, path, got) }, deepest = deepest,
             around = { gather -> if (direct) s.direct.exempt(gather) else gather() },
-            told = { t, got ->
-                jobs.job?.let { j ->
-                    progress.told(j, t, got)
-                    records.size(j.id)
-                    if (records.overBudget(j.id)) loop.overBudget(j.id) // T619
-                }
-            },
+            told = { t, got -> heard(jobs.job, t, got, progress, records, stop = loop::overBudget) },
         )
         return source.also { made = Made(f, deepest, it) }
     }

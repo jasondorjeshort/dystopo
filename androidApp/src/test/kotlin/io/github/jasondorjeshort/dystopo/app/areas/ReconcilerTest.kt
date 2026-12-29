@@ -1456,6 +1456,30 @@ class ReconcilerTest {
         assertTrue(p.recs.single().done)
     }
 
+    /** T619: a pass that used the budget up ends, only the one over that area, and what came stays; at the last tile the area is whole all the same. */
+    @Test
+    fun aPassOverTheBudgetEndsAndKeepsWhatCame() {
+        val all = tilesOf(asked(a)).size
+        for ((at, whole) in listOf(20 to false, all - 1 to true)) {
+            val w = World()
+            val p = phone(w, a)
+            p.tap("a")
+            w.script = { n -> if (n == 5) p.loop.overBudget("b"); if (n == at) p.loop.overBudget("a") }
+            p.rest()
+            val end = p.ends.first()
+            assertEquals(listOf<Any?>(Reconciler.Reason.BUDGET, whole, whole, false), listOf(end.reason, end.whole, end.finished, end.looked), "at $at of $all")
+            assertTrue(p.store.all().isNotEmpty())
+            w.script = {}
+            p.tap("a")
+            p.rest()
+            p.assertMet("at $at")
+            assertTrue(w.requests.size < all + 85, "what came is not asked for again: ${w.requests.size} for $all")
+        }
+        val end = Reconciler.Ended(Reconciler.Reason.BUDGET, null, 0, 1, 7, 1, 0, false, null)
+        assertFalse(end.finished, "a block failed three times")
+        assertFalse(Reconciler.Ended(Reconciler.Reason.CANCELLED, null, 0, 0, 7, 0, 0, false, null).finished)
+    }
+
     /** A stop in the middle keeps the tap, and the next start asks for nothing twice. */
     @Test
     fun aPauseKeepsTheTap() {

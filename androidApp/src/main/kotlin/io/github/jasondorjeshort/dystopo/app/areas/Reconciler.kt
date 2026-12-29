@@ -241,6 +241,9 @@ internal class Reconciler(
         /** Nothing is needed any more of what the area reaches itself. */
         val whole: Boolean get() = left == 0 && heldBack == 0
 
+        /** T619: all of it came: also where the budget ended the pass at the last blocks under way, which were still saved. */
+        val finished: Boolean get() = whole && (reason == Reason.DONE || reason == Reason.BUDGET)
+
         /** Every block was looked at: what is missing now was asked for and did not come. */
         val looked: Boolean get() = reason == Reason.DONE && left != null && (!silent || left == 0)
     }

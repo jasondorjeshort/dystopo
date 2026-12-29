@@ -201,7 +201,8 @@ internal class LoopRecords(
 
     /**
      * T619: whether the pass over [id] has used the offline budget up though it was to fit: the ground it came to has larger tiles than the area had. The bytes on
-     * the phone say so, no estimate; asked at every tile, it looks once in [CHECK_MS]. So no more goes past the budget than comes in that time.
+     * the phone say so, no estimate; asked at every tile, it looks once in [CHECK_MS]. What goes past the budget is what comes in that time, and on top of it the blocks
+     * under way: their tiles are in memory and not counted yet, and those that came are still saved. A pass that this leaves whole is finished ([Reconciler.Ended.finished]).
      */
     fun overBudget(id: String): Boolean {
         val b = under[id]?.takeIf { it.grows } ?: return false
@@ -259,7 +260,7 @@ internal class LoopRecords(
         val b = under.remove(area.id)
         val moved = b == null || b.versionChanges != app.versionChanges()
         val ms = if (b == null || auto) 0L else (now() - b.at).coerceAtLeast(0L)
-        val whole = end.reason == Reconciler.Reason.DONE && end.whole
+        val whole = end.finished
         val lost = end.reason == Reconciler.Reason.GONE || end.reason == Reconciler.Reason.UNREADABLE
         // Counting a large area takes a while, and is done before anybody has to wait for the list.
         val size = if (lost || auto && !whole) null else record(area.id)?.let(app::held)

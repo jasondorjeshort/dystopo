@@ -2,6 +2,7 @@ package io.github.jasondorjeshort.dystopo.app.areas
 
 import io.github.jasondorjeshort.dystopo.app.blocks.BlockGather
 import io.github.jasondorjeshort.dystopo.app.blocks.BlockStore
+import io.github.jasondorjeshort.dystopo.app.blocks.MoveCounts
 import io.github.jasondorjeshort.dystopo.app.blocks.ext
 import io.github.jasondorjeshort.dystopo.app.online.BothStores
 import io.github.jasondorjeshort.dystopo.app.online.LooseTiles
@@ -262,12 +263,29 @@ class AreaStandingTest {
         assertEquals(left.sumOf { (k, d) -> BlockTiles.whole(k, d).count.toLong() }, s.mapLeft)
     }
 
+    /** T619: the count after a move: a finished area is as large as what the phone has; one that lacks blocks, those on top; one that cannot be counted is left. */
+    @Test
+    fun theCountAfterAMoveAddsWhatIsLacking() {
+        val r = list.single()
+        fun size() = MoveCounts.sizeOf(r, held = { blockBytes(store, wanted.of(it)) { _, _ -> true } }, planned = { x, held -> plannedBytes(held, standings.of(x)) })!!
+        var lost: BlockKey? = null
+        fill(r, without = { k -> lost == null && (!k.isTrunk).also { if (it) lost = k } })
+        val part = size()
+        val left = standings.of(r)!!.bytesLeft
+        assertTrue(left > 0 && part.bytes > 0)
+        assertEquals(part.bytes + left, part.planned)
+        fill(r)
+        size().let { assertEquals(it.bytes, it.planned); assertTrue(it.bytes > part.bytes) }
+        assertNull(MoveCounts.sizeOf(r, { null }, { _, _ -> error("nothing to plan") }))
+        assertEquals(5L, plannedBytes(5L, null), "how it stands is not known")
+    }
+
     /** T619: elevation goes by the area's own tiles too, from a hundred on; and what is newer at the source takes the place of what is here. */
     @Test
     fun theElevationLeftGoesByTheTilesThatCame() {
         val keys = (0 until 9).map { BlockKey(BlockLayer.ELEVATION, 13, 1330 + it, 2880) }
         fun tiles(key: BlockKey): Map<Int, BlockTile> = HashMap<Int, BlockTile>().also { out ->
-            BlockTiles.forEach(key, 15) { z, x, y -> BlockTiles.index(key, z, x, y).let { i -> out[i] = BlockTile(ByteArray(40_000).also { b -> b[0] = i.toByte() }, MapSchema.UNKNOWN) } }
+            BlockTiles.forEach(key, 15) { z, x, y -> BlockTiles.index(key, z, x, y).let { i -> out[i] = BlockTile(ByteArray(80_000).also { b -> b[0] = i.toByte() }, MapSchema.UNKNOWN) } }
         }
         fun count(plan: BlockPlan) = AreaStanding.of(BlockSet.of(keys), plan, { _, _ -> 0 }, { false }, { BlockTiles.whole(it.key, it.depth) }, { true }, speaks = true, size = store::sizeOf)
         fun plan(now: String?) = BlockPlan(BlockSet.of(keys), 1L, clock, copies = { k -> store.copies(k).map { it.copy } }, offer = { now?.let { v -> SourceOffer("s/dem", BlockVersion(v)) } }, builtMs = BlockClock.WRITTEN_MS)
@@ -275,10 +293,10 @@ class AreaStandingTest {
         commit(keys.take(4))
         assertEquals(5 * 21 * 160_000L, count(plan("v1")).bytesLeft, "84 tiles say nothing yet")
         commit(keys.take(7))
-        assertEquals(2 * 21 * 40_000.0, count(plan("v1")).bytesLeft.toDouble(), 10_000.0)
+        assertEquals(2 * 21 * 80_000.0, count(plan("v1")).bytesLeft.toDouble(), 10_000.0)
         count(plan("v2")).let {
             assertEquals(7, it.newer)
-            assertEquals(2 * 21 * 40_000.0, it.bytesLeft.toDouble(), 20_000.0, "the newer ones take the old ones' room")
+            assertEquals(2 * 21 * 80_000.0, it.bytesLeft.toDouble(), 20_000.0, "the newer ones take the old ones' room")
         }
         commit(keys)
         assertEquals(0L, count(plan("v1")).bytesLeft)
