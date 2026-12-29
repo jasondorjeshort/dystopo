@@ -281,7 +281,7 @@ def opened(a, b, link, r, files):
             if code:
                 raise RuntimeError(f"push: {said.strip()[-300:]}")
             names.append(f"two-phones/{os.path.basename(f)}")
-        p.ask("/packs/import?" + urllib.parse.urlencode({"dem": names[0], "osm": names[1], "name": "T586 opened"}), "POST", 180)
+        p.ask("/packs/import?" + urllib.parse.urlencode({"dem": names[0], "osm": names[1], "name": "T586-opened"}), "POST", 180)
 
         def unpacked():
             l = p.ask("/areas/files").get("areas") or []
