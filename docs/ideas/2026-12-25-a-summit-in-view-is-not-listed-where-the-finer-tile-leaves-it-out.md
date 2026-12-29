@@ -30,4 +30,4 @@ radius well under the distance to a neighbour summit of nearly the same height (
 (3) What stays: a finer tile whose peak layer is known and empty still hides (T569), the same name within `SAME_PEAK_M` is one.
 Verify: the two tests above in `HorizonDataPeaksTest`, the first red before the change, once for each of the two places; all
 its present tests unchanged; on the emulator `GET /horizon` `peaks` from T569's ten points lists Point Success, and no summit twice.
-Out of scope: the time the names take to read (T569's other follow-up). No open task of wave 61 owns `HorizonData.kt`.
+Out of scope: the time the names take to read (T569's other follow-up). No open task of wave 62 owns `HorizonData.kt`.

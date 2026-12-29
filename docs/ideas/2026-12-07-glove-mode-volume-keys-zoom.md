@@ -19,7 +19,7 @@ with them", and in thinner gloves "I'd rather just take off the gloves", so larg
 dropped. "Zoom in/out though is already quite useful and is something we should definitely have. Yet there's also value to
 actually being able to control the volume."
 
-Plan: one Opus-class pass, for wave 62 (the owner, 2026-12-23, to the coordinator's proposal: "All of that sounds good").
+Plan: one Opus-class pass, for wave 63 (the owner, 2026-12-23, to the coordinator's proposal: "All of that sounds good").
 It replaces the owner's 2026-12-11 "regardless of any settings". (1) The setting "Volume keys zoom the map" stays and is on
 by default; a phone where the user has set it keeps its value. (2) With the map in front the keys zoom, as now; while the app
 is speaking they change the volume (`NavSpeech.kt`, a new case in `VolumeKeyZoom.decide`); elsewhere they stay the system's,

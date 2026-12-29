@@ -21,4 +21,4 @@ key's lock, and no disk work moves under `lock`: a clear of many tiles must not 
 Verify: `TileCacheTest`, through the seams `putHook` and `removeHook`: a `put` between the index removal and the delete keeps its
 file, red first, for `clearWhere`, `trim` and `remove`; a failed `put` leaves no file without an entry; the clear's time over a large cache
 is as before.
-Out of scope: the two smaller things above; they lose nothing. No open task of wave 61 owns `TileCache.kt`.
+Out of scope: the two smaller things above; they lose nothing. No open task of wave 62 owns `TileCache.kt`.

@@ -79,7 +79,9 @@ Moved here from `CLAUDE.md` (Coordinating a wave; Working in parallel, model per
    2026-12-14: "although waves may have a theme, fitting bug fixes and my requested changes in can
    ignore/go alongside that theme"). **Record:** the wave paragraph names the theme and why, the seeds, and
    the two or three strongest candidates left out, with one reason each.
-2. Write the wave in `docs/TASKS.md`: per task a Goal, an **Owns:** line, a **Done when:** line
+2. Write the wave in `docs/TASKS.md`, under the number of the alpha it will ship as: one wave, one alpha (the owner,
+   2026-12-29: "We need to keep those in sync"). A second alpha needed inside a wave closes it at the first, and what is
+   left becomes the next wave (wave 61 split so). Per task a Goal, an **Owns:** line, a **Done when:** line
    and, where two tasks share a mechanism behind disjoint Owns lines (a hook, a cache, a format, an
    index, a join), an **Interacts with:** line on each naming the other task and the mechanism
    (ADR 0048), and a **Checks:** block after Done when for the items a script can judge (a JSON path and

@@ -21,4 +21,4 @@ The step's evidence and the code were read (`RouteSession.kt`, `RoutePlanner.kt`
 ## Next
 - Gap 1: when the card could not be changed, settle again later, as the branch for a route found does. Red test in `GraphBuildsTest`: `say` answers "not changed" and `later` must be called.
 - Gap 2: show it with a test first.
-- Both for wave 62; neither stops wave 61's merge.
+- Both for wave 63 (the wave called 62 until 2026-12-29); neither stopped wave 61's merge.
