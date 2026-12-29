@@ -2283,7 +2283,7 @@ class _Phone:
 
 _real = {k: getattr(ui, k) for k in ("device", "Run", "default_apk", "release_with_pack", "install", "version_of", "map_settled", "open_map", "alive_and_clean", "upgraded_area", "upgraded_packs")}
 _real_names, _apk = ui.debug.NamesOff, os.path.abspath(ui.__file__)
-_args = type("A", (), {"prev_apk": _apk, "apk": "new.apk", "server": "http://10.0.2.2:1"})
+_args = type("A", (), {"prev_apk": _apk, "apk": "new.apk", "server": "http://10.0.2.2:1", "no_skips": False})
 try:
     ui.device, ui.Run, ui.debug.NamesOff = lambda a, b: _Phone(), lambda dev: _RunOf(), lambda exe, serial: _Names()
     _RunOf = type("_RunOf", (_real["Run"],), {})
@@ -2366,6 +2366,18 @@ for _i, _v, _says in ((1, [_cut], "no area"), (2, {}, "3 of 3 tiles gone"), (2, 
                       (1, [{**_note("m-outdoors.pmtiles"), "box": [-122, 46, -121.5, 47]}, _cut], "bounds")):
     _got = ui.moved_packs_problems(*[_v if _k == _i else _w for _k, _w in enumerate(_good)])
     assert len(_got) == 1 and _says in _got[0], (_says, _got)
+assert ui.packs_unlooked(_good[1], _good[4], True, []) == []
+assert [_s[:20] for _s in ui.packs_unlooked([_note("m-outdoors.pmtiles", metadata=None), _note("cut-outdoors.pmtiles", metadata=None)], _good[4], False, None)] == [
+    "the previous release", "the requests were no", "no metadata in the n"]
+for _strict in (False, True):
+    _run = ui.Run()
+    _run.no_skips = _strict
+    with contextlib.redirect_stderr(io.StringIO()):
+        assert _run.step("whole", lambda: {"ok": None, "skipped": "no su"}, shot=False) is not _strict
+        _run.step("fault", lambda: {"ok": False, "error": "a tile", "skipped": "in part: x"}, shot=False)
+        assert _run.step("fine", lambda: {"ok": True}, shot=False)
+    assert [bool(_s["ok"]) for _s in _run.steps] == [False, False, True] and ("skipped" in _run.steps[0]) is not _strict
+    assert (_run.steps[1]["error"] == "a tile; not looked at: in part: x") is _strict
 _status = [("GET", "/packs"), ("GET", "/dem/11/331/722.png")]
 assert ui.asked_problems(_status, _status * 9) == []
 assert ui.asked_problems(_status, [("GET", f"/dem/12/{_i}/722.png") for _i in range(ui.PACK_ASKS)]) == []

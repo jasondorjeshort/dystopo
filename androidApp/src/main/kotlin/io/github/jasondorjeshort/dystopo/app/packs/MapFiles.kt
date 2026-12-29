@@ -27,7 +27,41 @@ import io.github.jasondorjeshort.dystopo.packs.PackNames
 import io.github.jasondorjeshort.dystopo.packs.PackRole
 import io.github.jasondorjeshort.dystopo.search.SearchIndex
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.Executors
+
+/**
+ * T587: for the upgrade's test on a device, which kills the app at a step: the work waits at the one that [file] names, `second` or `delete` and no other,
+ * while the file is there and at most [MOST_MS]. Then the file goes, and this start waits no more, so that one left behind holds nothing for good.
+ */
+internal class FilesPause(private val file: File, private val told: (String) -> Unit, private val nap: (Long) -> Unit = { Thread.sleep(it) }) {
+    @Volatile private var over = false
+
+    fun at(s: FileAreas.Step) {
+        if (over || s !in STEPS) return
+        val name = s.name.lowercase()
+        fun named() = try { file.isFile && file.readText().trim() == name } catch (e: IOException) { false }
+        if (!named()) return
+        told("waits at the step $name, as $FILE says")
+        var waited = 0L
+        while (named()) {
+            if (waited >= MOST_MS) {
+                over = true
+                file.delete()
+                return told("waits no more at the step $name")
+            }
+            nap(NAP_MS)
+            waited += NAP_MS
+        }
+    }
+
+    companion object {
+        const val FILE = "files-pause"
+        const val MOST_MS = 300_000L
+        private const val NAP_MS = 200L
+        private val STEPS = setOf(FileAreas.Step.SECOND, FileAreas.Step.DELETE)
+    }
+}
 
 /**
  * T585: the app's one [FileAreas] and what it is wired to: the area list, the release log and the maps on the screen. Its work runs on a thread of
@@ -39,17 +73,10 @@ internal object MapFiles : FileAreas.Host {
 
     /** Reads the notes alone, so the packs' stage of a launch may ask. */
     val files: FileAreas by lazy {
-        FileAreas(File(app.noBackupFilesDir, FileAreas.DIR), BlockStore.of(File(app.noBackupFilesDir, BlockStore.DIR)), this, pace = Foreground::blockForWork, at = { s, _ -> pauseAt(s) })
+        FileAreas(File(app.noBackupFilesDir, FileAreas.DIR), BlockStore.of(File(app.noBackupFilesDir, BlockStore.DIR)), this, pace = Foreground::blockForWork, at = { s, _ -> pause.at(s) })
     }
 
-    /** T587: for the upgrade's test on a device, which kills the app here: at the step this file names (`delete`), the work waits while the file is there. */
-    private fun pauseAt(s: FileAreas.Step) {
-        val f = File(app.noBackupFilesDir, PAUSE)
-        fun named() = runCatching { f.isFile && f.readText().trim() == s.name.lowercase() }.getOrDefault(false)
-        if (!named()) return
-        told("waits at the step ${s.name.lowercase()}, as $PAUSE says")
-        while (named()) Thread.sleep(200)
-    }
+    private val pause by lazy { FilesPause(File(app.noBackupFilesDir, FilesPause.FILE), ::told) }
 
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "map-files").apply { isDaemon = true } }
 
@@ -182,7 +209,6 @@ internal object MapFiles : FileAreas.Host {
 
     fun json(): Map<String, Any?> = files.json() + mapOf("source" to sourceName(), "working" to working, "listWhole" to listWhole(), "packs" to migration.json())
 
-    private const val PAUSE = "files-pause"
     private const val PUBLIC_SOURCE = "the public map source"
     private const val OWN_SOURCE = "your server"
 }

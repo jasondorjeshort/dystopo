@@ -263,6 +263,8 @@ pack's. At the first screen of a start, after the areas that are there, each pac
 | The list saved, the area in the place of every record and want of the pack, on if the pack was switched off | file, note, record | the file | unpacks, or goes on with that |
 | From here as above: first account, later start, hash and second account, delete | | the store | |
 
+Two areas can be made of one file: neither note of the first could be read at one start, and both could at the next. The file then stays until
+each has its second account and its synced folders in the same start, and Remove of one leaves it to the other.
 It stays a pack, asked again at each start, while its head cannot be read, a download of it is not over, or it changes meanwhile.
 A file that ends before its header says is an area at once and is left as it is (`damaged`). At a start that could not read the
 want store whole, or made it again from what else there was, no pack is taken, no file unpacked and none deleted. The routing graph and the

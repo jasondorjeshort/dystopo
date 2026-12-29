@@ -222,6 +222,7 @@ class Run:
         self.dev = dev
         self.steps = []
         self.reboot_before = frozenset(reboot_before)
+        self.no_skips = False  # T587: --no-skips, a step that did not look is red
 
     def step(self, name, fn, shot=True):
         reboot = reboot_before_step(self.dev, name) if self.dev is not None and name in self.reboot_before else None
@@ -236,6 +237,9 @@ class Run:
         try:
             r = fn() or {}
             r.setdefault("ok", True)
+            if self.no_skips and r.get("skipped"):
+                r = {**r, "ok": False, "error": "; ".join(filter(None, [r.get("error"), f"not looked at: {r['skipped']}"]))}
+                del r["skipped"]
         except Exception as e:  # reported, never raised: the report says which step and why
             r = {"ok": False, "error": f"{type(e).__name__}: {e}"}
             if host_out_of_memory(e):  # T191: say so, and take no screenshot (it would need a process too)
@@ -4184,6 +4188,7 @@ def part_upgrade(args):
     run = Run(dev)
     st = {}
     new_apk = args.apk or default_apk(dev)
+    run.no_skips = args.no_skips
     names = debug.NamesOff(dev.exe, dev.serial)  # T573b: off while the previous release is there, which reads the public map with no server set
 
     def old():
@@ -4568,6 +4573,17 @@ class AskCount:
         return out
 
 
+def packs_unlooked(notes, cut, steady, asked):
+    """What the steps of the map files could not look at, as sentences: with any, the last step is skipped and not ok (red with --no-skips). [asked]: None, not counted."""
+    out = [] if steady else ["the previous release was still building when its pieces and shards were read, so new ones after the upgrade are not judged"]
+    if asked is None:
+        out.append("the requests were not counted (no --server)")
+    bare = sorted({x["copy"].rsplit("/", 1)[-1] for n in notes for x in n["archives"] if not x["metadata"]} - {cut})
+    if bare:
+        out.append(f"no metadata in the note of {', '.join(bare)}, so it was not compared")
+    return out
+
+
 def asked_problems(before, after):
     """What the app asked its map source for while the map files became areas, that it did not before the upgrade, as problems ([(method, path)] each)."""
     out = []
@@ -4830,6 +4846,9 @@ def upgraded_packs(dev, args, new_apk, names):
         if not st["built"]:
             return fail("the previous release built no routing piece and no search shard: nothing to hold the upgrade to")
         st["steady"], line = steady, None
+        early = packs_unlooked([], cut, steady, [] if args.server else None)
+        if args.no_skips and early:
+            return fail(f"not looked at: {'; '.join(early)}")  # the last step would say so an hour later
         if args.server:
             st["asks"] = AskCount(args.server, areas_part.standin.passed_on)
             line = set_server(dev, st["asks"].url)
@@ -4928,8 +4947,10 @@ def upgraded_packs(dev, args, new_apk, names):
             bad.append(f"{len(again)} routing pieces or search shards were built again or went: {again[:4]}")
         if not r["ok"]:
             bad.append("the map is not drawn")
-        return {"ok": not bad, "tiles": sum(len(t) for t in st["made"].values()), "files": here, "route": line,
-                "asked": None if asked is None else {"all": len(asked), "tiles": sum(bool(PACK_TILE.fullmatch(p)) for _, p in asked), "others": sorted({p for _, p in asked if not PACK_TILE.fullmatch(p)})[:20]}, "rows": sheet_rows(texts)[:40], "png": [r.get("png"), png], **({"error": "; ".join(bad)} if bad else {})}
+        unlooked = packs_unlooked(notes(), cut, st["steady"], asked)
+        return {"ok": False if bad else None if unlooked else True, **({"skipped": "in part: " + "; ".join(unlooked)} if unlooked else {}),
+                "tiles": sum(len(t) for t in st["made"].values()), "files": here, "route": line,
+                "asked": None if asked is None else {"all": len(asked), "tiles": sum(bool(PACK_TILE.fullmatch(p)) for _, p in asked), "others": sorted({f"{m} {p}" for m, p in asked if not PACK_TILE.fullmatch(p)})}, "rows": sheet_rows(texts)[:40], "png": [r.get("png"), png], **({"error": "; ".join(bad)} if bad else {})}
 
     def alive():
         if not st.get("skip"):
@@ -6795,6 +6816,7 @@ def main():
     ap.add_argument("--dark", action="store_true")
     ap.add_argument("--locale", default="")
     ap.add_argument("--label", default="")
+    ap.add_argument("--no-skips", action="store_true", help="upgrade (T587): a step that is skipped, in whole or in part, is red")
     ap.add_argument("--known", default="", help="comma-separated known defects reported but not failed (filed follow-ups)")
     ap.add_argument("--out", default=os.path.join("out", "ui"))
     args = ap.parse_args()

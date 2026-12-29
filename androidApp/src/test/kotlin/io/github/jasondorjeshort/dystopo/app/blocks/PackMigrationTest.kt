@@ -11,6 +11,7 @@ import io.github.jasondorjeshort.dystopo.app.areas.WantSaves
 import io.github.jasondorjeshort.dystopo.app.areas.freeNamed
 import io.github.jasondorjeshort.dystopo.app.areas.withPackAs
 import io.github.jasondorjeshort.dystopo.app.packs.FileAreas
+import io.github.jasondorjeshort.dystopo.app.packs.FilesPause
 import io.github.jasondorjeshort.dystopo.app.packs.MapFiles
 import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.areas.AreaAsk
@@ -675,6 +676,78 @@ class PackMigrationTest {
         assertEquals(listOf(b.id), p.imports.list()!!.toList())
         p.start(); p.begin()
         p.assertReads()
+    }
+
+    /** Neither note could be read at one start, and both at the next: two areas are made of the one file. It stays until each has all of it, whichever is removed. */
+    @Test
+    fun aFileThatTwoAreasAreMadeOfStaysForBoth() {
+        for (removed in listOf("none", "older", "newer")) for (files in listOf(listOf("rainier-outdoors.pmtiles"), listOf("rainier-dem.pmtiles", "rainier-outdoors.pmtiles"))) {
+            val why = "$removed, ${files.size}"
+            val p = Phone("two-$removed-${files.size}")
+            val f = files.map { p.put(it) }
+            p.begin()
+            val a = p.area("rainier")
+            assertTrue(a.archives.all { it.first != null }, why)
+            val notes = listOf(FileAreas.NOTE, FileAreas.SPARE).map { File(p.imports, "${a.id}/$it") }
+            val texts = notes.map { it.readText() }
+            notes.forEach { it.writeText("{") }
+            p.free = 0
+            p.start(); p.begin()
+            val b = p.area("rainier")
+            assertTrue(b.id != a.id && b.archives.none { it.first != null }, why)
+            notes.zip(texts) { n, text -> n.writeText(text) }
+            p.start()
+            assertEquals(setOf(a.id, b.id), p.files.all().map { it.id }.toSet(), why)
+            when (removed) {
+                "older" -> p.remove(a.id)
+                "newer" -> p.remove(b.id)
+                else -> {
+                    repeat(3) { p.begin(); p.start() } // the older has two accounts, the newer none
+                    assertTrue(p.files.get(a.id)!!.archives.all { it.second != null && !it.gone }, why)
+                }
+            }
+            assertTrue(f.all { it.isFile }, why)
+            p.assertReads(why = why)
+            p.free = Long.MAX_VALUE
+            p.begin()
+            p.assertReads(why = why)
+            repeat(2) { p.start(); p.begin() }
+            assertTrue(f.none { it.exists() }, why)
+            p.assertReads(why = why)
+            p.start(); p.begin()
+            val left = setOf(a.id, b.id) - when (removed) { "older" -> setOf(a.id); "newer" -> setOf(b.id); else -> emptySet() }
+            assertEquals(left, p.files.all().map { it.id }.toSet(), why)
+            assertEquals(left, p.store.all().map { it.meta.owner }.toSet(), why)
+            assertTrue(p.files.all().all { x -> x.archives.all { it.gone && it.lost == 0L } }, why)
+            for (id in left.drop(1)) p.remove(id)
+            p.assertReads(why = "$why, one left")
+        }
+    }
+
+    /** The debug pause knows two steps, ends when its file goes, and ends by itself where the file was left behind. */
+    @Test
+    fun thePauseOfTheTestIsOverByItself() {
+        val f = File(dir, "pause/files-pause").also { it.parentFile!!.mkdirs() }
+        val said = ArrayList<String>()
+        var naps = 0L
+        val pause = FilesPause(f, { said += it }, { naps += it; if (naps == 1000L) f.delete() })
+        for (s in FileAreas.Step.entries.filter { it != FileAreas.Step.SECOND && it != FileAreas.Step.DELETE }) {
+            f.writeText(s.name.lowercase())
+            pause.at(s)
+        }
+        f.writeText("second")
+        pause.at(FileAreas.Step.DELETE)
+        assertEquals(0L to 0, naps to said.size)
+        pause.at(FileAreas.Step.SECOND)
+        assertEquals(1000L to 1, naps to said.size)
+        f.writeText("delete")
+        naps = 2000 // nobody takes the file away
+        pause.at(FileAreas.Step.DELETE)
+        assertEquals(2000 + FilesPause.MOST_MS, naps)
+        assertFalse(f.exists())
+        f.writeText("delete")
+        pause.at(FileAreas.Step.DELETE)
+        assertEquals(2000 + FilesPause.MOST_MS, naps)
     }
 
     /** The file is gone and neither note can be read: the row says so and warns before Remove; what is left stays until then, whatever else goes. */

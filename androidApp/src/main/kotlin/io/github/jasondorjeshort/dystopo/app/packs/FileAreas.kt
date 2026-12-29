@@ -486,6 +486,7 @@ class FileAreas(
         set(id, l) { it.copy(second = Account(x.dataset, start, now()), stays = null, pieces = pieces(id, it)) }
         if (!secured(id, x)) { host.told("$id, ${l.route}: a folder could not be synced, or the note not written; its copy stays"); return true }
         if (stamp(copy) != was || !listed() || id in leaving) return true
+        if (sharers(id, x).any { (other, y) -> !y.gone && (y.second?.start != start || !secured(other, y)) }) { host.told("$id, ${l.route}: another area needs the file still"); return true }
         at(Step.DELETE, copy)
         if (!copy.delete()) { host.told("$id: ${copy.name} could not be deleted"); return true }
         set(id, l) { it.copy(gone = true) }
@@ -521,14 +522,23 @@ class FileAreas(
     }
 
     /** The bytes of area [id]'s folder, and of its pack's files. */
-    fun copiesBytes(id: String): Long = (folder(id).walkTopDown() + get(id)?.archives.orEmpty().filter { it.isPack }.flatMap(::ofPack)).filter { it.isFile }.sumOf { it.length() }
+    fun copiesBytes(id: String): Long = (folder(id).walkTopDown() + get(id)?.archives.orEmpty().filter { it.isPack }.flatMap { ofPack(id, it) }).filter { it.isFile }.sumOf { it.length() }
 
-    /** T587: what the area of [x] has where the packs lie: the file, where it is still the one it was, and what was made of it; nothing beside another file. */
-    private fun ofPack(x: Archive): List<File> = File(x.copy).let { f -> if (f.exists() && stamp(f) != x.bytes to x.modified) emptyList() else listOf(f) + host.beside(f) }
+    /**
+     * T587: the other areas here that are made of the very file of [x], a pack's, which area [id] has. Two are where neither note of the first could be read at
+     * one start: the file was a pack again and became an area once more, and then the notes could be read. The file stays until each has all of it
+     * ([second]), and Remove of one leaves it to the other ([ofPack]).
+     */
+    private fun sharers(id: String, x: Archive): List<Pair<String, Archive>> =
+        if (!x.isPack) emptyList() else all().filter { it.id != id }.flatMap { a -> a.archives.filter { it.copy == x.copy && it.dataset == x.dataset }.map { a.id to it } }
+
+    /** T587: what area [id] alone has of [x] where the packs lie: the file, where it is still the one it was, and what was made of it; nothing beside another file. */
+    private fun ofPack(id: String, x: Archive): List<File> =
+        File(x.copy).let { f -> if (f.exists() && stamp(f) != x.bytes to x.modified || sharers(id, x).isNotEmpty()) emptyList() else listOf(f) + host.beside(f) }
 
     /** T587: whether the pack's files of [a] are gone, now if not before. */
     private fun deletePack(a: Area): Boolean = a.archives.filter { it.isPack }.all { x ->
-        ofPack(x).filter { it.exists() }.all { f -> at(Step.DROP, f); f.delete() || !f.exists() }
+        ofPack(a.id, x).filter { it.exists() }.all { f -> at(Step.DROP, f); f.delete() || !f.exists() }
     }
 
     /** What the store has of area [id]: the blocks its files made. T587: without a note, all that is its own. */
