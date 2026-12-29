@@ -62,6 +62,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)  # python -I leaves the script's folder off the path
@@ -459,8 +460,16 @@ class Ctx:
         """The job of [area]'s last tap, which brought everything."""
         d = self.ended(area, f"the download of {what}", timeout, 1.0)
         if d["state"] != "done" or d.get("failed"):
-            raise RuntimeError(f"{what}: {d['state']}, failed {d.get('failed')}: {d.get('error')}")
+            raise RuntimeError(f"{what}: {d['state']}, failed {d.get('failed')}: {d.get('error')}" + self.lacked(area))
         return d
+
+    def lacked(self, area):
+        """T619: for the message of a download that failed: the tiles that the server itself does not give for [area] ([unanswered])."""
+        try:
+            why = unanswered(self.server, next(a["bounds"] for a in self.tile_areas() if a["id"] == area))
+        except Exception as e:
+            why = f"what the server lacks could not be asked: {type(e).__name__}: {e}"[:300]
+        return f" [{why}]" if why else ""
 
     def stands(self, area, timeout=60):
         """How [area] stands by the blocks it asks for, counted now (`GET /areas/<id>` may answer from an earlier count); None: the loop has none of it."""
@@ -1007,7 +1016,8 @@ def fetched(url):
         with urllib.request.urlopen(url, timeout=180) as r:  # a live server renders the elevation when it is first asked
             return r.status, r.read(), None
     except urllib.error.HTTPError as e:
-        return e.code, b"", f"HTTP {e.code}"
+        why = e.read()[:120].decode("utf-8", "replace").strip()
+        return e.code, b"", f"HTTP {e.code}" + (f" {why}" if why else "")
     except Exception as e:
         return None, b"", f"{type(e).__name__}: {e}"[:200]
 
@@ -1027,13 +1037,61 @@ def tiles_round(name, z, kind="osm"):
 
 
 def tiles_box(z, x0, y0, x1, y1):
-    """T578c: `west,south,east,north` through the middles of the corner tiles: exactly these tiles are touched by it."""
+    """T578c: `west,south,east,north` round the middles of the corner tiles: exactly these tiles are touched by it. T619: never
+    without an area, not for one tile either: the server takes such a box for none, and counts nothing."""
     n = 1 << z
 
     def at(x, y):
-        return (x + 0.5) / n * 360 - 180, math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * (y + 0.5) / n))))
-    (w, north), (e, south) = at(x0, y0), at(x1, y1)
+        return x / n * 360 - 180, math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * y / n))))
+    (w, north), (e, south) = at(x0 + 0.4, y0 + 0.4), at(x1 + 0.6, y1 + 0.6)
     return f"{w:.6f},{south:.6f},{e:.6f},{north:.6f}"
+
+
+def unanswered(server, bounds, fetch=fetched, most=6):
+    """T619: the tiles that [server] (as the phone names it) does not give for an area of [bounds] (west, south, east, north), each with its answer, as a
+    sentence; "" when it gives them all. Looked for in the area's blocks and what lies over them: those that `GET /live/sources` counts as pending
+    are asked for, [most] of a layer at the most. A step's download that failed on them says nothing of the app."""
+    base, n = server.replace("//10.0.2.2:", "//127.0.0.1:"), 1 << 11
+    m = 360 / (1 << 15)  # an area's margin
+    blocks = [tuple(map(int, b.split("/"))) for b in blocks_under((bounds[0] - m, bounds[1] - m / 2, bounds[2] + m, bounds[3] + m / 2))]
+    x0, x1, y0, y1 = min(x for x, _ in blocks), max(x for x, _ in blocks), min(y for _, y in blocks), max(y for _, y in blocks)
+
+    def pending(kind, z, box):
+        q = f"dz={z if kind == 'dem' else 0}&oz={z if kind == 'osm' else 0}"
+        status, body, err = fetch(f"{base}/live/sources?bbox={tiles_box(z, *box)}&{q}")
+        if status != 200:
+            raise RuntimeError(f"GET /live/sources: {err or f'HTTP {status}'}")
+        if not json.loads(body)[kind].get("pending"):
+            return
+        a, b, c, d = box
+        if (a, b) == (c, d):
+            yield z, a, b
+        elif c - a >= d - b:
+            yield from pending(kind, z, (a, b, (a + c) // 2, d))
+            yield from pending(kind, z, ((a + c) // 2 + 1, b, c, d))
+        else:
+            yield from pending(kind, z, (a, b, c, (b + d) // 2))
+            yield from pending(kind, z, (a, (b + d) // 2 + 1, c, d))
+    out = []
+    try:
+        for kind, word, zooms, ext in (("osm", "map", GROUND_ZOOMS, "pbf"), ("dem", "elevation", GROUND_DEM_ZOOMS, "png")):
+            asked = 0
+            for z in zooms:
+                up, down = max(0, 11 - z), max(0, z - 11)
+                boxes = [(x0 >> up, y0 >> up, x1 >> up, y1 >> up)] if up else [(x << down, y << down, (x + 1 << down) - 1, (y + 1 << down) - 1) for x, y in sorted(blocks)]
+                for t in (t for box in boxes for t in pending(kind, z, box)):
+                    if asked == most:
+                        break
+                    asked += 1
+                    status, _, err = fetch(f"{base}/{kind}/{t[0]}/{t[1]}/{t[2]}.{ext}")
+                    if status not in (200, 204, 404):
+                        out.append(f"{word} tile {t[0]}/{t[1]}/{t[2]}: {err or f'HTTP {status}'}")
+        if not out:
+            return ""
+        build = (json.loads(fetch(f"{base}/stats")[1]).get("openfreemap") or {}).get("build")
+    except (RuntimeError, ValueError, KeyError, TypeError, AttributeError) as e:
+        return f"what the server lacks could not be asked: {e}"[:300]
+    return f"the server, not the app: it does not give {'; '.join(out)} (its public map is of {build}; one cut off from the map host gives only what the cache holds of that)"
 
 
 def ground_problems(server, names, fetch=fetched):
@@ -3932,8 +3990,8 @@ class Slow:
     """The pinned server behind a port of this PC that lets each tile wait, so that a download can be met at work. The phone's server while it is open."""
 
     def __init__(self, ctx, delay_s):
-        self.ctx, self.back = ctx, ctx.server
-        back = ctx.server.replace("10.0.2.2", "127.0.0.1")
+        self.ctx, self.back, self.delay_s = ctx, ctx.server, delay_s
+        slow, back = self, ctx.server.replace("10.0.2.2", "127.0.0.1")
 
         class Handler(http.server.BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
@@ -3944,8 +4002,8 @@ class Slow:
             def go(self):
                 body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
                 if re.match(r"/(osm|dem)/\d+/", self.path):
-                    time.sleep(delay_s)
-                status, data, headers = standin.passed_on(back, self.command, self.path, body, self.headers)
+                    time.sleep(slow.delay_s)
+                status, data, headers = self.answer(body)
                 try:
                     self.send_response(status)
                     for k, v in headers.items():
@@ -3956,6 +4014,9 @@ class Slow:
                 except OSError:
                     self.close_connection = True  # the phone went away
             do_GET = do_POST = go
+
+            def answer(self, body):
+                return standin.passed_on(back, self.command, self.path, body, self.headers)
 
         class Server(http.server.ThreadingHTTPServer):
             daemon_threads, request_queue_size = True, 128
@@ -4364,6 +4425,18 @@ def step_asks(ctx):
 # T575
 EDIT_OFF = 0.10  # how far the line shown before Save may be from what came and went
 EDIT_OVER = 0.25  # how far above what came the bytes shown for a download may be: 160 kB for each elevation tile, where these have some 135 to 175
+# T619: circles of 5 km, widened to twice their size: where, and how far the bytes shown may be from those that come. Mount Rainier; the North Slope plain; and
+# Bonneville, whose circle holds salt flats and widens into the hills beside them, which its own tiles cannot tell (BONNEVILLE).
+EDIT_AT = {"steep": (46.853, -121.76, 0.20), "flat": (69.95, -149.20, 0.20), "hills beside": (40.75, -113.87, 0.25)}
+EDIT_RENEWS = "hills beside"  # this one while the source has a newer map
+GUARD_PAD = 150_000  # bytes more in each elevation tile of the ground beyond, as if it were far steeper: what comes is then over three times what was shown
+GUARD_DELAY_S = 0.6  # each tile's wait: the budget is looked at once a second
+# What the budget has more than what is shown needs: from Save on the area's size counts the loose tiles too that the map screen fetched on the new
+# ground (Areas.countBytes), 0.3 and 2.8 MB in two runs, though the blocks still bring them.
+GUARD_ROOM_MB = 8
+GUARD_WAITS_S = 8  # that it does not go on by itself
+GUARD_OVER = 15_000_000  # bytes past the budget at most: what comes in a second, and the blocks under way
+GUARD_SAYS = re.compile(r"This area is about [\d.,]+ [kMG]B; [\d.,]+ [kMG]B of your [\d.,]+ [kMG]B offline budget is in use\. ")
 EDIT_TRIP_SAYS = "This area follows a trip. Change the trip's route or its width instead."
 
 
@@ -4385,6 +4458,204 @@ def server_tiles(server, fetch=None):
         raise RuntimeError(f"GET /stats of the server: {err or f'HTTP {status}'}")
     tiles = json.loads(body)["tiles"]
     return sum(t["count"] if "count" in t else t["tiles"] for route in ("osm", "dem") for t in (tiles.get(route) or {}).values())
+
+
+def padded(png, name, n):
+    """[png] with [n] bytes more, in a text chunk of its own before its end; [name]: no two are the same."""
+    text = b"tEXt" + b"T619\0" + name.encode().ljust(n - 17, b".")
+    return png[:-12] + struct.pack(">I", len(text) - 4) + text + struct.pack(">I", zlib.crc32(text)) + png[-12:]
+
+
+class FlatMap(Slow):
+    """T619: the pinned server behind a port of this PC, whose map tiles outside its archive of Mount Rainier are made ones: nothing is built or fetched for them.
+    [renew]: from now on it has a newer version of the map, with other tiles. [asked]: the tiles that it was asked for, by route. [pad]: so many bytes more
+    in each elevation tile from z13 on, which draws as before."""
+
+    def __init__(self, ctx):
+        super().__init__(ctx, 0)
+        self.made, self.version, self.asked, self.pad = standin.Made(6000), None, {"osm": 0, "dem": 0}, 0
+        front, lock = self, threading.Lock()
+
+        class Handler(self.server.RequestHandlerClass):
+            def answer(self, body):
+                m = re.match(r"/(osm|dem)/(\d+)/(\d+)/(\d+)", self.path)
+                if m:
+                    with lock:
+                        front.asked[m[1]] += 1
+                    z, x, y = (int(v) for v in m.groups()[1:])
+                    if m[1] == "osm" and z >= 8 and not -122.2 < (x + 0.5) / (1 << z) * 360 - 180 < -121.2:
+                        one = front.made.plain.replace(b"x" * 24, f"{z}/{x}/{y}".ljust(24).encode(), 1)  # each another: a block keeps equal tiles once
+                        return 200, gzip.compress(one), {"Content-Type": "application/x-protobuf", "Content-Encoding": "gzip"}
+                    if m[1] == "dem" and z <= 9 and (y + 0.5) / (1 << z) < 0.29:  # over the North Slope these few take a source that is often out of reach
+                        self.path = "/dem/%d/%d/%d.png" % (z, *(int(v * (1 << z)) for v in (0.1837, 0.3759)))  # Bonneville's do as well
+                status, data, headers = super().answer(body)
+                if front.pad and m and m[1] == "dem" and int(m[2]) >= 13 and status == 200:
+                    data = padded(data, self.path, front.pad)
+                if front.version and status == 200 and self.path.split("?")[0] == "/version":
+                    data = json.dumps({**json.loads(data), "osm": front.version}).encode()
+                if front.version and m and m[1] == "osm":  # a tile's header names its version too, and the app goes by the last it heard
+                    headers = {**{k: v for k, v in headers.items() if k.lower() != "x-dystopo-version"}, "X-Dystopo-Version": front.version}
+                return status, data, headers
+        self.server.RequestHandlerClass = Handler
+
+    def renew(self):
+        self.made, self.version = standin.Made(6400), "20990101_000000_pt.00000000"
+
+
+def sizes_problems(name, x):
+    """T619: what Edit shape said of the area [name], widened to twice its size, against what came, and what its finished row says of its size."""
+    bad, shown = [], x["shown"]
+    if not x["cameBytes"] or abs(shown["downloadBytes"] - x["cameBytes"]) > EDIT_AT[name][2] * x["cameBytes"]:
+        bad.append(f"{name}: {shown['downloadBytes']} bytes shown and {x['cameBytes']} came")
+    # What the map on the screen had fetched before comes from the phone; what it fetches between the count and Save is shown all the same.
+    if not 0 <= shown["downloadTiles"] - x["fetched"] <= MAP_OWN or not 0 <= x["cameMap"] - shown["downloadMapTiles"] <= x["came"] - shown["downloadTiles"] <= MAP_OWN:
+        bad.append(f"{name}: {shown['downloadTiles']} tiles shown, {shown['downloadMapTiles']} of the map, {x['fetched']} fetched, and {x['came']} came, {x['cameMap']} of the map")
+    if shown["renewsTiles"] != x["renewed"] or x["renewed"] != x["wants"] and (not x["wants"] or not x["renewed"]):
+        bad.append(f"{name}: {shown['renewsTiles']} tiles said to replace older ones, and {x['renewed']} did")
+    if (shown["renewsLine"] or "") != (f"Includes {x['renewed']:,} tiles that replace older ones on this phone." if x["renewed"] else ""):
+        bad.append(f"{name}: the card says {shown['renewsLine']!r} of {x['renewed']} tiles that replace older ones")
+    for when in ("rowBefore", "rowAfter"):
+        if not re.fullmatch(r"[\d.]+ [kMG]B downloaded \u00b7 100% on this phone", x[when] or ""):
+            bad.append(f"{name}: the finished row says {x[when]!r}")
+    return bad
+
+
+def edit_sizes(ctx, frames, r):
+    """T619: the circles of [EDIT_AT], each widened to twice its size; [EDIT_RENEWS] while the source has a newer map, whose tiles come again. Then, into [r], [edit_guard]."""
+    out = {}
+
+    def size_line(area):
+        row = next(x for x in ctx.ask("/areas/rows")["rows"] if x.get("recordId") == area)
+        return row["id"], next((d for d in row["detail"] if " downloaded" in d), None)
+
+    with FlatMap(ctx) as front:
+        for name, (lat, lon, _) in EDIT_AT.items():
+            ctx.clear()
+            q = f"around={lat},{lon}&radiusM=5000&detail=full&name=T619%20{urllib.parse.quote(name)}"
+            area = ctx.ask("/areas/download?parts=before&made=1&state=partial&" + q, "POST", 120)["id"]
+            ctx.ask(f"/areas/{area}/retry", "POST", 120)
+            ctx.whole(area, f"the {name} area")
+            row, before = size_line(area)
+            ctx.ask("/areas/ui?show=true&detail=" + urllib.parse.quote(row), "POST")
+            time.sleep(1.5)
+            frames.append(ctx.window(f"edit-sizes-{name.split()[0]}-row"))
+            ctx.ask("/packs/ui?show=false", "POST")
+            if name == EDIT_RENEWS:
+                front.renew()
+                ctx.dev.restart()
+                ctx.ready()
+                ctx.until("the newer map known", lambda: "osm" in (ctx.ask(f"/areas/cells?id={area}", timeout=120).get("olderThanSource") or []), 120)
+            ctx.ask(f"/areas/rows/action?id={urllib.parse.quote(row)}&action={urllib.parse.quote('Edit shape')}", "POST", 120)
+            ctx.ask("/areas/picker?wait=60000", timeout=120)
+            frames.append(ctx.window(f"edit-sizes-{name.split()[0]}-opened"))
+            j = ctx.ask("/areas/picker?radiusM=7100&wait=60000", "POST", 120)
+            time.sleep(2)  # the new circle drawn
+            frames.append(ctx.window(f"edit-sizes-{name.split()[0]}-widened"))
+            had, asked = ctx.blocks(), dict(front.asked)
+            s = ctx.ask("/areas/picker/download", "POST", 600)
+            job = ctx.whole(s["id"], f"the {name} area, widened")
+            has = ctx.blocks()
+            tile = lambda k: re.sub(r"@[^/]*", "", k)
+            came, old = less(has, had), {tile(k) for k in had}
+            again = [k for k in came if tile(k) in old]
+            out[name] = {"shown": {**{k: j["editing"].get(k) for k in ("downloadTiles", "downloadMapTiles", "downloadBytes", "freesBytes", "renewsTiles", "renewsLine")}, "line": j["fetchLine"]},
+                         "came": len(came), "cameMap": sum(k.endswith(".pbf") for k in came), "cameBytes": sum(v[0] for v in came.values()), "renewed": len(again), "fetched": job.get("fetched"),
+                         "wants": 0 if name != EDIT_RENEWS else sum(1 for k in had if k.endswith(".pbf")), "asked": {k: front.asked[k] - asked[k] for k in asked}, "rowBefore": before, "rowAfter": size_line(s["id"])[1]}
+        r["guard"] = edit_guard(ctx, front, frames)
+    return out
+
+
+def guard_problems(g):
+    """T619: a widening whose ground beyond is steeper than was shown, with a budget between the two ([edit_guard])."""
+    bad, stop = [], g["stopped"]
+    if g["shownFits"] is not True or not g["whole"]["bytes"] - g["before"] > g["budget"] - g["before"] > g["shown"]:
+        bad.append(f"the budget of {g['budget']} bytes does not lie between what was shown ({g['shown']}, saved {g['shownFits']}) and what came ({g['whole']['bytes'] - g['before']})")
+    if stop["state"] != "partial" or not GUARD_SAYS.match(stop["error"] or ""):
+        bad.append(f"the pass ended as {stop['state']}: {stop['error']!r}")
+    if not 0 < stop["over"] <= GUARD_OVER:
+        bad.append(f"it ended {stop['over']} bytes past the budget")
+    if not 0 < stop["came"] < g["whole"]["came"] or stop["came"] < stop["fetched"]:
+        bad.append(f"{stop['fetched']} tiles fetched before it ended, {stop['came']} kept of {g['whole']['came']}")
+    for name in ("waited", "restarted", "retried"):
+        x = g[name]
+        if x["came"] or x["lost"] or x["asked"] > MAP_OWN or x["state"] != "partial" or not GUARD_SAYS.match(x["error"] or ""):
+            bad.append(f"{name}: {json.dumps(x)[:300]}")
+    w = g["whole"]
+    if w["state"] != "done" or w["error"] or w["lost"] or w["asked"] > w["came"] - stop["came"] + MAP_OWN:
+        bad.append(f"with a larger budget: {json.dumps(w)[:300]}")
+    return ["the budget: " + b for b in bad]
+
+
+def edit_guard(ctx, front, frames):
+    """T619: Bonneville's circle widened once more, over ground made steeper than its own tiles say, with a budget that what is shown fits and what comes does
+    not. The pass ends at the budget and keeps what came; it does not go on by itself, nor after a restart, nor by Retry; with a larger budget it is finished."""
+    lat, lon, _ = EDIT_AT[EDIT_RENEWS]
+    mb, old = 1 << 20, ctx.ask("/settings")["pinnedCacheMb"]
+    in_use = lambda: ctx.ask("/areas/rows")["budget"]["inUseBytes"]
+
+    def settled():
+        """The bytes in use once they stay the same for 5 s: after a clear the app fetches the world's overview again, which counts too."""
+        last = [None, 0.0]
+
+        def read():
+            n = in_use()
+            if n != last[0]:
+                last[:] = [n, time.time()]
+            return n if time.time() - last[1] >= 5 else None
+        return ctx.until("the budget's use at rest", read, 180, 1.0)
+    ctx.clear()
+    area = ctx.ask(f"/areas/download?parts=before&made=1&state=partial&around={lat},{lon}&radiusM=5000&detail=full&name=T619%20budget", "POST", 120)["id"]
+    ctx.ask(f"/areas/{area}/retry", "POST", 120)
+    ctx.whole(area, "the area before the budget")
+    row = lambda: next(x for x in ctx.ask("/areas/rows")["rows"] if x.get("recordId") == area)
+    ctx.ask(f"/areas/rows/action?id={urllib.parse.quote(row()['id'])}&action={urllib.parse.quote('Edit shape')}", "POST", 120)
+    ctx.ask("/areas/picker?wait=60000", timeout=120)
+    j = ctx.ask("/areas/picker?radiusM=7100&wait=60000", "POST", 120)
+    before, shown, had = settled(), j["editing"]["downloadBytes"] - j["editing"]["freesBytes"], ctx.blocks()
+    budget = math.ceil((before + shown) / mb) + GUARD_ROOM_MB
+    g = {"before": before, "shown": shown, "budget": budget * mb}
+    asked = [sum(front.asked.values())]
+
+    def now(since):
+        """How it stands at rest, against the tiles [since]."""
+        ctx.until("the loop at rest", lambda: at_rest(ctx.ask("/areas/download")), 60)
+        has, rec = ctx.blocks(), next(a for a in ctx.tile_areas() if a["id"] == area)
+        asked.append(sum(front.asked.values()))
+        return {"state": rec["state"], "error": rec.get("error"), "came": len(less(has, since)), "lost": len(less(since, has)), "asked": asked[-1] - asked[-2]}, has
+    try:
+        front.pad, front.delay_s = GUARD_PAD, GUARD_DELAY_S
+        ctx.ask(f"/settings?pinnedCacheMb={budget}", "POST")
+        s = ctx.ask("/areas/picker/download", "POST", 600)
+        area, g["shownFits"] = s["id"], s.get("started")
+        if not g["shownFits"]:
+            raise RuntimeError(f"what is shown does not fit the budget made for it: {json.dumps(g)}, {json.dumps(s)[:600]}")
+        job = ctx.ended(area, "the pass that the budget ends", 600)
+        stop, has = now(had)
+        g["stopped"] = {**stop, "fetched": job.get("fetched"), "over": in_use() - budget * mb}
+        ctx.ask("/areas/ui?show=true&detail=" + urllib.parse.quote(row()["id"]), "POST")
+        time.sleep(1.5)
+        frames.append(ctx.window("edit-guard-row"))
+        g["row"] = {k: row().get(k) for k in ("state", "stateLine", "detail", "actions")}
+        ctx.ask("/packs/ui?show=false", "POST")
+        time.sleep(GUARD_WAITS_S)
+        g["waited"], _ = now(has)
+        ctx.dev.restart()
+        ctx.ready()
+        time.sleep(GUARD_WAITS_S)
+        g["restarted"], _ = now(has)
+        st, x, err = ctx.dev.call(f"/areas/{area}/retry", "POST", 120)
+        time.sleep(3)
+        g["retried"] = {**now(has)[0], "status": st, "answer": err or json.dumps(x)[:200]}
+        front.delay_s = 0
+        ctx.ask(f"/settings?pinnedCacheMb={old}", "POST")
+        ctx.until("the area whole", lambda: next(a for a in ctx.tile_areas() if a["id"] == area)["state"] == "done", 600)
+        x, _ = now(had)
+        g["whole"] = {**x, "bytes": in_use()}
+        g["rowAfter"] = {k: row().get(k) for k in ("state", "stateLine", "detail", "actions")}
+    finally:
+        front.pad = front.delay_s = 0
+        ctx.ask(f"/settings?pinnedCacheMb={old}", "POST")
+    return g
 
 
 def edit_shape_problems(r):
@@ -4425,12 +4696,16 @@ def edit_shape_problems(r):
         bad.append(f"undone: {json.dumps(u)}")
     if r["refused"].get("why") != EDIT_TRIP_SAYS:
         bad.append(f"refused: {json.dumps(r['refused'])[:200]}")
-    return bad
+    for name, x in r["sizes"].items():
+        bad += sizes_problems(name, x)
+    return bad + (guard_problems(r["guard"]) if "guard" in r else [])
 
 
 def step_edit_shape(ctx):
     """T575: an area at Mount Rainier edited as its row's Edit shape does: a corner taken into the next square by the card's point controls and
-    back again, then Less detail, each saved and compared with the line shown before; an edit undone; a trip's corridor refused."""
+    back again, then Less detail, each saved and compared with the line shown before; an edit undone; a trip's corridor refused. T619: then
+    the sizes shown of a steep and a flat area that are widened ([edit_sizes]), and one that the budget stops ([edit_guard]). Outside Mount Rainier the map
+    tiles are made ones, all of one size ([FlatMap]): the North Slope and Bonneville test the price of the elevation, and of the map only the count."""
     r = {"frames": []}
     ctx.only()
     q = "ring=" + urllib.parse.quote(block_ring(CIRCLES["A"], 0.45, 0.3, 0.8, 0.7)) + "&detail=medium&name=" + urllib.parse.quote("T575 area")
@@ -4515,6 +4790,7 @@ def step_edit_shape(ctx):
     finally:
         ctx.ask(f"/areas/{line}", "DELETE", 120)
         ctx.ask("/packs/ui?show=false", "POST")
+    r["sizes"] = edit_sizes(ctx, r["frames"], r)
     bad = edit_shape_problems(r)
     return {**r, "error": "; ".join(bad) or None, "ok": not bad}
 # end T575

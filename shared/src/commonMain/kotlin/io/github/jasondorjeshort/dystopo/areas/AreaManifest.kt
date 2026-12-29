@@ -333,7 +333,8 @@ data class AreaManifest(
         const val ROUTE_OSM = "osm"
 
         /**
-         * Typical bytes of one tile of [route] at zoom [z], for estimates before anything is fetched. DEM: the Rainier
+         * Typical bytes of one tile of [route] at zoom [z], for estimates before anything is fetched; once enough of an area is there its own
+         * tiles say it ([TileSizes], T619). DEM: the Rainier
          * pack (2026-10-12), 1404 Terrarium PNGs at z8 to 14 averaging 158 kB (mountain terrain: an upper end;
          * flat ground and ocean compress far better). Vector: OpenFreeMap tiles as the phone stores them
          * (gunzipped), large at low zooms (about 0.8 MB at z5 and z6, T80; about 0.1 MB at z7, T434) and a few kB at z13 and z14 in the hills.

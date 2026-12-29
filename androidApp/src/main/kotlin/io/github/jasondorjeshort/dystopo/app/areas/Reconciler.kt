@@ -29,6 +29,7 @@ import io.github.jasondorjeshort.dystopo.areas.RefreshAllowance
 import io.github.jasondorjeshort.dystopo.areas.RefreshMode
 import io.github.jasondorjeshort.dystopo.areas.RefreshTrigger
 import io.github.jasondorjeshort.dystopo.areas.SourceOffer
+import io.github.jasondorjeshort.dystopo.areas.TileSizes
 import io.github.jasondorjeshort.dystopo.areas.Want
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
@@ -218,6 +219,9 @@ internal class Reconciler(
         /** Too many tiles failed. */
         FAILING, FULL, DISK,
 
+        /** T619: more came than was reckoned, and the offline budget is used up ([overBudget]). */
+        BUDGET,
+
         /** Something threw that is no fault of the disk ([Ended.why]). */
         FAULT,
 
@@ -239,6 +243,9 @@ internal class Reconciler(
     ) {
         /** Nothing is needed any more of what the area reaches itself. */
         val whole: Boolean get() = left == 0 && heldBack == 0
+
+        /** T619: all of it came: also where the budget ended the pass at the last blocks under way, which were still saved. */
+        val finished: Boolean get() = whole && (reason == Reason.DONE || reason == Reason.BUDGET)
 
         /** Every block was looked at: what is missing now was asked for and did not come. */
         val looked: Boolean get() = reason == Reason.DONE && left != null && (!silent || left == 0)
@@ -374,6 +381,11 @@ internal class Reconciler(
         cancels += id // before the pass is looked for: one that begins just now sees it
         try { areas.setCancelled(id, true) } catch (e: IOException) { trouble = said(e) }
         pass?.takeIf { it.area.id == id }?.stop(Reason.CANCELLED)
+    }
+
+    /** T619: the pass over [id] may not go on: the budget is used up. What came stays. */
+    fun overBudget(id: String) {
+        pass?.takeIf { it.area.id == id }?.stop(Reason.BUDGET)
     }
 
     /** Area [id] has left the list: its tap goes, with what that brought ([end]), and so does a cancel, which was that area's and no later one's with the same id. */
@@ -521,7 +533,8 @@ internal class Reconciler(
 
     /**
      * What a pass over all that [ask] wants would bring now, whether or not such an area is on the list: each block as deep as anyone who asks
-     * wants it, as the pass fetches it. The bytes are estimates but for those of the older blocks that go. It looks at every block: not for a thread that draws.
+     * wants it, as the pass fetches it. The bytes of the older blocks that go are theirs; those that come go by the size of the tiles that the blocks have
+     * of this ground already ([TileSizes], T619). It looks at every block: not for a thread that draws.
      * T575: [instead]: it takes the place of that area, which asks for nothing then.
      */
     fun cost(ask: AreaAsk, instead: String? = null): LoopApp.Cost {
@@ -536,29 +549,33 @@ internal class Reconciler(
             wanted?.plus(own) ?: own, 0L, now(), ::copies, { offers[it.layer] }, worse = { k -> offers[k.layer]?.let { ledger.worse(k, it.dataset) } },
             asked = asked?.plus(own) ?: own, builtMs = builtMs, givenUp = givenUp,
         )
-        var adds = 0L
+        val estimates = BlockLayer.entries.associateWith { 0L }.toMutableMap()
+        val sizes = TileSizes.Held()
         var replaces = 0L
+        var renews = 0L
         var mapTiles = 0L
-        var mapBytes = 0L
         var tiles = 0L
         var ofMaps = 0L
         for ((key, _) in own.walk()) {
             val n = plan.need(key) ?: continue
+            if (n.state != BlockState.MISSING) store.sizeOf(n, sizes)
             if (n.state == BlockState.MET) {
                 if (maps(key).any { it.completeTo(n.depth) } && store.copies(key).none { it.copy.completeTo(n.depth) }) ofMaps += lacking(src.copyOf(key.layer), key, n.depth).size
                 continue
             }
             val come = if (asksAll(n, src)) BlockTiles.whole(key, n.depth).count else lacking(src.copyOf(key.layer), key, n.depth).size
             tiles += come
-            val bytes = bytesOf(n, src)
-            adds += bytes
-            if (key.layer == BlockLayer.MAP) {
-                mapTiles += come
-                mapBytes += bytes
+            estimates[key.layer] = estimates.getValue(key.layer) + bytesOf(n, src)
+            if (key.layer == BlockLayer.MAP) mapTiles += come
+            if (n.state != BlockState.MISSING) {
+                replaces += store.files(key).filter { !it.staged }.sumOf { store.bytesOf(it) }
+                renews += come
             }
-            if (n.state != BlockState.MISSING) replaces += store.files(key).filter { !it.staged }.sumOf { store.bytesOf(it) }
         }
-        return LoopApp.Cost(adds, replaces, elevationOnly = adds > 0L && mapTiles == 0L, mapTiles = mapTiles, tiles = tiles, ofMaps = ofMaps, mapBytes = mapBytes)
+        val by = sizes.sizes()
+        val bytes = estimates.mapValues { (l, n) -> by.of(l, n) }
+        val adds = bytes.values.sum()
+        return LoopApp.Cost(adds, replaces, elevationOnly = adds > 0L && mapTiles == 0L, mapTiles = mapTiles, tiles = tiles, ofMaps = ofMaps, mapBytes = bytes.getValue(BlockLayer.MAP), renews = renews)
     }
 
     /** T575: whether something that [ask] asks for is not in the blocks on the phone, whatever its age; also without a source. It looks at every block. */

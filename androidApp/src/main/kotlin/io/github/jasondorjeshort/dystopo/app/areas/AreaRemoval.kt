@@ -279,15 +279,14 @@ internal fun countedPrefixes(byPrefix: Map<String, TilesItem>, phones: Set<Strin
     if (!blocksOnly || phones.isEmpty()) byPrefix else byPrefix.filterKeys { it.substringBefore('/') !in phones }
 
 /**
- * T615: the estimate beside [countBytes], of the same ground: all that a download of [r] asks [server] for, and what the blocks hold for it beyond that
- * ([besideBytes]). Without the second part an area whose tiles an older app fetched reads as nearly twice its plan or more.
+ * T615, T619: the size of all of [r], of which [held] bytes ([countBytes]) are on the phone: those and what its blocks still lack
+ * ([AreaStanding.bytesLeft]), so a finished area's is what it takes. Looks at every block: not for a thread that draws.
  */
-internal fun Areas.plannedBytes(r: Record, server: String? = r.source): Long = areaFetch(askedOf(r.area, server), null).bytes + besideBytes(r, server)
+internal fun Areas.plannedBytes(r: Record, held: Long): Long =
+    plannedBytes(held, runCatching { AreaLoop.standing(r) }.onFailure { Log.w(TAG, "the plan of ${r.name} without what it lacks", it) }.getOrNull())
 
-/** T615: the second part of [plannedBytes]. Looks into the files: not for a thread that draws. */
-internal fun Areas.besideBytes(r: Record, server: String? = r.source): Long = runCatching {
-    besideBytes(OnlineService.get(app).blocks, askedOf(r.area, server), wantedBlocks.of(r), itsCopies)
-}.onFailure { Log.w(TAG, "the plan of ${r.name} without what lies beside it", it) }.getOrDefault(0L)
+/** T619: [held] and what [s] says is still lacking; null: how it stands is not known. Pure. */
+internal fun plannedBytes(held: Long, s: AreaStanding?): Long = held + (s?.bytesLeft ?: 0L)
 
 // T421 (ADR 0075, "Every holding listed"): what the pins hold, by kind
 @Volatile private var tripMemo: Triple<AreaPins, Long, Long>? = null

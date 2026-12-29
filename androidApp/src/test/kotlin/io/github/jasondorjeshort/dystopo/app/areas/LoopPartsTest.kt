@@ -380,6 +380,8 @@ internal class LoopPartsTest {
         end(Reconciler.Reason.NETWORK, 3).let { assertTrue(it.stalledByNetwork && it.state == "partial") }
         end(Reconciler.Reason.GRANT, 3).let { assertTrue(it.capStopped) }
         end(Reconciler.Reason.FULL, 3).let { assertTrue(it.full) }
+        end(Reconciler.Reason.BUDGET, 0).let { assertEquals("done", it.state, "T619") }
+        end(Reconciler.Reason.BUDGET, 3).let { assertEquals("partial", it.state, "T619") }
         end(Reconciler.Reason.CANCELLED, 3).let { assertTrue(it.cancelled && it.state == "cancelled") }
         assertEquals("cancelled", end(Reconciler.Reason.DONE, 0, null).state, "its area went")
         assertFalse(end(Reconciler.Reason.DONE, 0).handedOn, "that is said once all is written")

@@ -405,7 +405,52 @@ class EditShape(unittest.TestCase):
     GOOD = {"grown": {"shown": {**SHOWN, "downloadTiles": 300, "downloadBytes": 9500}, "came": 300, "fetched": 300, "lost": 0, "freedBytes": 0, "cameBytes": 9000, "stored": 9100, "served": 320},
             "shrunk": {"shown": {**SHOWN, "freesBytes": 1000}, "came": 0, "lost": 300, "freedBytes": 1050, "changed": 0, "stored": -1060, "served": 12},
             "less": {"shown": {**SHOWN, "freesBytes": 500}, "came": 0, "lost": 60, "freedBytes": 500, "shallow": 0, "stored": -510, "served": 0},
-            "undone": {"changed": False, "canSave": False, "blocks": 0, "same": True}, "refused": {"status": 409, "why": part.EDIT_TRIP_SAYS}}
+            "undone": {"changed": False, "canSave": False, "blocks": 0, "same": True}, "refused": {"status": 409, "why": part.EDIT_TRIP_SAYS}, "sizes": {}}
+    ROW = "23 MB downloaded \u00b7 100% on this phone"
+    WIDE = {"shown": {"downloadTiles": 548, "downloadMapTiles": 348, "downloadBytes": 15_000_000, "renewsTiles": 348, "renewsLine": "Includes 348 tiles that replace older ones on this phone."},
+            "came": 552, "fetched": 548, "cameMap": 350, "cameBytes": 16_000_000, "renewed": 348, "wants": 348, "rowBefore": ROW, "rowAfter": ROW}
+
+    def test_the_sizes_of_a_widened_area(self):
+        """T619"""
+        self.assertEqual(part.sizes_problems("flat", self.WIDE), [])
+        plain = {**self.WIDE, "shown": {**self.WIDE["shown"], "renewsTiles": 0, "renewsLine": None}, "renewed": 0, "wants": 0}
+        self.assertEqual(part.sizes_problems("steep", plain), [])
+        for more, says in (({"cameBytes": 30_000_000}, "bytes shown"), ({"cameBytes": 0}, "bytes shown"), ({"cameMap": 340}, "340 of the map"), ({"fetched": 440}, "440 fetched"), ({"came": 700}, "700 came"), ({"renewed": 300}, "300 did"),
+                           ({"rowBefore": "23 MB downloaded (about 68 MB planned) \u00b7 100% on this phone"}, "finished row"), ({"rowAfter": None}, "finished row"),
+                           ({"shown": {**self.WIDE["shown"], "renewsLine": None}}, "card says None")):
+            bad = part.sizes_problems("flat", {**self.WIDE, **more})
+            self.assertTrue(any(says in b for b in bad), (more, bad))
+        self.assertTrue(part.sizes_problems("flat", {**plain, "wants": 348}), "the newer map was not noticed")
+        far = {**self.WIDE, "cameBytes": 19_300_000}
+        self.assertEqual((len(part.sizes_problems("flat", far)), part.sizes_problems("hills beside", far)), (1, []), "22 % too low")
+        self.assertEqual(len(part.sizes_problems("hills beside", {**self.WIDE, "cameBytes": 21_000_000})), 1, "29 % too low, as it was without the floor")
+        self.assertEqual(len(part.edit_shape_problems({**self.GOOD, "sizes": {"flat": {**self.WIDE, "cameMap": 1}}})), 1)
+
+    SAYS = "This area is about 46 MB; 0.1 MB of your 40 MB offline budget is in use. Make the area smaller, choose less detail, or raise the budget in Settings \u203a Storage."
+    REST = {"state": "partial", "error": SAYS, "came": 0, "lost": 0, "asked": 3}
+    GUARD = {"before": 25_000_000, "shown": 12_800_000, "shownFits": True, "budget": 39_000_000, "stopped": {**REST, "came": 90, "asked": 95, "fetched": 90, "over": 2_500_000},
+             "waited": REST, "restarted": REST, "retried": REST, "whole": {"state": "done", "error": None, "came": 200, "lost": 0, "asked": 112, "bytes": 60_000_000}}
+
+    def test_the_budget_ends_a_pass(self):
+        """T619"""
+        self.assertEqual(part.guard_problems(self.GUARD), [])
+        for of, more, says in (("budget", 60_000_000, "lie between"), ("shown", 14_500_000, "lie between"), ("shownFits", False, "lie between"), ("stopped", {"state": "done", "error": None}, "ended as done"),
+                               ("stopped", {"error": "Stopped: the phone is full"}, "ended as partial"), ("stopped", {"over": 0}, "0 bytes past"), ("stopped", {"over": 30_000_000}, "30000000 bytes past"),
+                               ("stopped", {"came": 80}, "90 tiles fetched"), ("stopped", {"came": 200}, "200 kept of 200"), ("waited", {"came": 4}, "waited"), ("restarted", {"asked": 400}, "restarted"),
+                               ("retried", {"error": None}, "retried"), ("retried", {"lost": 1}, "retried"), ("whole", {"state": "partial"}, "larger budget"), ("whole", {"asked": 500}, "larger budget")):
+            bad = part.guard_problems({**self.GUARD, of: {**self.GUARD[of], **more} if isinstance(more, dict) else more})
+            self.assertTrue(any(says in b for b in bad), (of, more, bad))
+        self.assertEqual(len(part.edit_shape_problems({**self.GOOD, "guard": {**self.GUARD, "waited": {**self.REST, "came": 4}}})), 1)
+
+    def test_a_larger_tile_is_the_same_picture(self):
+        """T619"""
+        end = b"\0\0\0\0IEND\xaeB`\x82"
+        a, b = (part.padded(b"\x89PNG\r\n\x1a\n" + b"x" * 40 + end, name, 1000) for name in ("/dem/13/1/2.png", "/dem/13/1/3.png"))
+        self.assertEqual((len(a), a[-12:], a[:48]), (60 + 1000, end, b"\x89PNG\r\n\x1a\n" + b"x" * 40))
+        n = int.from_bytes(a[48:52], "big")
+        self.assertEqual((a[52:56], 48 + 12 + n), (b"tEXt", len(a) - 12))
+        self.assertEqual(part.zlib.crc32(a[52:56 + n]), int.from_bytes(a[56 + n:60 + n], "big"))
+        self.assertNotEqual(a, b)
 
     def test_each_wrong_is_named(self):
         self.assertEqual(part.edit_shape_problems(self.GOOD), [])
@@ -966,6 +1011,20 @@ class RoutePieces(unittest.TestCase):
         self.assertIn("no elevation tile 13/", part.ground_problems(at, ["W"], FakeServer(dem=(200, b"", None)))[0])
         self.assertIn("HTTP 502", part.ground_problems(at, ["W"], FakeServer(dem=(502, b"", "HTTP 502")))[0])
 
+    def test_the_tiles_a_failed_download_lacked(self):  # T619: a new build of the public map, of which a server that is cut off holds less
+        at, box = "http://10.0.2.2:8816", (-121.60, 46.83, -121.55, 46.87)  # in block 332/721
+        self.assertEqual(part.unanswered(at, box, FakeServer()), "")
+        server = FakeServer(lacks={(9, 83, 180), (10, 166, 360), (14, 0, 0)}, flat={(13, 1328, 2884)})
+        refuses = lambda url: (500, b"", "HTTP 500 java.net.ConnectException") if "/osm/" in url else server(url)
+        said = part.unanswered(at, box, refuses)
+        self.assertIn("not the app: it does not give map tile 9/83/180: HTTP 500 java.net.ConnectException; map tile 10/166/360: HTTP 500", said)
+        self.assertIn("map is of 20260101_000000_pt", said)
+        self.assertNotIn("elevation", said, "a tile that is only not made yet is given")
+        self.assertIn("elevation tile 13/1328/2884: HTTP 502", part.unanswered(at, box, FakeServer(flat={(13, 1328, 2884)}, dem=(502, b"", "HTTP 502"))))
+        many = FakeServer(lacks={(14, x, 5770) for x in range(2656, 2664)})
+        self.assertEqual(part.unanswered(at, box, lambda url: (500, b"", None) if "/osm/" in url else many(url)).count("map tile"), 6)
+        self.assertIn("could not be asked: GET /live/sources: HTTP 404", part.unanswered(at, box, lambda url: (404, b"", "HTTP 404")))
+
     def test_which_circles_the_ground_is_asked_for(self):  # T578c
         rainier = {"pack": "rainier", "off": True, "bounds": [-121.95, 46.68, -121.45, 46.98]}
         no_lake = {(14, 3006, 5656)}
@@ -1273,6 +1332,8 @@ class FakeServer:
     def touched(bbox, z):
         n = 1 << z
         w, s, e, north = map(float, bbox.split(","))
+        if w >= e or s >= north:
+            return []  # T619: as the server does, to which a box without an area is none
         xs = [math.floor((lon + 180) / 360 * n) for lon in (w, e)]
         ys = [math.floor((1 - math.log(math.tan(math.pi / 4 + math.radians(lat) / 2)) / math.pi) / 2 * n) for lat in (north, s)]
         return [(x, y) for x in range(xs[0], xs[1] + 1) for y in range(ys[0], ys[1] + 1)]

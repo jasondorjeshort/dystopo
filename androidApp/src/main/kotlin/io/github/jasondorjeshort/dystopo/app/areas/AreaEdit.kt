@@ -183,6 +183,9 @@ internal const val SAVE = "Save"
 
 /** T575: what Save does: [downloads] as the loop's pass would bring it (null: it starts none), [frees] the bytes that leave the phone, [gone] what the area lets go. */
 class EditCost(val downloads: AreaFetch?, val frees: Long, val gone: BlockSet? = null) {
+    /** T619: "Includes 348 tiles that replace older ones on this phone."; null: all that comes is new. The source may have newer data of ground that is held. */
+    val renewsLine: String? get() = downloads?.renews?.takeIf { it > 0 }?.let { "Includes ${String.format(java.util.Locale.US, "%,d", it)} ${if (it == 1L) "tile that replaces an older one" else "tiles that replace older ones"} on this phone." }
+
     /** "Downloads 40 MB, frees 12 MB"; a half that is nothing is left out. */
     val line: String get() {
         val down = downloads?.takeIf { it.tiles > 0 }?.let { "ownloads ${aboutSize(it.bytes)}" }
@@ -357,8 +360,9 @@ internal fun Areas.reshape(id: String, area: AreaOfInterest, name: String, chunk
         if (loose != null) dropUnheld()
         val m = manifest(n.id)
         val counted = countBytes(n)
-        val planned = plannedBytes(n) // T615
-        after = update(n.id) { it.copy(bytes = counted ?: (it.bytes - cost.frees).coerceAtLeast(0L), tiles = m?.tileCount ?: it.tiles, estimateBytes = planned) } ?: n
+        val bytes = counted ?: (n.bytes - cost.frees).coerceAtLeast(0L)
+        val planned = plannedBytes(n, bytes) // T615
+        after = update(n.id) { it.copy(bytes = bytes, tiles = m?.tileCount ?: it.tiles, estimateBytes = planned) } ?: n
     } finally {
         letGo?.let(AreaLoop::giveBack)
         synchronized(this) { lowerings = lowerings.filter { it.id != e.id } }
@@ -399,6 +403,7 @@ class EditCount(
 
     fun json(): Map<String, Any?> = linkedMapOf(
         "id" to id, "changed" to changed, "downloadBytes" to (cost.downloads?.bytes ?: 0L), "downloadTiles" to (cost.downloads?.tiles ?: 0L), "freesBytes" to cost.frees,
+        "downloadMapTiles" to (cost.downloads?.vectorTiles ?: 0L), "renewsTiles" to (cost.downloads?.renews ?: 0L), "renewsLine" to cost.renewsLine,
         "waits" to waits, "heldRows" to held.size, "heldSquares" to held.sumOf { it[3] - it[2] + 1 },
     )
 }
