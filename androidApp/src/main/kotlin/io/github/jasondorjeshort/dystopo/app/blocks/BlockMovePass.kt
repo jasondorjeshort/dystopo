@@ -227,6 +227,9 @@ internal class MoveCounts(
     companion object {
         const val TRIES = 3
 
+        /** T619: the size of [r]: what the phone has of it by [held], and what [planned] makes of that. Null: it cannot be counted now. */
+        fun sizeOf(r: Areas.Record, held: (Areas.Record) -> Long?, planned: (Areas.Record, held: Long) -> Long): Size? = held(r)?.let { Size(it, planned(r, it)) }
+
         /** [now], the record on the list, with the size [s] that was counted of [r]; null where it is another by now, or gone, or the count no longer holds. Pure. */
         fun sized(now: Areas.Record?, r: Areas.Record, s: Size, still: () -> Boolean): Areas.Record? =
             if (now != r || !still()) null else r.copy(bytes = s.bytes, estimateBytes = s.planned)

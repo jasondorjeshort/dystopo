@@ -213,7 +213,7 @@ internal class BlockMoveDriver(private val app: DystopoApp, private val ahead: M
     /** T615: the sizes of the areas something was moved for, now that nothing of theirs is on its way. */
     private fun count(service: OnlineService) {
         val n = MoveCounts(
-            notes, Areas::forMoving, { service.blocks.changes }, { r -> Areas.countBytes(r)?.let { MoveCounts.Size(it, Areas.plannedBytes(r)) } },
+            notes, Areas::forMoving, { service.blocks.changes }, { r -> MoveCounts.sizeOf(r, Areas::countBytes, Areas::plannedBytes) },
             ::quiet, ::mayCount, Areas::sized,
         ).run()
         counted += n

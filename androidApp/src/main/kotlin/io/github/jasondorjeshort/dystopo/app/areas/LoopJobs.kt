@@ -68,7 +68,7 @@ internal class LoopJobs(private val progress: LoopProgress, private val app: Aro
         val u = under?.takeIf { it.job.id == id } ?: return if (r != null && end.silent) app.counted() else Unit
         val j = u.job
         try {
-            if (r != null && end.reason == Reconciler.Reason.DONE && end.whole) finish(u, r)
+            if (r != null && end.finished) finish(u, r)
         } finally {
             // T583a: whatever throws, the job is over: the map's tiles and the views go by it ([AreaDownload.at]).
             try {

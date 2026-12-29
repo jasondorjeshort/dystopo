@@ -240,6 +240,14 @@ internal fun changing(r: Areas.Record, at: String?): Boolean = r.pack == null &&
 /** T573a: the areas whose tap waits for its turn, the oldest first; [at]: the one at work; [there]: whether an area is on the list. Pure. */
 internal fun waitingTaps(taps: List<Asks.Tap>, at: String?, there: (String) -> Boolean): List<String> = taps.map { it.area }.filter { it != at && there(it) }
 
+/** T573a, T619: what an answer of the source to the pass of [j] sets off: the job counts it, the record's size follows, and where the budget is used up the pass is [stop]ped. */
+internal fun heard(j: AreaDownload.Job?, t: BlockGather.Tile, got: Fetch, progress: LoopProgress, records: LoopRecords, stop: (id: String) -> Unit) {
+    if (j == null) return
+    progress.told(j, t, got)
+    records.size(j.id)
+    if (records.overBudget(j.id)) stop(j.id)
+}
+
 /**
  * T573a: fills the [AreaDownload.Job] that the notification, the rows and the trips look at from the pass under way: its tiles and how many
  * of them need nothing more are the area's by its blocks ([AreaStanding]), so an update that finds nearly everything there begins near its
@@ -314,7 +322,7 @@ internal class LoopProgress(private val standing: (id: String) -> AreaStanding?,
         j.cancelled = end.reason == Reconciler.Reason.CANCELLED
         j.state = when {
             r == null || end.reason == Reconciler.Reason.GONE || end.reason == Reconciler.Reason.CANCELLED -> "cancelled"
-            end.reason == Reconciler.Reason.DONE && end.whole -> "done"
+            end.finished -> "done"
             else -> "partial"
         }
     }

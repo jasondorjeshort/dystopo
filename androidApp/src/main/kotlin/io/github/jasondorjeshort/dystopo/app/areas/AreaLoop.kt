@@ -317,12 +317,7 @@ internal object AreaLoop {
             drop = { route, path -> Areas.cacheKeys(route, path, held = false).forEach(s.cache::remove) },
             coarse = { route, path, got -> direct && s.direct.dropCoarseCopy(f, route, path, got) }, deepest = deepest,
             around = { gather -> if (direct) s.direct.exempt(gather) else gather() },
-            told = { t, got ->
-                jobs.job?.let { j ->
-                    progress.told(j, t, got)
-                    records.size(j.id)
-                }
-            },
+            told = { t, got -> heard(jobs.job, t, got, progress, records, stop = loop::overBudget) },
         )
         return source.also { made = Made(f, deepest, it) }
     }
@@ -386,14 +381,7 @@ internal object AreaLoop {
         override val budgetMb: Long get() = AppSettings.pinnedCacheMb
         override val pinnedBytes: Long get() = Areas.budgetBytes()
         override fun cost(r: Areas.Record): LoopApp.Cost = keptAsk(r)?.let { loop.cost(it) } ?: LoopApp.Cost(0L)
-        override fun held(r: Areas.Record) = loop.standing(r.id).let { LoopApp.Held(Areas.countBytes(r) ?: r.bytes, it?.tilesHeld?.toInt() ?: 0, it?.tilesDone?.toInt() ?: 0) }
-
-        private val sizes = HashMap<Pair<String, String?>, Long>()
-
-        override fun estimate(r: Areas.Record): Long = synchronized(sizes) {
-            if (sizes.size > MOST_SIZES) sizes.clear()
-            sizes.getOrPut(r.area.id to server) { areaFetch(askedOf(r.area, server), null).bytes }
-        } + Areas.besideBytes(r, server) // T615: [held] counts that too
+        override fun held(r: Areas.Record) = loop.standing(r.id).let { LoopApp.Held(Areas.countBytes(r) ?: r.bytes, it?.tilesHeld?.toInt() ?: 0, it?.tilesDone?.toInt() ?: 0, it?.bytesLeft ?: 0L) }
 
         override val server: String? get() = service.fetcher?.server
         override val public: Boolean get() = server == DirectSources.SERVER
@@ -401,8 +389,6 @@ internal object AreaLoop {
         override fun versionChanges(): Long = service.fetcher?.sourceList?.sumOf { it.versionChanges.get() } ?: 0L
         override fun began(r: Areas.Record, cause: Reconciler.Cause) = jobs.began(r, cause)
         override fun ended(id: String, r: Areas.Record?, end: Reconciler.Ended, auto: Boolean) = jobs.ended(id, r, end)
-
-        private const val MOST_SIZES = 200
     }
 
     private object Around : LoopJobs.Around {
