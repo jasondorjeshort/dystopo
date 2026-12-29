@@ -291,14 +291,17 @@ internal class BothStores(private val blocks: BlockStore, val loose: HeldReader)
         return m
     }
 
-    override fun spans(copy: String, ext: String, z: Int, y: Int, x0: Int, x1: Int, out: SpanList) {
+    override fun spans(copy: String, ext: String, z: Int, y: Int, x0: Int, x1: Int, out: SpanList) = spans(copy, ext, z, y, x0, x1, out, null)
+
+    /** [seen], T618: of a walk over many rows, the tiles of [copy] in each block that it has met. */
+    fun spans(copy: String, ext: String, z: Int, y: Int, x0: Int, x1: Int, out: SpanList, seen: MutableMap<BlockKey, BlockTiles>?) {
         loose.spans(copy, ext, z, y, x0, x1, out)
         val layer = if (blocks.isEmpty) null else layerOf(copy, ext)
         var x = x0
         while (layer != null && x <= x1) {
             val key = BlockKey.of(layer, z, x, y) ?: return
             val end = if (key.isTrunk) x else minOf(x1, ((key.x + 1) shl (z - key.z)) - 1)
-            val t = inBlocks(copy, key)
+            val t = seen?.getOrPut(key) { inBlocks(copy, key) } ?: inBlocks(copy, key)
             if (t.count > 0) for (i in x..end) if (t.has(BlockTiles.index(key, z, i, y))) out.add(i, i)
             x = end + 1
         }

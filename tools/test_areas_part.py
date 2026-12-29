@@ -1550,6 +1550,58 @@ class ListStates(unittest.TestCase):
             self.assertIn(says, got[0])
 
 
+class ListOpens(unittest.TestCase):
+    """T618."""
+    WAIT = part.OPENS_COUNTING
+    FINAL = {"area:big": "Paused at 84%", "area:s1": "Saved"}
+    REMOVED = {f"area:r{i}": "Saved" for i in range(part.OPENS_REMOVED)}
+
+    RUN = {"figures": [[2, 0], [9, 4], [16, 9], [23, 15], [30, 40]], "end": 40, "openMs": 60000, "countMs": 3000, "state": "done", "held": True, "said": ["Waiting", "Downloading: 40%", "Building", "Saved"]}
+
+    def opening(self, **k):
+        return {"rowsMs": 300, "countedMs": 2500, "openMs": 60000, "countMs": 2000, "said": {"area:big": ["Paused at 84%"], "area:s1": ["Saved"]}, **k}
+
+    def good(self, **openings):
+        first = self.opening(said={"area:big": [self.WAIT, "Paused at 84%"], "area:s1": [self.WAIT, "Saved"]})
+        busy = self.opening(said={**self.opening()["said"], "area:r1": ["Saved", "Removing"], "area:s1": ["Saved", "Building"]})
+        return {"made": {"blocks": 16000}, "large": "area:big", "before": {**self.FINAL, **self.REMOVED}, "final": self.FINAL,
+                "openings": {"first": first, "second": self.opening(), "counting": first, "busy": busy, **openings}, "running": self.RUN}
+
+    def test_what_an_opening_gets_wrong(self):
+        self.assertEqual(part.opens_problems(self.good()), [])
+        big = lambda *said: self.opening(said={"area:big": list(said), "area:s1": ["Saved"]})
+        for made, says in ((self.good(second=self.opening(rowsMs=1000)), "second: the first rows after 1000 ms"), (self.good(second=self.opening(rowsMs=None)), "after None ms"),
+                           (self.good(counting=self.opening(countedMs=None)), "counting: never counted"), (self.good(first={**self.good()["openings"]["first"], "countedMs": 62000}), "first: all counted after 62000 ms"), (self.good(counting=big("Part saved", "Paused at 84%")), "said ['Part saved'"),
+                           (self.good(counting=big(self.WAIT)), "its finished count says 'Paused at 84%'"), (self.good(second=self.opening(said={"area:big": ["Paused at 84%"], "area:s1": ["Update available", "Saved"]})), "said ['Update available'"),
+                           (self.good(first=self.opening()), "did not say that it was being counted"),
+                           (self.good(second=big(self.WAIT, "Paused at 84%")), "was not remembered"), (self.good(busy=self.opening(countMs=6000)), "counts took 6000 of 60000 ms"),
+                           ({**self.good(), "made": {"blocks": 14999}}, "holds 14999 blocks"), ({**self.good(), "before": self.FINAL}, "2 rows before the removals and 2 after")):
+            got = part.opens_problems(made)
+            self.assertIn(says, " ".join(got))
+            self.assertEqual(len(got), 1, got)
+
+    def test_a_percent_that_stands_still_or_falls_back(self):
+        for run, says in (({"figures": [[2, 0], [9, 4], [16, 9], [23, 15], [30, 14]]}, "fell back"), ({"end": 90}, "stood still for 60 s"), ({"figures": [[2, 0], [9, 4], [24, 9], [29, 15], [30, 40]]}, "stood still for 15 s"),
+                          ({"figures": [[30, 40]]}, "said only [40]"), ({"countMs": 6000}, "counts took 6000 of 60000 ms"),
+                          ({"state": "partial"}, "ended partial"), ({"held": False}, "counts held: False")):
+            got = part.opens_problems({**self.good(), "running": {**self.RUN, **run}})
+            self.assertEqual(len(got), 1, got)
+            self.assertIn(says, got[0])
+
+    def test_what_a_row_says_as_its_download_ends(self):
+        def problems(*said):
+            return part.opens_problems({**self.good(), "running": {**self.RUN, "said": list(said)}})
+        load, last = "Downloading: 94%", "Downloading: 97%"
+        for after in (["Saved"], ["Building", "Saved"], ["Saved", "Building", "Saved"]):
+            self.assertEqual(problems(self.WAIT, "Paused at 0%", "Waiting", load, last, *after), [], after)
+        for after in ([self.WAIT, "Saved"], ["Saved", self.WAIT, "Saved"], ["Updating: 97%", "Saved"], ["Saved", "Updating: 97%", "Saved"], ["Paused at 97%", "Saved"], ["Building", "Paused at 97%", "Saved"],
+                      ["Saved", last, "Saved"], ["Building", last, "Saved"], ["Saved", "Building"], [self.WAIT], []):
+            got = problems(load, last, *after)
+            self.assertEqual(len(got), 1, (after, got))
+            self.assertIn("after its percents the row said", got[0])
+        self.assertEqual(len(problems("Waiting", "Saved")), 1, "it never said that it downloads")
+
+
 class ImportArea(unittest.TestCase):
     """T585: the made map files, and what step import-area finds wrong."""
     STANDS = {"area": "a1", "copies": 0, "gone": [True, True], "tiles": 101, "trunks": 2, "names": ["t585"], "line": None}
