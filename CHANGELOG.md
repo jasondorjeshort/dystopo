@@ -4,6 +4,10 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+### 2026-12-29
+
+- T618: Offline maps shows its rows at once [a bug, the owner on v0.1.61-alpha, 2026-12-28; before the last alpha]
+
 ### 2026-12-28
 
 - T585: A file you open becomes an area

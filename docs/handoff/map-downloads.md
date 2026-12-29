@@ -1,6 +1,6 @@
 # Map downloads
 
-Updated: 2026-12-29 00:25, by D62 (D61 renamed, main session, first checkout)
+Updated: 2026-12-29 02:26, by D62 (D61 renamed, main session, first checkout)
 Summary: active; the final map download design is ADR 0089; wave 61 builds it, one long wave with an alpha inside
 Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task.md` (first section), the `wave` skill, wave 61 in `docs/TASKS.md`; on the first PC first `out/wave61-state.md` (gitignored; its last section "RESUME HERE" holds scripts, APKs, reviews, strings, agents)
 
@@ -13,9 +13,9 @@ Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task
 ## Next
 
 1. The owner's look at the alpha: T574's default detail, the new strings, what the loop changes (below).
-2. Cleanup is done up to T585 (2026-12-28); the next chore follows T586 and T618, and takes the merged remote branches `task/T583a`, `task/T583a-2` and `task/T616` too.
-3. T585 is merged (89f15acaa). T586 is being built; T618 is built (98113ef4d), in review and a small fix round (2026-12-29).
-4. After them: T618 (Offline maps stays blank about 10 s on the owner's phone), T619 (sizes and taps said too high; the owner wants it in this alpha), T620 (routes and search wait for a large unfinished area; beside T619), T583b, T587, T589 to T591, T578e, the closing sweep, the last alpha. The sweep adds: the update from v0.1.60, a graph rebuild on a device, a two-phone run, nav-landscape, summit-log; and the checks in the board's Later that were made weaker.
+2. Cleanup is done up to T585 (2026-12-28); T618's runs from 2026-12-29 and takes the merged remote branches `task/T583a`, `task/T583a-2` and `task/T616` too.
+3. T585 (89f15acaa) and T618 (bfc19d023) are merged. T586 is in a fix round: a block from another phone could take away one that another area reads; its review and a two-phone run follow, and its merge meets T618 in `MadeInBlocksTest.kt` (the union). T619 is being built (2026-12-29).
+4. After them: T620 (routes and search wait for a large unfinished area; when a lane is free), T583b, T587, T589 to T591, T578e, the closing sweep, the last alpha. The sweep adds: the update from v0.1.60, a graph rebuild on a device, a two-phone run, nav-landscape, summit-log; and the checks in the board's Later that were made weaker.
 5. At the close: the update from the base (Hatchery `main` 8ff857e holds both carry-backs) and T595's follow-ups carried back. T608 (another session's) stays off `main` until the last alpha.
 6. Wave 62: this wave's bugs (the two ideas of 2026-12-26 on ground and shade, the route card's two gaps) and T604. The scan: the predictions due are in `docs/ideas/2026-12-11-adr-predictions-due-checklist.md`, the coordinator's to run.
 
