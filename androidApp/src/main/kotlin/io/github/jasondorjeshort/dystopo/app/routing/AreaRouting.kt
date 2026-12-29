@@ -1097,11 +1097,11 @@ object AreaRouting {
      * (the densest partition over the heap) puts it on discs; a building or ready graph routes the whole area in full detail.
      */
     fun nearEndsOnly(r: Areas.Record): Boolean {
+        if (AreaTiles.isUnfinished(r)) return false // T620: it has a block whole at z11 or deeper, or none: see [nearEndsBySize]
         states[r.id]?.takeIf { it.stamp == stampOf(r) }?.let { s ->
             if (s.status == "refused") return true
             if (s.routable || s.busy) return false
         }
-        if (AreaTiles.isUnfinished(r)) return false // T620: it has a block whole at z11 or deeper, or none: see [nearEndsBySize]
         val (z, tiles) = runCatching { AreaTiles.vectorItem(r)?.tiles?.let { t -> minOf(t.keys.max(), RoutingGraphBuilder.MAX_ZOOM).let { z -> z to t[z]?.size } } }.getOrNull() ?: return false
         return nearEndsBySize(z, (tiles ?: return false).toLong(), Runtime.getRuntime().maxMemory())
     }
