@@ -25,15 +25,19 @@ say which tiles changed, and asking for each tile costs the free host one reques
 The owner, 2026-12-29, on showing "Map from Dec 27": "sounds good, but the problem is there can be multiple dates. "Map from >=Dec 27" fits
 with a oldest-dating from the pack. But we don't have that much  screen space so this would need to be an options toggle."
 
+The owner, the same day: "I feel like a month-year here is more useful than a month-day.  But maybe that should be an option. Lets have
+this default on for now (we can probably turn it off for the beta, but it's more useful to me while we figure out the update system)."
+
 The related idea is what a Save in Edit shape fetches; this one is what the app knows and shows.
 
 Plan:
 - Keep the build name with each block of the public map (the version of its copy, as a server's), and read the date out of it.
-- A setting, off by default, shows one short line on an area's row in Offline maps: the oldest build date among its map tiles, "Map data of
-  27 Dec 2026 or later", in the words a file's area has today (`OfflineMapList.kt`). Elevation is not counted. An area with any map tile of
+- One setting with three choices, Off, Month and year (the default) and Full date, shows one short line on an area's row in Offline maps:
+  the oldest build date among its map tiles, "Map data of Dec 2026 or later" or "Map data of 27 Dec 2026 or later", in the words a file's
+  area has today (`OfflineMapList.kt`). On during the alpha; whether it starts Off is looked at again before the beta (the owner). Elevation is not counted. An area with any map tile of
   unknown build (stored before this change) shows no date rather than a wrong one.
 - A tile of the current build is never fetched again. A newer build alone never makes a tile stale and never shows "Update available": the
   30 days of `BlockPlan.newer` stay the rule for the public map. This needs care, since a named, later version counts as newer there today.
 - Blocks already stored stay valid under the new name: nothing is fetched again and no area becomes unreadable because of it.
-- Verify: unit tests for the oldest date, the unknown one, and a newer build under and over 30 days; an areas step with the setting on and
-  off, its row in a frame; an update from the last alpha with 0 tiles lost.
+- Verify: unit tests for the oldest date, the unknown one, and a newer build under and over 30 days; an areas step with each of the three
+  choices, the row in a frame; an update from the last alpha with 0 tiles lost.
