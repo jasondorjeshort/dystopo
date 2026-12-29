@@ -25,7 +25,7 @@ The power button can be pressed in the mitts too (the owner, 2026-12-23), so the
 - What stays behind the lock: saved tracks, sharing, settings, removal.
 - Off by default, or offered when a recording starts.
 
-Plan: one Opus-class pass, first of the mitts controls after wave 62's key pass (the owner, 2026-12-24, of three choices: "Map
+Plan: one Opus-class pass, first of the mitts controls after wave 63's key pass (the owner, 2026-12-24, of three choices: "Map
 screen only"). (1) A setting, off by default, with one line offering it when a recording starts. While it is on and a recording
 or a navigation runs, MainActivity shows over the lock screen (`setShowWhenLocked`, Android 8.1 on; on 8.0, the oldest phone the
 app takes, the setting says it cannot); it ends when both have ended. (2) One pure rule in `shared` says what is open while locked:

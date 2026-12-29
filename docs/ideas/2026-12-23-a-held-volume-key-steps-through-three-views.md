@@ -16,7 +16,7 @@ Anchor: `androidApp/src/main/kotlin/io/github/jasondorjeshort/dystopo/app/map/Vo
 the zoom today, which this would replace.
 
 The owner agreed on 2026-12-23 ("All of that sounds good"): hold volume up steps through the three views, hold volume
-down speaks (`2026-12-23-one-press-speaks-where-you-are.md`), short presses zoom; for the winter wave, not wave 62. No
+down speaks (`2026-12-23-one-press-speaks-where-you-are.md`), short presses zoom; for the winter wave, not wave 63. No
 double presses: each zoom would wait for a second press. The owner added: "Holding a key could flip key movement", read
 by the coordinator as a hold that switches the keys from zooming to moving the map.
 
@@ -28,7 +28,7 @@ phone out." So these controls are for the phone in the hand.
 - How long "the next stretch" is: a distance, a time, or to the next junction.
 - Without a route: the position, the recorded track, the area around.
 
-Plan: one Opus-class pass, second of the mitts controls (order: wave 62's key pass, the lock screen, this, the spoken press,
+Plan: one Opus-class pass, second of the mitts controls (order: wave 63's key pass, the lock screen, this, the spoken press,
 voice, tilt). (1) The keys, under "Volume keys zoom the map" with the map in front: short zooms; held up steps the views; held
 down is the spoken press's (nothing until it lands); a press begun while the app speaks is the system's volume. (2)
 `VolumeKeyZoom.kt`: short acts at the release, a hold once at `FLAG_LONG_PRESS`; a press keeps the owner its key down gave it.

@@ -28,7 +28,7 @@ Anchor: `androidApp/src/main/kotlin/io/github/jasondorjeshort/dystopo/app/nav/Na
 Use: 2026-12-24, coordinator (claude-opus-5-6): the same line spoken by touch, for bare hands: a speak action in the large readout view (`androidApp/src/main/kotlin/io/github/jasondorjeshort/dystopo/app/readout/GlanceText.kt`), since a tap on the readout bar already opens that view (`ReadoutStrip.kt`).
 
 Plan: one Opus-class pass, third of the mitts controls: after the three views (which split short from held presses) and
-wave 62's elevation call-outs (which let the voice run without navigation). (1) The press: a held volume down with the map in
+wave 63's elevation call-outs (which let the voice run without navigation). (1) The press: a held volume down with the map in
 front, nothing else; a press begun while the app speaks stays the system's volume. (2) `shared`, `readout/`: a pure rule for
 the words, in the user's units: the readout's elevation; the distance left to the end (navigating) or back (a recording's way
 back); `TurnClock.spoken` where that clock runs. Without a current fix it says so and since when, never an old figure as now.

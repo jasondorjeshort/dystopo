@@ -37,4 +37,4 @@ Verify: `JoinedRouterTest`, a case where the line costs less than the road today
 T613; T578d's replay over its 68 drives, none worse and the pieces built not many more; on the emulator the `joined`
 step of `tools/areas-part.py`.
 Out of scope: ground that is not held at all, where the marked line is the answer.
-Same files as T578e (`JoinedRouter.kt`, `MetGaps.kt`, `LongRoutes.kt`, `RoutesOnUse.kt`), open in wave 61: build after it.
+Same files as T578e (`JoinedRouter.kt`, `MetGaps.kt`, `LongRoutes.kt`, `RoutesOnUse.kt`), open in wave 62: build after it.

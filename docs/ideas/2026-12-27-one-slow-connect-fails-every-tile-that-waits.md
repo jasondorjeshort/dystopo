@@ -29,5 +29,5 @@ Verify: `OnlineFetcherTest`: one slow connect among many, the others go out (red
 `unreachableServerBacksOffAndRecovers` holds; a test that a failed fetch behind is asked again and that the tries end; on the
 emulator the T368 step of `tools/two-maps-part.py` with a stub that delays one connect by 4 s ends on the finer tiles.
 Out of scope: the 3 s and 5 s themselves, and the public sources' own reader, which reports a failed connect only with no network.
-Touches T583b (`OnlineFetcher.kt`) and T591 (the `two-maps` tools), open in wave 61: build after them. The removal idea
+Touches T583b (`OnlineFetcher.kt`) and T591 (the `two-maps` tools), open in wave 62: build after them. The removal idea
 (`2026-12-26-the-ground-stays-coarse-after-an-area-is-removed.md`) changes `behind` too: one after the other, not side by side.

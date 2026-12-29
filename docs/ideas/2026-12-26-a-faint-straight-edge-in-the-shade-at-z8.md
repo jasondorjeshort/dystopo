@@ -31,4 +31,4 @@ numbers and close this: it is barely visible, and not worth a patched library.
 Read first `docs/findings/2026-12-26-a-light-line-in-the-shade-past-a-maps-box-in-the-first-frame.md`: the same layer, also of
 unknown cause; run its next step in the same pass.
 Verify: the test above, with the frames viewed. Out of scope: the edge at a map's box at z13.6 (T568's follow-up) and our own
-shade tiles (`ShadeTiles.kt`). No open task of wave 61 owns these files; wave 62 takes the shade bugs.
+shade tiles (`ShadeTiles.kt`). No open task of wave 62 owns these files; wave 63 takes the shade bugs.

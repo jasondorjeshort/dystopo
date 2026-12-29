@@ -34,4 +34,4 @@ Verify: `OnlineFetcherTest`; `ReconcilerTest`, a server away for 2 s (the pass e
 within the 60 s and the time of the last tries), a cancel during the wait; the present stall tests hold; a step in
 `tools/areas-part.py` with a stub away for 2 s in the middle of a download.
 Out of scope: the times of the automatic tries (`ResumeCheck.BACKOFF_MS`), and the earlier run with 79 failed tiles, unproven.
-Touches T583b (`Reconciler.kt`, `OnlineFetcher.kt`) and T585 (`Reconciler.kt`), open in wave 61: build after them.
+Touches T583b (`Reconciler.kt`, `OnlineFetcher.kt`) and T585 (`Reconciler.kt`), open in wave 62: build after them.

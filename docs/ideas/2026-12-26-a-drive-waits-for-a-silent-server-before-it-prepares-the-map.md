@@ -30,4 +30,4 @@ and the rounds end; a route the phone found stands. When the rounds end without 
 Verify: `RemoteRouterTest` and `RouteStepsTest` with a server that is silent, slow, quick, or fails; on the emulator with the stub
 the first piece is asked for within 1 to 2 s of the local failure, and with a working server the route is the same as before.
 Out of scope: walks and reroutes beyond what shares this code, and the server's own memory.
-Touches T578e (`RoutesOnUse.kt`, `LongRoutes.kt`) and T590 (`RoutePlanner.kt`), both open in wave 61: build after them.
+Touches T578e (`RoutesOnUse.kt`, `LongRoutes.kt`) and T590 (`RoutePlanner.kt`), both open in wave 62: build after them.

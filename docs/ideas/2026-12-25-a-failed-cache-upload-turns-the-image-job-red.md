@@ -19,4 +19,4 @@ use of the `gha` cache backend in the workflows.
 Verify: a CI run of the task branch is green and its smoke steps after the build ran; on a throwaway branch a `RUN false` in
 `server/Dockerfile` still turns the job red (delete that branch after). A lost connection to the cache service cannot be made
 to happen on demand: the report says so.
-Out of scope: the `actions/cache` steps, and a limit on how long the upload may take. No open task of wave 61 owns `ci.yml`.
+Out of scope: the `actions/cache` steps, and a limit on how long the upload may take. No open task of wave 62 owns `ci.yml`.
