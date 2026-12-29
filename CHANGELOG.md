@@ -6,6 +6,8 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-29
 
+- T622: The Panorama's "List view" button goes [the owner, 2026-12-29; small, before v0.1.62-alpha]
+- T621: The areas steps do not depend on the week's public map [a tool's bug, found in T619, 2026-12-29; before the closing sweep and any run of an areas step]
 - T619: The size and the taps an area is said to need are near what it takes [a bug, the owner on v0.1.61-alpha, 2026-12-28; before the last alpha]
 - T618: Offline maps shows its rows at once [a bug, the owner on v0.1.61-alpha, 2026-12-28; before the last alpha]
 

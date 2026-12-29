@@ -27,7 +27,7 @@ import io.github.jasondorjeshort.dystopo.horizon.SkyView
  *   old fix, and `position`, `lat`, `lon`, `provider` of the one position), `listPx` (the list's viewport in the Compose
  *   root) and `switchPx` (the List's switch), `lastRow` (`kind:id` of the last row shown in the Panorama) and `rowsShown`.
  *   `wait=<ms>` waits that long for the Panorama's peaks at the List's place (or its reason for none).
- * - `POST /skylist`: `open=1` the Panorama's list button (from the Panorama; from elsewhere as the switch's "List");
+ * - `POST /skylist`: `open=1` opens the List as a tap on the switch's "List" does (T622: the Panorama's own button is gone);
  *   `row=peak:<name>|sun|satellite:<id>` a row's tap: the Panorama shows, turned to it (409 while the List is not open,
  *   404 for no such row); then answers `GET /skylist` (with `wait`).
  */
@@ -46,7 +46,7 @@ object SkyListRoutes {
     private fun post(app: DystopoApp, r: Request): Response {
         val q = r.query
         if (q["open"] == "1" || q["open"] == "true") {
-            app.map.onMain { SkyList.openFromPanorama() }
+            app.map.onMain { ViewSwitch.select(SkyView.LIST) }
             val until = SystemClock.elapsedRealtime() + 10_000
             while (!app.map.onMain { HorizonUi.open && HorizonUi.view == SkyView.LIST } && SystemClock.elapsedRealtime() < until) Thread.sleep(100)
             Thread.sleep(600)

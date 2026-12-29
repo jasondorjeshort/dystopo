@@ -2450,12 +2450,13 @@ def wait_panorama_ready(dev, nodes, seconds=120):
 def panorama_step(dev):
     """T326: the switch's third segment, all by taps and one-finger swipes. From the map with nothing selected, "Panorama"
     opens the Panorama view at the fix (its label "Panorama from: Your location"; the frame `panorama`: T351's lens on the
-    whole window, the layered skyline, the level line, the bearing tape, the peaks named, Layers and List view, Follow
+    whole window, the layered skyline, the level line, the bearing tape, the peaks named, Layers, Follow
     phone and the zoom buttons); T351: "Layers" opens and closes the panel (`panorama-layers`); a sideways
     swipe across the plot turns the view (its spoken label's bearing changes; `panorama-turned`); "Zoom in" twice narrows
     the field of view (`panorama-zoomed`); the view's "Map" segment closes it. Then a long-press at Mount Rainier's summit
     and the segment: the Panorama opens there (the frame `panorama-point`: the amber place line "At Mount Rainier, ... of
-    you" with "Back to here"), "Back to here" returns to the fix, "Map" closes it. T327: before "Map", a tap on Mount
+    you" with "Back to here"), the switch's "List" opens the List at the same place and "Panorama" returns (T622,
+    `panorama-point-list`), "Back to here" returns to the fix, "Map" closes it. T327: before "Map", a tap on Mount
     Rainier's row in the Peaks list turns the view to it (`panorama-target`: facing the bearing its second line gives, T336, within 3 degrees), swipes turn it off the
     view and the edge arrow stands with its line ("Mount Rainier, 40° left"; `panorama-arrow`), and a tap on the arrow turns
     the view back to it (the arrow gone). T426: after the first frame, held sideways with auto-rotate off the view is wide
@@ -2549,6 +2550,7 @@ def panorama_step(dev):
             # The summit's named feature: Columbia Crest on the Rainier pack (Mount Rainier's own point lies 100 m off).
             if not place or not place.startswith("At "):
                 errors.append(f"the place line at the summit is {place!r}, not a named feature's ('At ...')")
+            panorama_list_at_point(dev, nodes, place, out, errors)  # T622
         panorama_back_to_fix_and_map(dev, out, errors)  # T351
     panorama_follow(dev, out, errors)  # T331
     frames = out.pop("frames")
@@ -2720,8 +2722,8 @@ def panorama_target_and_arrow(dev, out, errors):
     """T327: by taps and one-finger swipes on the Panorama view: Mount Rainier's row in the Peaks list (scrolled to) makes
     it the target and turns the view to it (frame `panorama-target`); two swipes across the plot turn it off the view and
     the edge arrow stands with its line (frame `panorama-arrow`); a tap on the arrow turns the view back (the arrow gone).
-    T344: the Peaks list is the List view's: the Panorama's list button opens it, and the row's tap shows the Panorama
-    turned. Answers the nodes."""
+    T344: the Peaks list is the List view's: the switch's "List" opens it (T622: the Panorama has no button of its own for
+    it), and the row's tap shows the Panorama turned. Answers the nodes."""
     nodes = dev.nodes()
     plot = panorama_plot(nodes)
     if not plot:
@@ -2729,14 +2731,15 @@ def panorama_target_and_arrow(dev, out, errors):
         return nodes
     pb = plot["bounds"]
     before = panorama_bearing(plot.get("desc"))
-    button = dev.find(LIST_BUTTON, nodes)
-    if not button:
-        errors.append(f"no list button on the Panorama (texts: {dev.texts(nodes)[:25]})")
+    no_list_button(dev, nodes, errors)
+    seg = dev.find(LIST_SEGMENT, nodes)
+    if not seg:
+        errors.append(f"no List segment on the Panorama (texts: {dev.texts(nodes)[:25]})")
         return nodes
-    dev.tap(button)
+    dev.tap(seg)
     title, nodes = dev.wait_for(LIST_TITLE, 10)
     if not title or panorama_plot(nodes):
-        errors.append(f"the list button did not open the List view (texts: {dev.texts(nodes)[:25]})")
+        errors.append(f"the List segment did not open the List view (texts: {dev.texts(nodes)[:25]})")
         return nodes
     row, nodes = list_row(dev, nodes, PANORAMA_TARGET_PEAK, title["bounds"][3])
     if not row:
@@ -2899,8 +2902,37 @@ def panorama_follow(dev, out, errors):
 
 # T344
 LIST_TITLE = "^List view$"  # the List view's heading (app/skylist/SkyListScreen.kt, SkyListStrings.TITLE)
-LIST_BUTTON = "^List view$"  # the Panorama's small list button (SkyListStrings.OPEN), in its heading row
 LIST_SECTIONS = ("Show:", "Peaks", "Sun", "Satellites")  # the pane's sections as the List shows them (T327's order)
+
+
+def no_list_button(dev, nodes, errors):
+    """T622: the Panorama has no "List view" button. Read only while its plot shows: the List's heading is the same words."""
+    if panorama_plot(nodes) and dev.find(LIST_TITLE, nodes):
+        errors.append("the Panorama still shows a 'List view' button")
+
+
+def panorama_list_at_point(dev, nodes, place, out, errors):
+    """T622: from the Panorama at a chosen place (its line [place], "At Mount Rainier, ...") the switch's "List" opens the
+    List at the same place (the frame `panorama-point-list`), and "Panorama" returns to it there."""
+    no_list_button(dev, nodes, errors)
+    seg = dev.find(LIST_SEGMENT, nodes)
+    if not seg:
+        errors.append(f"no List segment on the Panorama at a chosen place (texts: {dev.texts(nodes)[:25]})")
+        return
+    dev.tap(seg)
+    title, nodes = dev.wait_for(LIST_TITLE, 10)
+    out["frames"]["pointList"] = dev.screencap("panorama-point-list")[0]
+    line = next((t for t in dev.texts(nodes) if re.match(PLACE_MOVED, t)), None)
+    out["pointListLine"] = line
+    if not title or panorama_plot(nodes):
+        errors.append(f"the List segment did not open the List at a chosen place (texts: {dev.texts(nodes)[:25]})")
+    elif not line or not place or line.split(" · ")[0] != place.split(" · ")[0]:
+        errors.append(f"the List's place line is {line!r}, the Panorama's was {place!r}")
+    seg = dev.find(PANORAMA_SEGMENT, nodes)
+    if seg:
+        dev.tap(seg)
+    if not seg or not dev.wait_for(PANORAMA_PLOT, 15)[0]:
+        errors.append("the Panorama segment did not return from the List")
 
 
 def panorama_list_step(dev):
@@ -2909,7 +2941,7 @@ def panorama_list_step(dev):
     with its help, "Show:" and the toggles, the terrain line, Peaks, Sun and Satellites), the switch at the map's own
     anchor (`switchMapPx`, `switchViewPx`); the list scrolled to Mount Rainier's row (`panorama-list-row`) and the row
     tapped: the Panorama shows, facing the bearing the row's second line gives within 3 degrees (`panorama-list-shown`);
-    the Panorama's list button opens the List again (`panorama-list-again`); then Back as a user presses it: the pick
+    the Panorama has no "List view" button (T622), and the switch's "List" opens the List again (`panorama-list-again`); then Back as a user presses it: the pick
     first (the List stays), then the view closes to the map (`panorama-list-back`; `backsToMap`, 2 expected)."""
     t0 = time.time()
     out = {"frames": {}}
@@ -2979,16 +3011,17 @@ def panorama_list_step(dev):
             errors.append(f"the row's tap did not show the Panorama (texts: {dev.texts(nodes)[:25]})")
         elif wanted is None or bearing_apart(facing, wanted) > 3:
             errors.append(f"the row's tap did not turn the Panorama to {PANORAMA_TARGET_PEAK} (facing {facing}, wanted {wanted} within 3)")
-        button = dev.find(LIST_BUTTON, nodes)
-        if not button:
-            errors.append(f"no list button on the Panorama (texts: {dev.texts(nodes)[:25]})")
+        no_list_button(dev, nodes, errors)
+        seg = dev.find(LIST_SEGMENT, nodes)
+        if not seg:
+            errors.append(f"no List segment on the Panorama (texts: {dev.texts(nodes)[:25]})")
         else:
-            dev.tap(button)
+            dev.tap(seg)
             again, nodes = dev.wait_for(LIST_TITLE, 10)
             out["frames"]["again"] = dev.screencap("panorama-list-again")[0]
-            out["buttonOpened"] = bool(again) and not panorama_plot(nodes)
-            if not out["buttonOpened"]:
-                errors.append("the Panorama's list button did not open the List")
+            out["listAgain"] = bool(again) and not panorama_plot(nodes)
+            if not out["listAgain"]:
+                errors.append("the List segment on the Panorama did not open the List")
     missing = [s for s in LIST_SECTIONS if s not in out["sections"]]
     if missing:
         errors.append(f"the List lacks {missing}")

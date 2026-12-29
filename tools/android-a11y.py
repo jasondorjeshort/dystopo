@@ -887,7 +887,7 @@ def scr_horizon_elsewhere(c):
 def scr_panorama(c):
     """T326: the Panorama view at the fix (Paradise), opened by the switch's route as a tap on its third segment does, its
     skyline swept to the view range and its peaks named: the plot (its spoken label and four actions), the zoom buttons, the
-    pane's place line, heading, Peaks toggle and list. T351: the lens fills the window; on it Layers, List view, Follow phone
+    pane's place line, heading, Peaks toggle and list. T351: the lens fills the window; on it Layers, Follow phone
     and the zoom buttons (the heading and toggles are behind Layers: panorama-layers)."""
     c.srv.ok("POST", "/settings?aircraft=1")  # T327: Flight tracking on, so "Show:" has its four toggles
     # T330: the view in Drag (its four actions, "Follow phone" off) whatever an earlier run left; put back at the end.
