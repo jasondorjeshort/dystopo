@@ -82,6 +82,15 @@ class Phone:
             self.dev.call(f"/areas/{r['id']}", "DELETE", 300)
         until("the areas gone", lambda: not self.areas(), 120)
 
+    def close_files(self):
+        """The map files that a run before this one opened, and their areas: with them on the phone it would download and be given less."""
+        for r in self.ask("/areas").get("areas") or []:
+            self.dev.call(f"/areas/{r['id']}", "DELETE", 300)
+        for x in self.ask("/packs").get("packs") or []:
+            if x["name"].startswith("T586-opened"):
+                self.dev.call(f"/packs/delete?name={urllib.parse.quote(x['name'])}", "POST", 120)
+        until("the opened files gone", lambda: not of_files(self) and not (self.ask("/areas").get("areas") or []), 120)
+
     def frame(self, name):
         path = os.path.join(self.out, name + ".png")
         with open(path, "wb") as fh:
@@ -146,6 +155,7 @@ def attach(p, server):
     p.ask("/settings?server=" + urllib.parse.quote(server, safe=""), "POST")
     p.ask("/share/stop", "POST")
     p.clear()
+    p.close_files()
 
 
 class Link:
