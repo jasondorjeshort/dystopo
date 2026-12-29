@@ -119,8 +119,9 @@ internal object MapFiles : FileAreas.Host {
         )
     }
 
+    /** The whole world for a file that does not say where it is. */
     private fun boxOf(b: PackBounds): AreaShape.Box =
-        AreaShape.Box(b.minLon.coerceAtLeast(-180.0), b.minLat.coerceAtLeast(-AreaOfInterest.MAX_LAT), b.maxLon.coerceAtMost(180.0), b.maxLat.coerceAtMost(AreaOfInterest.MAX_LAT))
+        WantFiles.boxOfFile(b) ?: AreaShape.Box(-180.0, -AreaOfInterest.MAX_LAT, 180.0, AreaOfInterest.MAX_LAT)
 
     /** Whether the map [name] is a file's whose place another area takes. */
     fun isGivenUp(name: String): Boolean = FileAreas.isMount(name) && files.all().any { it.mount == name && it.updating != null }

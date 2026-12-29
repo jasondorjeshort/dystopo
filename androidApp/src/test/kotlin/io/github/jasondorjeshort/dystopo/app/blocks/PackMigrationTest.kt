@@ -566,6 +566,21 @@ class PackMigrationTest {
         }
     }
 
+    /** A file of the whole world says 85.0511 degrees, past what an area can have, and one may not say where it is: neither stops the list from being read and saved. */
+    @Test
+    fun theBoxOfAFileIsOneAnAreaCanHave() {
+        val world = AreaShape.Box(-180.0, -AreaOfInterest.MAX_LAT, 180.0, AreaOfInterest.MAX_LAT)
+        assertEquals(world, WantFiles.boxOfFile(PackBounds(-180.0, -85.051129, 180.0, 85.051129)))
+        assertEquals(AreaShape.Box(BOX.minLon, BOX.minLat, BOX.maxLon, BOX.maxLat), WantFiles.boxOfFile(BOX))
+        for (none in listOf(PackBounds(0.0, 0.0, 0.0, 0.0), PackBounds(170.0, 46.0, -170.0, 47.0), PackBounds(0.0, 86.0, 1.0, 87.0))) {
+            assertNull(WantFiles.boxOfFile(none))
+            val p = Phone("box${none.minLon}-${none.minLat}")
+            p.put("rainier-outdoors.pmtiles")
+            p.begin()
+            assertEquals(world, MapFiles.recordOf(p.area("rainier").copy(box = none)).area.shape)
+        }
+    }
+
     /** The app's own list, with the map switched off: killed at each of its writes and between the switch and them, the area is on it once, on, asked for by the user. */
     @Test
     fun killedInTheSaveOfTheListItIsOnItOnce() {

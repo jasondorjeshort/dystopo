@@ -4,7 +4,9 @@ import io.github.jasondorjeshort.dystopo.app.FileRangeSource
 import io.github.jasondorjeshort.dystopo.app.PackSet
 import io.github.jasondorjeshort.dystopo.app.gunzip
 import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
+import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaRecord
+import io.github.jasondorjeshort.dystopo.areas.AreaShape
 import io.github.jasondorjeshort.dystopo.areas.Ask
 import io.github.jasondorjeshort.dystopo.areas.AskReason
 import io.github.jasondorjeshort.dystopo.areas.PackFile
@@ -17,6 +19,7 @@ import io.github.jasondorjeshort.dystopo.areas.WantStore
 import io.github.jasondorjeshort.dystopo.areas.WantStubs
 import io.github.jasondorjeshort.dystopo.areas.WantView
 import io.github.jasondorjeshort.dystopo.packs.PackArchiveInfo
+import io.github.jasondorjeshort.dystopo.packs.PackBounds
 import io.github.jasondorjeshort.dystopo.packs.PackInfo
 import io.github.jasondorjeshort.dystopo.pmtiles.Compression
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
@@ -146,9 +149,19 @@ internal class WantFiles(val dir: File, private val clock: () -> Long = System::
         /** The writes in their order, each a point a crash can fall before. */
         val STEPS = listOf(STEP_COPY, STEP_STORE, STEP_STUBS, STEP_MAIN)
 
+        /**
+         * T587: the box a map file's header gives, as an area can have it; null where that is none (a header that leaves it out). A file of the whole world
+         * says 85.0511 degrees, past [AreaOfInterest.MAX_LAT]: written into the store as it was, it failed the import, and with it the whole list, at each start.
+         */
+        fun boxOfFile(b: PackBounds): AreaShape.Box? {
+            val lat = AreaOfInterest.MAX_LAT
+            return AreaShape.Box(b.minLon.coerceIn(-180.0, 180.0), b.minLat.coerceIn(-lat, lat), b.maxLon.coerceIn(-180.0, 180.0), b.maxLat.coerceIn(-lat, lat))
+                .takeIf { it.west < it.east && it.south < it.north }
+        }
+
         /** A pack on the phone as the import's fold reads it: its box and its archives' zooms, the newest file's time; null without a box. */
         fun packFileOf(info: PackInfo, mtime: Long): PackFile? {
-            val b = info.bounds ?: return null
+            val b = info.bounds?.let(::boxOfFile)?.let { PackBounds(it.west, it.south, it.east, it.north) } ?: return null
             return PackFile(info.name, b, WantDepths(info.dem?.maxZoom, info.vector?.minZoom, info.vector?.maxZoom), mtime)
         }
 
