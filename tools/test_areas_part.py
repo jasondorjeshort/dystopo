@@ -405,7 +405,25 @@ class EditShape(unittest.TestCase):
     GOOD = {"grown": {"shown": {**SHOWN, "downloadTiles": 300, "downloadBytes": 9500}, "came": 300, "fetched": 300, "lost": 0, "freedBytes": 0, "cameBytes": 9000, "stored": 9100, "served": 320},
             "shrunk": {"shown": {**SHOWN, "freesBytes": 1000}, "came": 0, "lost": 300, "freedBytes": 1050, "changed": 0, "stored": -1060, "served": 12},
             "less": {"shown": {**SHOWN, "freesBytes": 500}, "came": 0, "lost": 60, "freedBytes": 500, "shallow": 0, "stored": -510, "served": 0},
-            "undone": {"changed": False, "canSave": False, "blocks": 0, "same": True}, "refused": {"status": 409, "why": part.EDIT_TRIP_SAYS}}
+            "undone": {"changed": False, "canSave": False, "blocks": 0, "same": True}, "refused": {"status": 409, "why": part.EDIT_TRIP_SAYS}, "sizes": {}}
+    ROW = "23 MB downloaded \u00b7 100% on this phone"
+    WIDE = {"shown": {"downloadTiles": 548, "downloadMapTiles": 348, "downloadBytes": 15_000_000, "renewsTiles": 348, "renewsLine": "Includes 348 tiles that replace older ones on this phone."},
+            "came": 552, "fetched": 548, "cameMap": 350, "cameBytes": 16_000_000, "renewed": 348, "wants": 348, "rowBefore": ROW, "rowAfter": ROW}
+
+    def test_the_sizes_of_a_widened_area(self):
+        """T619"""
+        self.assertEqual(part.sizes_problems("flat", self.WIDE), [])
+        plain = {**self.WIDE, "shown": {**self.WIDE["shown"], "renewsTiles": 0, "renewsLine": None}, "renewed": 0, "wants": 0}
+        self.assertEqual(part.sizes_problems("steep", plain), [])
+        for more, says in (({"cameBytes": 30_000_000}, "bytes shown"), ({"cameBytes": 0}, "bytes shown"), ({"cameMap": 340}, "340 of the map"), ({"fetched": 440}, "440 fetched"), ({"came": 700}, "700 came"), ({"renewed": 300}, "300 did"),
+                           ({"rowBefore": "23 MB downloaded (about 68 MB planned) \u00b7 100% on this phone"}, "finished row"), ({"rowAfter": None}, "finished row"),
+                           ({"shown": {**self.WIDE["shown"], "renewsLine": None}}, "card says None")):
+            bad = part.sizes_problems("flat", {**self.WIDE, **more})
+            self.assertTrue(any(says in b for b in bad), (more, bad))
+        self.assertTrue(part.sizes_problems("flat", {**plain, "wants": 348}), "the newer map was not noticed")
+        far = {**self.WIDE, "cameBytes": 21_500_000}
+        self.assertEqual((len(part.sizes_problems("flat", far)), part.sizes_problems("hills beside", far)), (1, []), "30 % too low")
+        self.assertEqual(len(part.edit_shape_problems({**self.GOOD, "sizes": {"flat": {**self.WIDE, "cameMap": 1}}})), 1)
 
     def test_each_wrong_is_named(self):
         self.assertEqual(part.edit_shape_problems(self.GOOD), [])
