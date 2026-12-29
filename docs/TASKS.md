@@ -568,6 +568,14 @@ skips are run by hand.
 **Done when:** in that store a route inside the area is planned, and a place in it found, with under 1 s spent in `WholeBlocks`, on a first ask after a start and while tiles land; the squares found are the same as before the change (a unit test compares both ways over random changes); no view over a saved area says that it has map tiles only while that is not known; step `whole-blocks` checks the first two; the idea named above is deleted if this was its cause, else it says what was ruled out.
 **Checks:** none beyond `check` and the step.
 
+### T621. The areas steps do not depend on the week's public map [a tool's bug, found in T619, 2026-12-29; before the closing sweep and any run of an areas step]
+
+**Goal:** the server of the sweep's `areas` part is cut off from the public map host but reads the shared cache, whose `openfreemap/planet.json` names whatever weekly version another server last heard of. On 2026-12-29 at 04:42 that became 20261227, of which the cache holds almost nothing, and since then a download over the edge of the Rainier pack ends "failed 4" on every build (map tiles 9/83/180 and 10/166/360, HTTP 500 `java.net.ConnectException`). `Get-AreasServer` gets a tile cache of its own (`DYSTOPO_TILE_CACHE`) with a pinned `planet.json` and the tiles of one version that the areas steps ask for; what is rendered from elevation is copied or rendered anew, whichever the sweep's time allows, and never by a link into the shared cache. No server code changes.
+**Owns:** `tools/sweep.ps1` (`Get-AreasServer`, `Start-AreasServer`), a small tool that makes and checks that cache, `tools/areas-part.py` (the reason a failed download gives), their tests; `docs/reference/devtool-commands.md` or the page that describes the sweep's server; the scenario a verification of an areas step uses, kept in `tools/` from now on. The shared `cache` is read, never changed.
+**Interacts with:** T619 (the sentence "[the server, not the app: ...]"); T586 and T620 (their areas steps run on this server).
+**Done when:** every areas step that passed on 2026-12-28 passes with the shared cache's `planet.json` naming a version of which it holds nothing (a copy of the cache's description shows it, not the cache itself); a tile the pinned set lacks is named by the run; a fresh checkout is told how to make the set, with how many tiles it fetches from the public host (few, and once).
+**Checks:** none beyond `check` and the areas steps.
+
 ## Beside the waves: the home site
 
 ### T606. The home site behind a proxy on another machine, open to the LAN [the owner, 2026-12-25; not a wave 61 task]
