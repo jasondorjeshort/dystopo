@@ -37,6 +37,8 @@ class WholeBlocks(
     private val clock: () -> Long = System::currentTimeMillis, private val behind: (() -> Unit) -> Unit = { it() },
     /** A number that is another once a block or height tile over the square may be held otherwise; without one, any change makes all be looked at again. */
     private val ground: (Square) -> Long = { generation() },
+    /** Told of a look [behind] that failed. */
+    private val failed: (Throwable) -> Unit = {},
 ) {
     /** The whole blocks of an area, and a [name] that is another when they are. */
     class Blocks(val squares: Set<Square>) {
@@ -132,8 +134,17 @@ class WholeBlocks(
         return l?.whole
     }
 
+    /**
+     * [look] on a thread of its own, one at a time for [what]. Nobody waits for that thread but by the area's lock, which a throw lets go: who waited then
+     * counts by itself. So a throw ends here, nothing is known by it, and the next ask looks again; also where the thread could not be started.
+     */
     private fun once(what: String, look: () -> Unit) {
-        if (looking.add(what)) behind { try { look() } finally { looking -= what } }
+        if (!looking.add(what)) return
+        fun over(e: Throwable?) {
+            looking -= what
+            if (e != null) { failures.incrementAndGet(); failed(e) }
+        }
+        try { behind { over(runCatching(look).exceptionOrNull()) } } catch (e: Throwable) { over(e) }
     }
 
     /** The unfinished areas, as a copy names its holders, that ask something of block [s] and have it not whole. */
@@ -188,6 +199,9 @@ class WholeBlocks(
     /** Blocks looked at for an area since the start, each some 17 picks. */
     val looks = AtomicLong()
 
+    /** Looks [behind] that failed since the start. */
+    private val failures = AtomicLong()
+
     private class Spent { var times = 0L; var ns = 0L; var longest = 0L }
 
     private val spent = HashMap<String, Spent>()
@@ -201,9 +215,9 @@ class WholeBlocks(
         }
     }
 
-    /** `GET /holdings` `picks.whole`: the [looks], how long each thread was in here for an answer that was not there yet, and the areas counted. */
+    /** `GET /holdings` `picks.whole`: the [looks], the [failures] behind, how long each thread was in here for an answer that was not there yet, and the areas counted. */
     fun json(): Map<String, Any?> = linkedMapOf(
-        "looks" to looks.get(),
+        "looks" to looks.get(), "failures" to failures.get(),
         "waits" to synchronized(spent) { spent.toSortedMap().mapValues { (_, s) -> linkedMapOf("times" to s.times, "ms" to s.ns / 1e6, "longestMs" to s.longest / 1e6) } },
         "counted" to last.toSortedMap().mapValues { (_, l) -> linkedMapOf("whole" to l.blocks.squares.size, "tookMs" to l.took) },
     )

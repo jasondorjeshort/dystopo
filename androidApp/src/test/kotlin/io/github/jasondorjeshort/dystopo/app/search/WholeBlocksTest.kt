@@ -13,10 +13,14 @@ import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import io.github.jasondorjeshort.dystopo.packs.HeldBlock
 import io.github.jasondorjeshort.dystopo.packs.HeldPart
 import io.github.jasondorjeshort.dystopo.packs.Holdings
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -68,11 +72,24 @@ class WholeBlocksTest {
             picks.indexChanged(name, true)
             picks.stored(name)
         }
+
+        /** One tile the loose store evicts or clears: it tells no more than this. */
+        fun evict(key: BlockKey, z: Int, x: Int, y: Int) {
+            val left = (tiles[key] ?: return) - BlockTiles().plus(BlockTiles.index(key, z, x, y))
+            if (left.count == 0) tiles -= key else tiles[key] = left
+            picks.indexChanged("src/${key.layer.route}/$z/$x/$y.${if (key.layer == BlockLayer.MAP) "pbf" else "png"}", false)
+        }
         fun later() { clock += 1_000_000 }
         inline fun picks(work: () -> Unit): Int { val was = picked.get(); work(); return picked.get() - was }
     }
 
     private fun blocksOf(s: Square) = listOf(BlockKey(BlockLayer.MAP, 11, s.x, s.y)) + (0 until 16).map { BlockKey(BlockLayer.ELEVATION, 13, s.x * 4 + it % 4, s.y * 4 + it / 4) }
+
+    private fun tileOf(k: BlockKey, r: Random): Triple<Int, Int, Int> {
+        val all = ArrayList<Triple<Int, Int, Int>>()
+        BlockTiles.forEach(k) { z, x, y -> all += Triple(z, x, y) }
+        return all.random(r)
+    }
 
     @Test
     fun overRandomChangesTheSameBlocksAreWhole() {
@@ -88,10 +105,11 @@ class WholeBlocksTest {
             repeat(250) { step ->
                 repeat(r.nextInt(1, 4)) {
                     val k = keys[r.nextInt(keys.size)]
-                    when (r.nextInt(8)) {
+                    when (r.nextInt(10)) {
                         in 0..2 -> p.drop(k)
                         in 3..5 -> p.put(k)
-                        6 -> { var all = emptyList<Triple<Int, Int, Int>>(); BlockTiles.forEach(k) { z, x, y -> all = all + Triple(z, x, y) }; all.random(r).let { (z, x, y) -> p.land(k, z, x, y) } }
+                        6 -> tileOf(k, r).let { (z, x, y) -> p.land(k, z, x, y) }
+                        7, 8 -> tileOf(k, r).let { (z, x, y) -> p.evict(k, z, x, y) }
                         else -> { if (r.nextInt(6) == 0) { p.records = if (p.records.size == 2) listOf(large) else listOf(large, wide) } }
                     }
                 }
@@ -177,6 +195,82 @@ class WholeBlocksTest {
         assertEquals(false, w.has(r, Square(X + 100, Y), wait = true), "nothing is asked for there")
     }
 
+    /** An evicted tile makes its block, and no other, looked at again. */
+    @Test
+    fun anEvictedTileIsMissedInAnAnswerThatWasKept() {
+        val r = area("large", 2)
+        val p = Phone(listOf(r))
+        val (s, other) = Square(X, Y) to Square(X + 1, Y)
+        (blocksOf(s) + blocksOf(other)).forEach { p.put(it) }
+        assertTrue(p.now.has(r, s, wait = true) == true && p.now.has(r, other, wait = true) == true)
+        val looks = p.now.looks.get()
+        p.evict(blocksOf(s)[0], 14, s.x * 8 + 4, s.y * 8 + 4)
+        assertEquals(false, p.now.has(r, s, wait = true))
+        assertEquals(setOf("area:large"), p.now.missing(s))
+        assertEquals(true, p.now.has(r, other, wait = true))
+        assertEquals(looks + 1, p.now.looks.get())
+    }
+
+    /** A look behind that fails ends no thread and leaves nobody waiting; what it was for is looked at again. */
+    @Test
+    fun aLookBehindThatFailsIsMadeAgain() {
+        val r = area("large", 2)
+        val s = Square(X, Y)
+        val p = Phone(listOf(r))
+        blocksOf(s).forEach { p.put(it) }
+        var broken = true
+        var noThread = false
+        val later = ArrayList<() -> Unit>()
+        val told = ArrayList<Throwable>()
+        fun run() = later.toList().also { later.clear() }.forEach { it() }
+        val w = WholeBlocks({ if (broken) error("closed") else p.picks.block(it) }, { p.picks.generation }, { p.records }, { p.clock }, { if (noThread) throw OutOfMemoryError("no thread"); later += it }, { p.picks.groundOf(it.x, it.y) }, { told += it })
+        fun ask() { assertNull(w.has(r, s, wait = false)); assertNull(w.known(r)) }
+        ask()
+        run() // throws nothing
+        assertEquals(2, told.size)
+        assertEquals(2L, w.json()["failures"])
+        noThread = true
+        ask()
+        assertEquals(4, told.size)
+        noThread = false
+        assertFailsWith<IllegalStateException>("who waits hears of it") { w.has(r, s, wait = true) }
+        assertFailsWith<IllegalStateException> { w.of(r, wait = true) }
+        broken = false
+        ask()
+        assertEquals(2, later.size, "looked at again")
+        run()
+        assertEquals(true, w.has(r, s, wait = false))
+        assertEquals(setOf(s), w.known(r)?.squares)
+    }
+
+    /** Who waits while the count of another fails counts by itself. */
+    @Test
+    fun whoWaitsForACountThatFailsGetsAnAnswer() {
+        val r = area("large", 2)
+        val s = Square(X, Y)
+        val p = Phone(listOf(r))
+        blocksOf(s).forEach { p.put(it) }
+        val (begun, go) = CountDownLatch(1) to CountDownLatch(1)
+        val first = AtomicBoolean(true)
+        val told = java.util.Collections.synchronizedList(ArrayList<Throwable>())
+        val w = WholeBlocks(
+            { if (first.getAndSet(false)) { begun.countDown(); go.await(); error("closed") } else p.picks.block(it) },
+            { p.picks.generation }, { p.records }, { p.clock }, { Thread(it).start() }, { p.picks.groundOf(it.x, it.y) }, { told += it },
+        )
+        assertNull(w.known(r))
+        assertTrue(begun.await(30, TimeUnit.SECONDS))
+        var found: Set<Square>? = null
+        val waits = Thread { found = w.of(r, wait = true).squares }.apply { start() }
+        val end = System.nanoTime() + 30_000_000_000
+        while (waits.state != Thread.State.BLOCKED && System.nanoTime() < end) Thread.sleep(1)
+        assertEquals(Thread.State.BLOCKED, waits.state, "it waits for the count at work")
+        go.countDown()
+        waits.join(30_000)
+        assertEquals(setOf(s), found)
+        while (told.isEmpty() && System.nanoTime() < end) Thread.sleep(1)
+        assertEquals(1, told.size)
+    }
+
     @Test
     fun aGroundsNumberMovesWithItsOwnTilesAlone() {
         val p = Phone(listOf(area("large", 2)))
@@ -186,6 +280,7 @@ class WholeBlocksTest {
         moved("its map block") { p.put(blocksOf(s)[0]) }
         moved("a height block over it") { p.put(blocksOf(s)[16]) }
         moved("a loose tile") { p.land(blocksOf(s)[0], 14, s.x * 8 + 7, s.y * 8) }
+        moved("a loose tile that went") { p.evict(blocksOf(s)[0], 14, s.x * 8 + 7, s.y * 8) }
         moved("a height tile wider than it") { p.put(BlockKey(BlockLayer.ELEVATION, 10, s.x shr 1, s.y shr 1)) }
         moved("another square", moves = false) { blocksOf(Square(X + 1, Y)).forEach { p.put(it) } }
         moved("other areas") { p.records = p.records + area("more", 1) }

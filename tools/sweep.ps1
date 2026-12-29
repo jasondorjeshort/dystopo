@@ -463,7 +463,7 @@ $areasSteps = [ordered]@{
     'edit-shape' = @{ s = 350; from = 'T619: one area with three edits, three widened, one that the budget stops' }
     'list-states' = @{ s = 420; from = 'est: T576, four downloads, removals and frames' }
     'list-opens' = @{ s = 420; from = 'T618: 409 s; 20,572 blocks made up, four openings and a slow download' }
-    'whole-blocks' = @{ s = 700; from = 'est: T620, some 23,000 blocks made up, a circle, five starts and four rounds of asks under a slow download' }
+    'whole-blocks' = @{ s = 900; from = 'est: T620, some 23,000 blocks made up, a circle, six starts, two counts and four rounds of asks under a slow download' }
     'import-area' = @{ s = 400; from = 'T585: 181 s; 122 to 275 s in three runs before it had the halfway and shared parts' }
     'area-readers' = @{ s = 403; from = 'T567; T568 264 to 314' }
     'route-pieces' = @{ s = 114; from = 'T578c; 146 in a red run' }

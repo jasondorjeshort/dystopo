@@ -212,6 +212,8 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   (0: not), and `forget=1` drops the remembered counts and the last list, as a start of the app does. Debug builds: `POST
  *   /areas/fixture/large?blocks=<n>[&part=85][&small=<n>]` makes up an unfinished area at Bonneville of at least that many blocks, `part` percent of
  *   them on the phone, and `small` finished ones beside it, their tiles made up; a source must be set, and nothing is fetched. Minutes for 20,000 blocks.
+ *   T620: `?id=<area>&more=<n>` lands what is missing of the next `n` map blocks (0: none) of that area, its record left alone, and answers `whole` (its whole blocks) and
+ *   `looks` (`GET /holdings` `picks.whole`), each before and after, every block of the area (`of`) asked for at both.
  * - T407, a large area's Update: a start queued behind another download (T406) and refused at its turn says why on its row
  *   (the record's `error`) while the next queued one runs. The fixture takes `older=dem` (or `older=dem,osm`): the record holds the elevation as an area from before T398's
  *   content version did (`dem` ""), and with `osm` an older vector version too, so `olderThanSource` names them; its manifest then
@@ -845,7 +847,7 @@ private fun standingRoutes(r: Request): Response? {
         "POST" to "/areas/fixture/cells" -> makeOlder(id(), count("fail"), heldBack = true)
         "POST" to "/areas/fixture/state" -> leaveAs(id(), r.query["as"] ?: throw IllegalArgumentException("as=full|network|closed|failing|budget|nosource|cap|raise|done")) // T576
         "POST" to "/areas/fixture/unused" -> orphan(id()) // T576
-        "POST" to "/areas/fixture/large" -> ManyBlocks.make(count("blocks"), r.query["part"]?.toIntOrNull()?.coerceIn(0, 100) ?: 85, r.query["small"]?.toIntOrNull()?.coerceIn(0, 500) ?: 0) // T618
+        "POST" to "/areas/fixture/large" -> r.query["more"]?.let { ManyBlocks.more(id(), it.toIntOrNull()?.takeIf { n -> n in 0..1_000 } ?: throw IllegalArgumentException("more=0..1000")) } /* T620 */ ?: ManyBlocks.make(count("blocks"), r.query["part"]?.toIntOrNull()?.coerceIn(0, 100) ?: 85, r.query["small"]?.toIntOrNull()?.coerceIn(0, 500) ?: 0) // T618
         "GET" to "/areas/opens" -> io.github.jasondorjeshort.dystopo.app.online.OnlineService.get(DystopoApp.instance).let { mapOf("listed" to (it.blocks.listed && it.cache.ready), "openings" to SheetTimes.json()) } // T618
         "POST" to "/areas/counts" -> { // T618
             r.query["holdMs"]?.toLongOrNull()?.let { AreaCounts.holdMs = it.coerceIn(0, 60_000) }

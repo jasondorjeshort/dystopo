@@ -59,7 +59,8 @@ object AreaTiles {
     /** T573b: the blocks that an unfinished area has whole: there it counts as a finished one does. */
     val whole: WholeBlocks by lazy {
         val app = io.github.jasondorjeshort.dystopo.app.DystopoApp.instance
-        WholeBlocks({ app.tiles.picks.block(it) }, { app.tiles.picks.generation }, ::unfinished, behind = { Thread(it, "dystopo-whole-blocks").apply { isDaemon = true }.start() }, ground = { app.tiles.picks.groundOf(it.x, it.y) })
+        WholeBlocks({ app.tiles.picks.block(it) }, { app.tiles.picks.generation }, ::unfinished, behind = { Thread(it, "dystopo-whole-blocks").apply { isDaemon = true }.start() }, ground = { app.tiles.picks.groundOf(it.x, it.y) },
+            failed = { android.util.Log.w("dystopo-search", "a look at the blocks of an unfinished area failed", it) })
     }
 
     /** Whether area [r] has all it asks of the map block [s]: a finished one does. T620: looks at that block alone; null on the UI's thread while it is not known. */
