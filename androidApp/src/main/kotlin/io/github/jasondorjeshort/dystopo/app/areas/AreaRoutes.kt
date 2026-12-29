@@ -49,7 +49,8 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   again is its Update.
  * - T573a: they also give `standing` ([AreaStanding]): how a finished area lies in its blocks, what its row goes by where `speaks` is true:
  *   `blocks`, of them `missing` (`lacking`: a tile of it is nowhere on the phone) and `newer` at the source (`newerIn` its layers; null: not
- *   known), `heldBack`, and of its `tiles` `tilesHeld` and `tilesDone` (what an update does not have to fetch). Null: the record alone says it.
+ *   known), `heldBack`, and of its `tiles` `tilesHeld` and `tilesDone` (what an update does not have to fetch). T619: `bytesLeft` is about
+ *   what makes it whole ([io.github.jasondorjeshort.dystopo.areas.TileSizes]). Null: the record alone says it.
  * - `POST /areas/{id}/pin?on=0|1`: pin or unpin (T91: 409 for a pack-backed area, which is never evicted); `DELETE /areas/{id}`: remove (a box's pack is deleted, a corridor's
  *   tiles leave the cache).
  * - T106: `POST /areas/{id}/retry` is the card's Retry (the corridor downloaded again, as Download again; 409 for a
@@ -155,7 +156,7 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  * - T575 (ADR 0089): `POST /areas/{id}/edit[?wait=ms]` is the row's "Edit shape": the editor on the area's stored shape and detail; 409 with the
  *   sentence for the user where that cannot be edited (a trip's, a country, a roads row, a kind of map without a shape). `GET /areas/picker` then
  *   has `editing` (`id`, `name`, `detail`, `changed`, `newId`, `downloadBytes`, `downloadTiles`, `freesBytes`, `waits`: no source is set, `heldSquares`:
- *   the squares tinted), `fetchLine` "Downloads 40 MB, frees 12 MB", `button` "Save", `canDownload` whether Save may go, `saving`; the routes above
+ *   the squares tinted; T619: `downloadMapTiles`, and `renewsTiles` with the sentence `renewsLine`: of these tiles those that replace older ones), `fetchLine` "Downloads 40 MB, frees 12 MB", `button` "Save", `canDownload` whether Save may go, `saving`; the routes above
  *   change the shape and the detail, and `POST /areas/picker/download` is Save: it answers when what is freed is gone (`id`, `fromId`, `line`,
  *   `downloadBytes`, `freedBytes`, `tilesDeleted`, `started`, or `why` the download did not start). With `ring=` or `detail=` or `name=` and
  *   `save=1[&chunkDelayMs=N]` the edit is made at once, without the editor.

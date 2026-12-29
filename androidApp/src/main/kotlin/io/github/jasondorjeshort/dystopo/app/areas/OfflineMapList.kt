@@ -826,7 +826,9 @@ object OfflineMapList {
             if (trips.isNotEmpty()) { detail += TRIP_HELD; detail += TRIP_DETAIL_LINE } // T576: no longer on the closed row
             val share = blocks?.let { b -> b.share?.let { if (b.lacking > 0) minOf(floor(it * 100) / 100, 0.99) else it } } // T573a: never 100% of what lacks
                 ?: here?.let { if (r.state == "done") it else minOf(floor(it * 100) / 100, 0.99) } // T573b: as its word says
-            detail += "${sizeText(r.bytes)} downloaded (about ${sizeText(r.estimateBytes)} planned)" +
+            // T619: a finished area is as large as it is; of another the size of all of it, once that is known
+            val planned = if (r.state == "done" || counting) null else if (job == null && stands != null) r.bytes + stands.bytesLeft else r.estimateBytes
+            detail += "${sizeText(r.bytes)} downloaded" + (planned?.let { " (about ${sizeText(it)} planned)" } ?: "") +
                 (share?.let { String.format(Locale.US, " · %.0f%% on this phone", it * 100) } ?: if (i.indexing || counting) " · $INDEXING_LINE" else "") // T242, T618
             r.source?.let { detail += "From $it" }
             olderFrom?.takeIf { job == null && !queued }?.let { detail += if (it) OTHER_SOURCE_NOTE else OLDER_NOTE } // T406: not while it updates

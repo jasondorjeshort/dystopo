@@ -19,6 +19,8 @@ import io.github.jasondorjeshort.dystopo.areas.BlockPlan
 import io.github.jasondorjeshort.dystopo.areas.BlockSet
 import io.github.jasondorjeshort.dystopo.areas.BlockTile
 import io.github.jasondorjeshort.dystopo.areas.BlockTiles
+import io.github.jasondorjeshort.dystopo.areas.BlockVersion
+import io.github.jasondorjeshort.dystopo.areas.SourceOffer
 import io.github.jasondorjeshort.dystopo.areas.MapSchema
 import io.github.jasondorjeshort.dystopo.areas.OwnGround
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
@@ -165,7 +167,8 @@ class AreaStandingTest {
         store.commit(BlockContent(key, BlockGather.metaOf("s/osm@v1"), clock, tiles(key, depth)))
         assertEquals(0L to 0L, left())
         offered = offered + (BlockLayer.MAP to "s/osm@v2")
-        assertEquals(n(map) to bytes(map), left(), "a newer map, and nothing of the elevation")
+        assertEquals(n(map), left().first, "a newer map, and nothing of the elevation")
+        assertEquals(map.sumOf { (k, _) -> store.sizeOf(k) }.toDouble(), left().second.toDouble(), 2.0, "T619: as large as the older ones that they replace")
         // At the edges too, where nobody misses them.
         offered = offered + (BlockLayer.MAP to "s/osm@v1")
         val edge = map.first { ground(r).tiles(it.first, it.second).count == 0 }
@@ -222,6 +225,7 @@ class AreaStandingTest {
             assertEquals(listOf<Any>(6, 2, 170L), listOf<Any>(s.blocks, s.missing, s.mapLeft))
             assertEquals(4.0 / 6, s.saved!!, 1e-9, "T618")
             assertEquals(960_000.0, s.mapBytesLeft.toDouble(), 20_000.0, "$files files a block")
+            assertEquals(s.mapBytesLeft, s.bytesLeft, "T619: nothing of the elevation is lacking")
         }
     }
 
@@ -256,6 +260,28 @@ class AreaStandingTest {
         assertEquals(estimate(left) * size, s.mapBytesLeft.toDouble(), 2.0)
         assertTrue(s.mapBytesLeft < estimate(left) / 10)
         assertEquals(left.sumOf { (k, d) -> BlockTiles.whole(k, d).count.toLong() }, s.mapLeft)
+    }
+
+    /** T619: elevation goes by the area's own tiles too, from a hundred on; and what is newer at the source takes the place of what is here. */
+    @Test
+    fun theElevationLeftGoesByTheTilesThatCame() {
+        val keys = (0 until 9).map { BlockKey(BlockLayer.ELEVATION, 13, 1330 + it, 2880) }
+        fun tiles(key: BlockKey): Map<Int, BlockTile> = HashMap<Int, BlockTile>().also { out ->
+            BlockTiles.forEach(key, 15) { z, x, y -> BlockTiles.index(key, z, x, y).let { i -> out[i] = BlockTile(ByteArray(40_000).also { b -> b[0] = i.toByte() }, MapSchema.UNKNOWN) } }
+        }
+        fun count(plan: BlockPlan) = AreaStanding.of(BlockSet.of(keys), plan, { _, _ -> 0 }, { false }, { BlockTiles.whole(it.key, it.depth) }, { true }, speaks = true, size = store::sizeOf)
+        fun plan(now: String?) = BlockPlan(BlockSet.of(keys), 1L, clock, copies = { k -> store.copies(k).map { it.copy } }, offer = { now?.let { v -> SourceOffer("s/dem", BlockVersion(v)) } }, builtMs = BlockClock.WRITTEN_MS)
+        fun commit(some: List<BlockKey>) = some.forEach { store.commit(BlockContent(it, BlockGather.metaOf("s/dem@v1"), clock, tiles(it))) }
+        commit(keys.take(4))
+        assertEquals(5 * 21 * 160_000L, count(plan("v1")).bytesLeft, "84 tiles say nothing yet")
+        commit(keys.take(7))
+        assertEquals(2 * 21 * 40_000.0, count(plan("v1")).bytesLeft.toDouble(), 10_000.0)
+        count(plan("v2")).let {
+            assertEquals(7, it.newer)
+            assertEquals(2 * 21 * 40_000.0, it.bytesLeft.toDouble(), 20_000.0, "the newer ones take the old ones' room")
+        }
+        commit(keys)
+        assertEquals(0L, count(plan("v1")).bytesLeft)
     }
 
     /** What one area lacks at its own detail is what its row says, not what another wants of the same ground. */

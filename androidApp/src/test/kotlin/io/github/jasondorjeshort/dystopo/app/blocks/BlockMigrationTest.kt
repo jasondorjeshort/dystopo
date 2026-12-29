@@ -7,9 +7,6 @@ import io.github.jasondorjeshort.dystopo.app.areas.OfflineMapList
 import io.github.jasondorjeshort.dystopo.app.areas.TiledAreas
 import io.github.jasondorjeshort.dystopo.app.areas.WantBook
 import io.github.jasondorjeshort.dystopo.app.areas.WantedBlocks
-import io.github.jasondorjeshort.dystopo.app.areas.areaFetch
-import io.github.jasondorjeshort.dystopo.app.areas.askedOf
-import io.github.jasondorjeshort.dystopo.app.areas.besideBytes
 import io.github.jasondorjeshort.dystopo.app.areas.blockBytes
 import io.github.jasondorjeshort.dystopo.app.areas.blocksOnlyAfter
 import io.github.jasondorjeshort.dystopo.app.areas.START_NOT_SAVED
@@ -24,7 +21,6 @@ import io.github.jasondorjeshort.dystopo.app.online.LooseTiles
 import io.github.jasondorjeshort.dystopo.app.online.TileCache
 import io.github.jasondorjeshort.dystopo.app.options.FastPng
 import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
-import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaPins
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
@@ -168,8 +164,7 @@ class BlockMigrationTest {
         fun size(r: Areas.Record): MoveCounts.Size {
             val listed = AreaPins.cover(r.area, margin = 0)
             val loose = cache.bytesWhere(pinned = null) { k -> AreaPins.tileOf(k)!!.let { (z, x, y) -> z >= r.area.minZoom && listed[z]?.contains(x, y) == true } }
-            val own = askedOf(r.area, r.source)
-            return MoveCounts.Size(loose + blockBytes(store, wants.of(r)) { _, _ -> true }, areaFetch(own, null).bytes + besideBytes(store, own, wants.of(r)) { _, _ -> true })
+            return (loose + blockBytes(store, wants.of(r)) { _, _ -> true }).let { MoveCounts.Size(it, it) } // T619: whole areas, which lack nothing
         }
 
         var writes = 0
@@ -1443,23 +1438,6 @@ class BlockMigrationTest {
         assertEquals(1, p.count())
         assertEquals(0, p.writes)
         assertEquals(5L, p.list!!.last().bytes)
-    }
-
-    /** The estimate is of the ground the size is of: the whole cells an older app fetched are in both, once. */
-    @Test
-    fun theEstimateCountsTheSameGround() {
-        val p = older(0.3)
-        val r = p.list!!.single()
-        val asked = areaFetch(askedOf(r.area, r.source), null).bytes
-        assertEquals(asked, p.size(r).planned, "nothing is in blocks yet")
-        assertEquals(BlockMovePass.Stop.DONE, p.pass())
-        val planned = p.size(r).planned
-        assertTrue(planned > asked * 5 / 4, "$planned beside $asked")
-        val keys = p.store.all().groupBy { it.key }
-        fun BlockTiles.estimate(key: BlockKey) = ArrayList<Long>().also { l -> BlockTiles.forEach(key, key.holds) { z, x, y -> if (has(BlockTiles.index(key, z, x, y))) l += AreaManifest.estimate(key.layer.route, z) } }.sum()
-        val held = keys.entries.sumOf { (k, f) -> f.fold(BlockTiles()) { t, h -> t + p.store.tilesOf(h) }.estimate(k) }
-        assertTrue(planned >= held, "$planned of $held held")
-        assertTrue(planned - held < asked / 4, "what is asked for and not held is little: $planned, $held, $asked")
     }
 
     /** The driver counts after the walk, before it says that it is done; which areas, the walk wrote down before their first tile went. */

@@ -41,7 +41,7 @@ class OfflineMapListTest {
     enum class JobKind { NONE, QUEUED, RUNNING, PAUSED, FAILED, UPDATE_QUEUED, UPDATE_RUNNING, UPDATE_FAILED, GRAPH_RUNNING, GRAPH_FAILED, DONE }
     enum class RegionKind { NONE, BUILDING, DOWNLOADING, PAUSED, FAILED, IDLE, DONE }
     enum class Removal { NONE, COUNTING, PART }
-    enum class AreaJobKind { NONE, NEW, AGAIN, FINISHED }
+    enum class AreaJobKind { NONE, NEW, AGAIN, ENDING, FINISHED }
 
     /** One input: one map, as [source] says, in every state the code can give it. */
     data class Case(
@@ -103,6 +103,7 @@ class OfflineMapListTest {
             AreaJobKind.NONE -> null
             AreaJobKind.NEW -> L.AreaJob("a0001", true, 40.0, isNew = true)
             AreaJobKind.AGAIN -> L.AreaJob("a0001", true, 40.0, isNew = false, wasDone = c.state == "done")
+            AreaJobKind.ENDING -> L.AreaJob("a0001", true, 40.0, isNew = false) // T618: the rest of an unfinished area, which its record may call done already
             AreaJobKind.FINISHED -> L.AreaJob("a0001", false, 100.0)
         }
         val rowIds = buildSet { if (c.removing) { add(L.PACK + p); add(L.AREA + "a0001") } }
@@ -151,7 +152,7 @@ class OfflineMapListTest {
             "Removing" to { removal != null || L.AREA + "a0001" in i.removing },
             "Needs a newer app" to { r!!.opaque != null },
             "Downloading 40%" to { i.areaJob?.running == true && i.areaJob.isNew },
-            "Downloading 40%" to { i.areaJob?.running == true && !i.areaJob.wasDone && r!!.state == "downloading" && r.id !in i.older }, // T573b: the rest of it
+            "Downloading 40%" to { i.areaJob?.running == true && !i.areaJob.wasDone && r!!.state in setOf("downloading", "done") && r.id !in i.older }, // T573b: the rest of it
             "Updating 40%" to { i.areaJob?.running == true },
             "Update queued" to { "a0001" in i.areaQueued && r!!.state == "done" }, // T406
             "Waiting" to { "a0001" in i.areaQueued },
@@ -935,6 +936,33 @@ class OfflineMapListTest {
         assertEquals("Waiting", lineOf(inBlocks.copy(state = "pending")))
         assertEquals("Waiting", lineOf(inBlocks.copy(state = "partial"), i = L.Inputs(areaQueued = setOf("a0001"))))
         assertEquals("Update queued", lineOf(inBlocks, i = L.Inputs(areaQueued = setOf("a0001"))))
+    }
+
+    /** T618, T619: the resumed download of an unfinished area writes "done" a moment before it ends: it is no update for that moment. */
+    @Test
+    fun aResumedDownloadThatIsEndingSaysDownloading() {
+        val ending = L.Inputs(areaJob = L.AreaJob("a0001", true, 100.0, isNew = false, wasDone = false))
+        for (s in listOf(null, stands())) {
+            assertTrue(rowOf(inBlocks, s, ending).state.startsWith("Downloading"), "$s")
+            assertTrue(lineOf(inBlocks, s, here = 1.0, i = ending)!!.startsWith("Downloading"), "$s")
+        }
+        assertTrue(rowOf(inBlocks, stands(), L.Inputs(areaJob = L.AreaJob("a0001", true, 100.0, isNew = false, wasDone = true))).state.startsWith("Updating"))
+    }
+
+    /** T619: a finished area is as large as it is, and no estimate stands beside that; an unfinished one says the size of all of it by what it lacks. */
+    @Test
+    fun theSizeLine() {
+        val mb = 1L shl 20
+        fun line(r: Areas.Record, s: AreaStanding? = null, i: L.Inputs = L.Inputs()) = rowOf(r.copy(bytes = 63 * mb, estimateBytes = 99 * mb), s, i).detail.single { "downloaded" in it && "MB" in it }
+        assertEquals("63 MB downloaded \u00b7 100% on this phone", line(inBlocks, stands()))
+        assertEquals("63 MB downloaded", line(inBlocks))
+        assertEquals("63 MB downloaded", line(inBlocks, null, L.Inputs(areaJob = L.AreaJob("a0001", true, 10.0, isNew = false, wasDone = true))))
+        val part = inBlocks.copy(state = "partial")
+        val left = AreaStanding(100, 3, 3, 0, 0, 1000, 970, 970, emptySet(), true, bytesLeft = 7 * mb)
+        assertEquals("63 MB downloaded (about 70 MB planned) \u00b7 97% on this phone", line(part, left))
+        assertEquals("63 MB downloaded (about 99 MB planned)", line(part))
+        assertTrue("(about 99 MB planned)" in line(part.copy(state = "downloading"), left, running(5.0)), "its download writes the size")
+        assertTrue("planned" !in line(part, null, L.Inputs(counting = setOf("a0001"))), "T618: nothing is said before it is counted")
     }
 
     /** Added detail: the map is there all the while (the owner's example, "Map ready, adding detail: 60%"). */

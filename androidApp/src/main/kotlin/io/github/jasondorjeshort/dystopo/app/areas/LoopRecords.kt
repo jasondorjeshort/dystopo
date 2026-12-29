@@ -53,9 +53,6 @@ internal interface LoopApp {
     /** What of [r] is on the phone. */
     fun held(r: Areas.Record): Held
 
-    /** The size of all of [r]. */
-    fun estimate(r: Areas.Record): Long
-
     /** The source now, as a record names it; null: none. */
     val server: String?
     val public: Boolean
@@ -72,12 +69,15 @@ internal interface LoopApp {
 
     /**
      * [adds] bytes come and [replaces] go; [elevationOnly]: no map tile is among them; else [mapTiles] of the [tiles] that come are, of about [mapBytes].
-     * [ofMaps]: the tiles that do not come only because a mounted map has their ground.
+     * [ofMaps]: the tiles that do not come only because a mounted map has their ground. T619: [renews] of the [tiles] take the place of older ones on the phone.
      */
-    class Cost(val adds: Long, val replaces: Long = 0L, val elevationOnly: Boolean = false, val mapTiles: Long = 0L, val tiles: Long = 0L, val ofMaps: Long = 0L, val mapBytes: Long = 0L)
+    class Cost(val adds: Long, val replaces: Long = 0L, val elevationOnly: Boolean = false, val mapTiles: Long = 0L, val tiles: Long = 0L, val ofMaps: Long = 0L, val mapBytes: Long = 0L, val renews: Long = 0L)
 
-    /** [done]: the tiles that need nothing more; of a finished area whose Update runs, [tiles] stay and these grow. */
-    class Held(val bytes: Long, val tiles: Int, val done: Int)
+    /** [done]: the tiles that need nothing more; of a finished area whose Update runs, [tiles] stay and these grow. T619: [left] more bytes make it whole ([AreaStanding.bytesLeft]). */
+    class Held(val bytes: Long, val tiles: Int, val done: Int, val left: Long = 0L) {
+        /** The size of all of it. */
+        val planned: Long get() = bytes + left
+    }
 }
 
 /**
@@ -88,7 +88,8 @@ internal interface LoopApp {
  * - **The automatic refresh writes nothing** but a whole end: the versions and the size.
  * - **Nothing begins before the disk has the mark** that the area's older tiles may go into blocks ([movedAtDownload], T572b).
  * - **The budget** is asked at the beginning of each pass, for what it adds. An area that does not fit says why, a new one too, and nobody
- *   tries again until the budget changes or the user taps. An area that may be cleared is kept from the moment it fits.
+ *   tries again until the budget changes or the user taps. An area that may be cleared is kept from the moment it fits. T619: what a pass adds
+ *   is reckoned from the tiles the area has, and the ground beyond may be steeper: so a pass that uses the budget up ends, and says the same ([overBudget]).
  * - **A crash** that comes back at the same place is found at the next beginning in a new process: as many tiles need nothing more as at
  *   the last ([AutoResume.runFrom]; a renewed tile counts, though as many are held as before), and no end was seen. After
  *   [ResumeCheck.MAX_FAILURES] of them the tap is dropped and the row says so.
@@ -100,7 +101,11 @@ internal class LoopRecords(
     private val asks: Asks,
     private val now: () -> Long = System::currentTimeMillis,
 ) : LoopAreas {
-    private class Begun(val at: Long, val versionChanges: Long, val auto: Boolean) {
+    /** [grows]: it only adds; an update holds the old and the new for a while, past the budget too (T413). */
+    private class Begun(val at: Long, val versionChanges: Long, val auto: Boolean, val grows: Boolean) {
+        /** When the budget was looked at last. */
+        @Volatile var checked = at
+
         /** When the size was written last, and how long it took to count. */
         @Volatile var sized = at
         @Volatile var took = 0L
@@ -149,7 +154,8 @@ internal class LoopRecords(
     override fun began(area: LoopArea, tap: Asks.Tap?, cause: Reconciler.Cause): Boolean {
         val r = record(area.id) ?: return false
         val auto = area.done && tap == null
-        val why = refusal(r)
+        val cost = app.cost(r)
+        val why = refusal(r, cost)
         if (why != null) {
             if (auto) return false
             if (r.raise?.deferred == false) book.update(r.id) { it.copy(state = "done", raise = r.raise.copy(deferred = true), error = why, autoResume = null) } // left for later, as a cancelled one is
@@ -177,14 +183,13 @@ internal class LoopRecords(
                 )
             }
         }
-        under[r.id] = Begun(now(), app.versionChanges(), auto)
+        under[r.id] = Begun(now(), app.versionChanges(), auto, grows = !auto && (!r.isWhole || cost.replaces == 0L))
         app.began(r, cause)
         return true
     }
 
     /** Why the budget does not let a pass over [r] begin; null: it fits. */
-    fun refusal(r: Areas.Record): String? {
-        val cost = app.cost(r)
+    fun refusal(r: Areas.Record, cost: LoopApp.Cost = app.cost(r)): String? {
         val own = if (r.pinned) r.bytes else 0L
         val after = r.bytes + (cost.adds - cost.replaces).coerceAtLeast(0L)
         return when {
@@ -192,6 +197,25 @@ internal class LoopRecords(
             r.isWhole && cost.elevationOnly && r.pinned -> elevationBudgetLine(r.area, app.pinnedBytes, cost.adds, cost.replaces, app.budgetMb)
             else -> budgetRefusal(r.area, app.pinnedBytes, after, own, app.budgetMb)
         }
+    }
+
+    /**
+     * T619: whether the pass over [id] has used the offline budget up though it was to fit: the ground it came to has larger tiles than the area had. The bytes on
+     * the phone say so, no estimate; asked at every tile, it looks once in [CHECK_MS]. So no more goes past the budget than comes in that time.
+     */
+    fun overBudget(id: String): Boolean {
+        val b = under[id]?.takeIf { it.grows } ?: return false
+        val at = now()
+        if (at - b.checked in 0 until CHECK_MS) return false
+        b.checked = at
+        return app.pinnedBytes > app.budgetMb * MB
+    }
+
+    /** What [r] says once [overBudget] ended its pass: the budget's own sentence, with the size as it is known by now. */
+    private fun budgetLine(r: Areas.Record, held: LoopApp.Held): String? {
+        val pinned = app.pinnedBytes
+        val left = maxOf(held.left, app.budgetMb * MB - pinned + 1) // what came last may have gone again
+        return budgetRefusal(r.area, pinned, held.bytes + left, held.bytes, app.budgetMb)
     }
 
     private val sizing = java.util.concurrent.locks.ReentrantLock()
@@ -206,7 +230,7 @@ internal class LoopRecords(
             val held = app.held(record(id) ?: return)
             b.sized = now()
             b.took = (b.sized - at).coerceAtLeast(0L)
-            if (under[id] === b) book.update(id) { it.copy(bytes = held.bytes, tiles = held.tiles) }
+            if (under[id] === b) book.update(id) { it.copy(bytes = held.bytes, tiles = held.tiles, estimateBytes = held.planned) }
         } finally {
             sizing.unlock()
         }
@@ -224,7 +248,7 @@ internal class LoopRecords(
         }
         try {
             // T573b: a spent tap that came with another's stays: the next tap on that area gives it a grant again.
-            if (end.tap != null && r != null && (end.reason == Reconciler.Reason.GRANT && end.tap.with == null || !r.cancelled && r.autoResume?.stopped == AutoResume.STOP_FAILURES)) asks.drop(area.id, end.tap, unfinished = !r.isWhole)
+            if (end.tap != null && r != null && (end.reason == Reconciler.Reason.BUDGET || end.reason == Reconciler.Reason.GRANT && end.tap.with == null || !r.cancelled && r.autoResume?.stopped == AutoResume.STOP_FAILURES)) asks.drop(area.id, end.tap, unfinished = !r.isWhole)
         } finally {
             app.ended(area.id, r, end, auto)
         }
@@ -238,31 +262,34 @@ internal class LoopRecords(
         val whole = end.reason == Reconciler.Reason.DONE && end.whole
         val lost = end.reason == Reconciler.Reason.GONE || end.reason == Reconciler.Reason.UNREADABLE
         // Counting a large area takes a while, and is done before anybody has to wait for the list.
-        val size = if (lost || auto && !whole) null else record(area.id)?.let { Size(app.held(it), app.estimate(it)) }
+        val size = if (lost || auto && !whole) null else record(area.id)?.let(app::held)
         return if (lost) book.update(area.id, ::seen) else book.update(area.id) { r ->
             val n = if (end.looked && !r.inBlocks) r.copy(byBlocks = true) else r
             if (size == null) n else if (whole) whole(n, size, moved, ms) else cut(n, size, end, ms)
         }
     }
 
-    private class Size(val held: LoopApp.Held, val estimate: Long)
-
     /** [r] after a pass of which nothing is to be written but that it ended, and was no crash. */
     private fun seen(r: Areas.Record): Areas.Record = r.autoResume?.takeIf { it.runFrom?.startsWith(DONE) == true }?.let { r.copy(autoResume = it.copy(runFrom = null)) } ?: r
 
     /** [r] after a pass that left nothing to fetch. While a raise waits this says it of the detail held. */
-    private fun whole(r: Areas.Record, size: Size, moved: Boolean, ms: Long): Areas.Record = r.copy(
+    private fun whole(r: Areas.Record, size: LoopApp.Held, moved: Boolean, ms: Long): Areas.Record = r.copy(
         state = "done", error = null, cursor = null, autoResume = null, heldInPart = false, raise = r.raise?.takeIf { it.deferred },
-        bytes = size.held.bytes, tiles = size.held.tiles, estimateBytes = size.estimate, versions = if (moved) r.versions else app.versions(), downloadMs = if (ms == 0L) r.downloadMs else (r.downloadMs ?: 0L) + ms,
+        bytes = size.bytes, tiles = size.tiles, estimateBytes = size.planned, versions = if (moved) r.versions else app.versions(), downloadMs = if (ms == 0L) r.downloadMs else (r.downloadMs ?: 0L) + ms,
     )
 
     /** [r] after a pass that a tap or an unfinished area began, and that left something. */
-    private fun cut(r: Areas.Record, size: Size, end: Reconciler.Ended, ms: Long): Areas.Record {
-        val n = r.copy(state = if (r.cancelled && !r.isWhole) "cancelled" else r.cutState, bytes = size.held.bytes, tiles = size.held.tiles, estimateBytes = size.estimate, downloadMs = (r.downloadMs ?: 0L) + ms)
+    private fun cut(r: Areas.Record, size: LoopApp.Held, end: Reconciler.Ended, ms: Long): Areas.Record {
+        val n = r.copy(state = if (r.cancelled && !r.isWhole) "cancelled" else r.cutState, bytes = size.bytes, tiles = size.tiles, estimateBytes = size.planned, downloadMs = (r.downloadMs ?: 0L) + ms)
         val action = if (r.isWhole) OfflineMapList.UPDATE else if (r.raise != null) OfflineMapList.START else OfflineMapList.CONTINUE
         if (end.reason == Reconciler.Reason.CANCELLED || r.cancelled) return n.copy(error = null, autoResume = null)
         if (end.reason == Reconciler.Reason.GRANT) {
             return n.copy(error = if (asks.outOfTiles(r.id, Reconciler.HOST)) capTilesLine(action) else capContinueLine(action), autoResume = (r.autoResume ?: AutoResume()).copy(stopped = AutoResume.STOP_CAP, runFrom = null, nextAt = 0L))
+        }
+        if (end.reason == Reconciler.Reason.BUDGET) { // T619: as [began] refuses one
+            val line = budgetLine(r, size)
+            return if (r.raise?.deferred == false) n.copy(state = "done", raise = r.raise.copy(deferred = true), error = line, autoResume = null)
+            else n.copy(error = line, autoResume = (r.autoResume ?: AutoResume()).copy(stopped = AutoResume.STOP_REFUSED, budgetMb = app.budgetMb, runFrom = null, nextAt = 0L))
         }
         val outside = end.reason == Reconciler.Reason.NETWORK || end.reason == Reconciler.Reason.FULL || end.reason == Reconciler.Reason.PAUSED || end.reason == Reconciler.Reason.DAY
         val after = afterRun(r.autoResume, "partial", progressed = end.fetched > 0, stalled = outside, now = now(), budgetMb = app.budgetMb)!!
@@ -298,6 +325,8 @@ internal class LoopRecords(
         /** Before the tiles that need nothing more in [AutoResume.runFrom]; what an older app wrote there is a row of its walk. */
         const val DONE = "done:"
         const val SIZE_MS = 2_000L
+        const val CHECK_MS = 1_000L
+        private const val MB = 1024L * 1024L
         private const val REST = 20L
     }
 }

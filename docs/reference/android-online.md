@@ -127,6 +127,14 @@ the blocks' failures; so a kill needs no repair, and no job keeps a list of tile
   2 h) or a tap begins the next. A block that the source itself refused in three runs is held back until its version changes or the user taps.
 - **A cancel** is in the area's record and stays, over a new day and a restart, until a tap; a cancelled Update stays out of the automatic refresh
   the same way. A stop by the system waits for the job's next start or the user; a Stop in the phone's own list of active apps is lifted by the next opening.
+- **The size of what is still to come** (T619; `shared/.../areas/TileSizes.kt`): the present figures (`AreaManifest.estimate`: 160 kB for an elevation tile, from
+  steep ground) times how large the area's own tiles of that layer are against them, once it holds 300 map tiles or 100 elevation tiles. Edit shape
+  (`Reconciler.cost`), the row and its taps (`AreaStanding.bytesLeft`) and the budget go by this one rule. Measured on circles widened to twice their size (2026-12-29): within 5 % at
+  Mount Rainier and on the North Slope plain, 28 % too low where a circle on salt flats widens towards hills (Bonneville). The ground beyond may be steeper than the area's:
+  so while a download that only adds is at work the bytes on the phone are held against the budget once a second (`LoopRecords.overBudget`), and it ends
+  with the budget's own sentence. The day's allowance of the automatic refresh (`BlockRefreshPlan`) keeps the present figures.
+- **What Edit shape counts of the old ground** (T619): nothing, while its blocks are current. Where the source has a newer version, or names none and
+  the tiles are older than 30 days (the public map source), every tile of those blocks comes again with the new ground, and the card says how many.
 - **No room**: a new area over the budget stays on the list with its reason and starts by itself once the budget is raised. A full disk ends the
   pass ("The phone is full. The download goes on when there is room.").
 - **The public map source's cap**: a tap allows 3,000 map tiles and 50 MB; the area then waits with what it has for the next tap, and its elevation goes on.
@@ -182,8 +190,8 @@ the walk over the areas, `BlockMoveWork.kt` its thread, gate and notification). 
 - **The size on the row** (T615): a pass, an edit or a Remove counts what an area holds (`Areas.countBytes`), and in the middle of the move that
   is too little: the part of its whole cells that still lies loose is on no list of its tiles. So once a walk has looked at every block, each area it moved something
   for is counted again (`MoveCounts`), on the mover's thread, with the app on the screen and no download, Remove or edit at work. Which are left to count is in
-  `no_backup/blocks-move.json` (`owed`) before their first tile goes, so a kill leaves them to the next start and no other start counts any. The estimate beside
-  the size (`Areas.plannedBytes`) is of the same ground: the blocks the area asks for, and what the blocks hold for it beyond those.
+  `no_backup/blocks-move.json` (`owed`) before their first tile goes, so a kill leaves them to the next start and no other start counts any. The record's
+  estimate (`Areas.plannedBytes`) is that size and what its blocks still lack; a finished area's row shows its size alone (T619).
   T617: the mark of an area's graph and the key the search was brought up to date by hold the area's bytes, so a new size leaves both behind, whoever counted
   (this, a pass that found nothing to do, a neighbour's Remove). The graphs are then looked at (`routing/MarkLook.kt`): one whose pieces are all current gets
   its mark at the new size, with nothing built and no notification, and its row says "Routes: ready" meanwhile; for another the notified build is asked. An

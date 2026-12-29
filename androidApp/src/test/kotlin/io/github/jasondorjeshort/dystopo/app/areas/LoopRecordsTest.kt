@@ -78,7 +78,9 @@ internal class LoopRecordsTest {
     internal class App(val book: Book) : LoopApp {
         var gate = false
         override var budgetMb = 1024L
-        override val pinnedBytes: Long get() = book.all.filter { it.pinned }.sumOf { it.bytes }
+        /** What came of a pass that its record does not say yet. */
+        var came = 0L
+        override val pinnedBytes: Long get() = book.all.filter { it.pinned }.sumOf { it.bytes } + came
         var cost = LoopApp.Cost(0L)
         var held = LoopApp.Held(700L, 7, 7)
         override val server: String? = "home"
@@ -105,7 +107,6 @@ internal class LoopRecordsTest {
         var counting: () -> Unit = {}
         override fun cost(r: Areas.Record) = cost.also { counting() }
         override fun held(r: Areas.Record) = held.also { count() }
-        override fun estimate(r: Areas.Record) = 900L.also { count() }
         override fun versions() = mapOf("home" to mapOf("osm" to version))
         override fun versionChanges() = changes
         override fun began(r: Areas.Record, cause: Reconciler.Cause) {
@@ -261,11 +262,56 @@ internal class LoopRecordsTest {
         p.app.held = LoopApp.Held(123_456L, 78, 78)
         val r = p.pass(Reconciler.Reason.DONE, tap = true, fetched = 78)!!
         assertEquals("done", r.state)
-        assertEquals(listOf<Any?>(123_456L, 78, 900L, 5_000L), listOf(r.bytes, r.tiles, r.estimateBytes, r.downloadMs))
+        assertEquals(listOf<Any?>(123_456L, 78, 123_456L, 5_000L), listOf(r.bytes, r.tiles, r.estimateBytes, r.downloadMs))
         assertTrue(r.error == null && r.autoResume == null && r.cursor == null && r.raise == null)
         assertTrue(p.area().settled, "its blocks say how it stands")
         assertEquals("v1", r.versions["home"]!!["osm"])
         assertEquals("downloading", p.book.writes[0].state)
+    }
+
+    /** T619: the ground beyond is steeper than the area's own: the pass ends once the budget is used up, says the budget's sentence, and keeps what came. */
+    @Test
+    fun aPassThatUsesTheBudgetUpEnds() {
+        for (start in listOf(rec("pending"), rec("partial", 10 * mb), rec("done", 10 * mb).copy(raise = raise))) {
+            val p = phone(start.tapped())
+            p.app.budgetMb = 50
+            p.app.cost = LoopApp.Cost(adds = 30 * mb)
+            val tap = p.asks.tap("a")
+            val a = p.area()
+            assertTrue(p.loop.began(a, tap), "it fits as reckoned")
+            p.app.came = 100 * mb
+            assertFalse(p.loop.overBudget("a"), "not looked at for every tile")
+            p.clock += 1_000
+            assertTrue(p.loop.overBudget("a"))
+            p.app.came = 30 * mb
+            p.clock += 1_000
+            assertFalse(p.loop.overBudget("a"), "it still fits")
+            p.clock += 1_000
+            p.app.held = LoopApp.Held(51 * mb, 7, 7, left = 20 * mb)
+            p.app.came = 51 * mb - start.bytes
+            assertTrue(p.loop.overBudget("a"))
+            p.loop.ended(a, Reconciler.Ended(Reconciler.Reason.BUDGET, tap, 5, 0, 7, 0, 0, false, null, false, 0))
+            val r = p.book.one()
+            assertEquals(51 * mb, r.bytes)
+            assertEquals(71 * mb, r.estimateBytes)
+            assertTrue("budget" in r.error!!, r.error)
+            assertNull(p.asks.of("a"), "nothing goes on by itself")
+            if (start.raise != null) assertEquals("done" to true, r.state to r.raise!!.deferred)
+            else assertEquals(listOf<Any?>("partial", AutoResume.STOP_REFUSED, 50L), listOf(r.state, r.autoResume!!.stopped, r.autoResume!!.budgetMb))
+        }
+    }
+
+    /** T619, T413: an Update holds the old and the new for a while; what the app fetches by itself was never let past the budget by a tap. */
+    @Test
+    fun anUpdateMayPassTheBudget() {
+        val p = phone(rec("done", 40 * mb).tapped())
+        p.app.budgetMb = 50
+        p.app.cost = LoopApp.Cost(adds = 40 * mb, replaces = 40 * mb)
+        assertTrue(p.loop.began(p.area(), p.asks.tap("a")))
+        p.app.came = 30 * mb
+        p.clock += 5_000
+        assertFalse(p.loop.overBudget("a"))
+        assertFalse(p.loop.overBudget("b"))
     }
 
     /** Edge blocks alone are no fault: the area is finished without them. */

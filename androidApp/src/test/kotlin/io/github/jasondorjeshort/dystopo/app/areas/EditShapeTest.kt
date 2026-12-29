@@ -86,6 +86,9 @@ class EditShapeTest {
         val requests = ArrayList<BlockGather.Tile>()
         var label = ""
 
+        /** What the source has now. */
+        var version = "v1"
+
         /** The list as the disk has it. */
         var disk = start
         var diskCount = count
@@ -115,7 +118,7 @@ class EditShapeTest {
         val releases = ReleaseLog(File(at, "releases"), list, now = { clock }, step = { s, _ -> hook("log ${s.name}") })
         private val src = object : LoopSource {
             override val public = false
-            override fun copyOf(layer: BlockLayer) = "home/${layer.route}@v1"
+            override fun copyOf(layer: BlockLayer) = "home/${layer.route}@$version"
             override fun ready() = true
             override fun get(t: BlockGather.Tile): Fetch {
                 clock += 10
@@ -232,12 +235,17 @@ class EditShapeTest {
 
         /** Every tile that the list wants is on the phone, in a block or loose. */
         fun assertAllHere() {
-            val lacks = wants().walk().flatMap { (k, depth) -> buildList { BlockTiles.forEach(k, depth) { z, x, y -> if (!held.has("home/${k.layer.route}@v1", z, x, y, k.layer.ext)) add("${k.layer.route}/$z/$x/$y") } } }.toList()
+            val lacks = wants().walk().flatMap { (k, depth) -> buildList { BlockTiles.forEach(k, depth) { z, x, y -> if (!held.has("home/${k.layer.route}@$version", z, x, y, k.layer.ext)) add("${k.layer.route}/$z/$x/$y") } } }.toList()
             assertTrue(lacks.isEmpty(), "$label: ${lacks.size} tiles that are wanted are gone: ${lacks.take(4)}")
         }
 
         fun assertAsShown(d: Did) {
-            assertEquals(d.cost.downloads?.bytes ?: 0L, d.requests.sumOf { AreaManifest.estimate(it.key.layer.route, it.z) }, "$label: downloads")
+            for (l in BlockLayer.entries) {
+                val shown = d.cost.downloads?.let { if (l == BlockLayer.MAP) it.vectorBytes else it.bytes - it.vectorBytes } ?: 0L
+                val came = d.requests.filter { it.key.layer == l }
+                // T619: as the estimate has it, or as large as the area's own tiles are
+                if (shown != came.sumOf { AreaManifest.estimate(l.route, it.z) }) assertEquals(1.0, shown.toDouble() / came.sumOf { bytesOf(l, it.path).size }, 0.1, "$label: downloads of $l")
+            }
             assertEquals(d.cost.downloads?.tiles ?: 0L, d.requests.size.toLong(), "$label: tiles")
             assertTrue(abs(d.cost.frees - d.freed) <= maxOf(d.cost.frees, d.freed) / 10, "$label: frees ${d.cost.frees}, and ${d.freed} went")
             assertEquals(d.cost.frees == 0L, d.freed == 0L, "$label: frees")
@@ -269,6 +277,38 @@ class EditShapeTest {
         assertEquals("done", d.record.state)
         ph.assertAsShown(d)
         ph.assertHeldIsWanted()
+    }
+
+    /** T619: with enough tiles on the phone what comes is priced as they are; a smaller area says the estimate. */
+    @Test
+    fun whatComesIsPricedAsTheAreasOwnTiles() {
+        val ph = Phone()
+        val r = ph.add(poly(330.3, 720.3, 331.7, 721.7, AreaDetail.FULL))
+        val d = ph.edit(r, poly(330.3, 720.3, 332.7, 721.7, AreaDetail.FULL))
+        val came = d.requests.sumOf { bytesOf(it.key.layer, it.path).size.toLong() }
+        assertEquals(1.0, d.cost.downloads!!.bytes.toDouble() / came, 0.1)
+        assertTrue(d.cost.downloads.bytes < d.requests.sumOf { AreaManifest.estimate(it.key.layer.route, it.z) } / 10)
+        assertNull(d.cost.renewsLine)
+        ph.assertAsShown(d)
+        val small = Phone().let { q -> q.edit(q.add(one()), poly(330.3, 720.3, 331.7, 720.7)) }
+        assertEquals(small.cost.downloads!!.vectorBytes, small.requests.filter { it.key.layer == BlockLayer.MAP }.sumOf { AreaManifest.estimate(BlockLayer.MAP.route, it.z) })
+    }
+
+    /** T619: where the source has a newer version the tiles of the old ground come again, and the card says that they do. */
+    @Test
+    fun newerTilesOfTheOldGroundAreSaidToReplace() {
+        val ph = Phone()
+        val r = ph.add(one())
+        val had = ph.store.all().filter { !it.isTrunkFile }.map { it.key }.toSet()
+        ph.version = "v2"
+        val d = ph.edit(r, poly(330.3, 720.3, 331.7, 720.7))
+        val again = d.requests.count { it.key in had }
+        assertTrue(again > 0)
+        assertEquals(again.toLong(), d.cost.downloads!!.renews)
+        assertEquals("Includes $again tiles that replace older ones on this phone.", d.cost.renewsLine)
+        assertEquals(d.requests.size.toLong(), d.cost.downloads.tiles)
+        fun line(n: Long) = EditCost(AreaFetch(5_000, 1, 5_000, 0, true, renews = n), 0L).renewsLine
+        assertEquals(listOf(null, "Includes 1 tile that replaces an older one on this phone.", "Includes 1,240 tiles that replace older ones on this phone."), listOf(line(0), line(1), line(1_240)))
     }
 
     @Test

@@ -751,12 +751,12 @@ object AreaPicker {
 }
 
 /**
- * T574: what a download of an area fetches now: [tiles] and their estimated [bytes] ([AreaManifest.estimate]), of [areaTiles] in all,
+ * T574: what a download of an area fetches now: [tiles] and their estimated [bytes] ([io.github.jasondorjeshort.dystopo.areas.TileSizes]), of [areaTiles] in all,
  * [heldTiles] of them on the phone ([heldKnown]: looked up), [mapTiles] of those only in a map; [areaBytes] the estimate of all. T573b:
- * [vectorTiles] of the [tiles], about [vectorBytes], are the map's, which the public map source counts per tap.
+ * [vectorTiles] of the [tiles], about [vectorBytes], are the map's, which the public map source counts per tap. T619: [renews] of the [tiles] take the place of older ones.
  */
-class AreaFetch(val tiles: Long, val bytes: Long, val areaTiles: Long, val heldTiles: Long, val heldKnown: Boolean, val mapTiles: Long = 0L, val areaBytes: Long = bytes, val vectorTiles: Long = 0L, val vectorBytes: Long = 0L) {
-    fun json(): Map<String, Any?> = linkedMapOf("tiles" to tiles, "bytes" to bytes, "areaTiles" to areaTiles, "areaBytes" to areaBytes, "heldTiles" to heldTiles, "mapTiles" to mapTiles, "heldKnown" to heldKnown, "vectorTiles" to vectorTiles, "vectorBytes" to vectorBytes)
+class AreaFetch(val tiles: Long, val bytes: Long, val areaTiles: Long, val heldTiles: Long, val heldKnown: Boolean, val mapTiles: Long = 0L, val areaBytes: Long = bytes, val vectorTiles: Long = 0L, val vectorBytes: Long = 0L, val renews: Long = 0L) {
+    fun json(): Map<String, Any?> = linkedMapOf("tiles" to tiles, "bytes" to bytes, "areaTiles" to areaTiles, "areaBytes" to areaBytes, "heldTiles" to heldTiles, "mapTiles" to mapTiles, "heldKnown" to heldKnown, "vectorTiles" to vectorTiles, "vectorBytes" to vectorBytes, "renews" to renews)
 }
 
 /** T573b: the tiles that the loop asks [server] for, for [area]: whole blocks and the overview above them. Every size and count shown of an area is theirs. Pure. */
@@ -780,7 +780,7 @@ internal fun areaFetch(own: BlockSet, cost: LoopApp.Cost?): AreaFetch {
     val bytes = BlockLayer.entries.sumOf { own.bytes(it) }
     if (cost == null) return AreaFetch(tiles, bytes, tiles, 0L, heldKnown = false, vectorTiles = own.tiles(BlockLayer.MAP), vectorBytes = own.bytes(BlockLayer.MAP))
     // A block that its source gave deeper before is asked that deep again.
-    return AreaFetch(cost.tiles, cost.adds, tiles, maxOf(0L, tiles - cost.tiles), heldKnown = true, mapTiles = cost.ofMaps, areaBytes = bytes, vectorTiles = cost.mapTiles, vectorBytes = cost.mapBytes)
+    return AreaFetch(cost.tiles, cost.adds, tiles, maxOf(0L, tiles - cost.tiles), heldKnown = true, mapTiles = cost.ofMaps, areaBytes = bytes, vectorTiles = cost.mapTiles, vectorBytes = cost.mapBytes, renews = cost.renews)
 }
 
 /** T574 (ADR 0031: the owner's words to adjust): the editor's live line, "Downloads about 128 MB (1,414 tiles)"; with nothing to fetch, "All 40 tiles are on this phone already", and "; Download keeps them" where a Download is offered ([keeps]) and does (a map's own tiles go with the map). Pure, tested. */
@@ -1176,6 +1176,7 @@ private fun EditLines(s: AreaPicker.Summary?, asks: () -> Unit) {
     val count = s?.edit?.takeIf { current }
     BasicText(AreaPicker.editLineOf(s) ?: EDIT_SIZES, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = TextStyle(color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold))
     if (count?.waits == true) BasicText(EDIT_WAITS, style = TextStyle(color = Ink, fontSize = 13.sp))
+    count?.cost?.renewsLine?.let { BasicText(it, style = TextStyle(color = Ink, fontSize = 13.sp)) } // T619
     count?.tapsLine?.let { BasicText(it, style = TextStyle(color = Ink, fontSize = 13.sp)) }
     count?.refusal?.let { BasicText(it, style = TextStyle(color = Red, fontSize = 12.sp)); return }
     val ready = AreaPicker.canSave(s)
