@@ -289,7 +289,8 @@ internal class BlockMover(
 
             // As the areas read it now, so that no pick changes: without a version the oldest date names the block (`HeldBlock.of`).
             val parts = areas.mapNotNull { it.part(copy, key, names) }
-            val mine = held.files(copy, key).filter { it.meta == meta }
+            // T583b: whatever else its record says of where the tiles come from.
+            val mine = held.files(copy, key).filter { it.meta.origin == meta.origin && it.meta.owner == null && it.meta.version == meta.version }
             val dates = parts.map { it.copy.fetchedAtMs }.ifEmpty { mine.map { it.fetchedAtMs } }
             val at = (if (meta.version.name == null) dates.minOrNull() else dates.maxOrNull()) ?: 0
             // A trunk tile cannot tell how good its source is: the deepest any of its areas asked, as they are read together.

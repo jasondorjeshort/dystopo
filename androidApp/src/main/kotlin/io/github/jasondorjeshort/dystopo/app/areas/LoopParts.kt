@@ -6,6 +6,7 @@ import io.github.jasondorjeshort.dystopo.app.online.DirectSources
 import io.github.jasondorjeshort.dystopo.app.online.Fetch
 import io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
+import io.github.jasondorjeshort.dystopo.areas.BlockKey
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
 import io.github.jasondorjeshort.dystopo.areas.BlockTile
 import io.github.jasondorjeshort.dystopo.routing.RoadsLayer
@@ -111,6 +112,12 @@ internal class OnlineSource(
             }
         }
     }
+
+    override fun listing(layer: BlockLayer, depth: Int, keys: List<BlockKey>): BlockListing? =
+        fetcher.askBlocks(own.key, body = BlockListing.ask(layer, depth, keys))?.let { BlockListing.read(layer, depth, keys, it) }
+
+    override fun listing(key: BlockKey, depth: Int): TileListing? =
+        fetcher.askBlocks(own.key, "/${key.layer.route}/${BlockListing.name(key)}?depth=$depth")?.let { TileListing.read(key, depth, it) }
 
     override fun <T> during(gather: () -> T): T {
         var out: Result<T>? = null
