@@ -413,11 +413,11 @@ private fun toneColor(t: OfflineMapList.Tone): Color = when (t) {
  * catalog held ([io.github.jasondorjeshort.dystopo.app.packs.PackCatalogClient.rows], which fetches nothing), and the coverage of
  * the records with no pack only (a pack-backed record's is a find over the same list).
  */
-internal fun offlineMapInputs(app: DystopoApp = DystopoApp.instance): OfflineMapList.Inputs {
+internal fun offlineMapInputs(app: DystopoApp = DystopoApp.instance, t: SheetTimes.Parts = SheetTimes.Parts()): OfflineMapList.Inputs {
     val manager = PackManager.get(app)
     val now = System.currentTimeMillis()
     val records = Areas.all()
-    val packs = manager.list().map { l ->
+    val packs = t.of("packs") { manager.list() }.map { l ->
         val i = l.info
         OfflineMapList.Pack(
             i.name, i.bytes, i.usable, i.dem != null, i.vector != null, i.bounds?.toList(), i.minZoom, i.maxZoom, i.attribution,
@@ -426,27 +426,27 @@ internal fun offlineMapInputs(app: DystopoApp = DystopoApp.instance): OfflineMap
         )
     }
     val service = io.github.jasondorjeshort.dystopo.app.online.OnlineService.get(app)
-    val counted = records.filter { it.pack == null && it.opaque == null }.associate { it.id to Areas.coverage(it) }
-    val standings = records.mapNotNull { r -> Areas.standing(r)?.let { r.id to it } }.toMap() // T573a
+    val counted = records.filter { it.pack == null && it.opaque == null }.associate { it.id to t.of("coverage") { Areas.coverage(it) } }
+    val standings = records.mapNotNull { r -> t.of("standing") { Areas.standing(r) }?.let { r.id to it } }.toMap() // T573a
     val older = records.associate { it.id to (outdatedBy(standings[it.id]) ?: Areas.older(it)) }
     // T413: an area behind only in its elevation, with no elevation update under way (counted from the coverage just read)
     // T416: and, while the index is built, one an earlier whole-area run stopped (its vector tiles counted when its Update starts)
     val indexing = !service.cache.ready
-    val behind = records.filter { r ->
+    val behind = t.of("behind") { records.filter { r ->
         !AreaDownload.updatingElevation(r.id) &&
             (AreaDownload.elevationOnly(r, counted[r.id], older = older[r.id]) || behindWhileCounting(r, older[r.id], indexing))
-    }.map { it.id }.toSet()
+    }.map { it.id }.toSet() }
     val tidying = records.map { it.id }.filterTo(HashSet()) { io.github.jasondorjeshort.dystopo.app.blocks.BlockMigration.pending(it) } // T573a
     val (queued, cut) = OfflineMapList.waits(AreaDownload.queued, records, tidying)
     return OfflineMapList.Inputs(
         packs = packs, records = records, removals = Areas.removals,
         coverage = counted.mapValues { (_, c) -> (c["share"] as? Number)?.toDouble() } +
-            records.filter { it.id in counted && !it.isWhole && it.raise == null && !Areas.peakNames(it) }.associate { it.id to Areas.savedShare(it) }, // T573b
+            records.filter { it.id in counted && !it.isWhole && it.raise == null && !Areas.peakNames(it) }.associate { it.id to t.of("savedShare") { Areas.savedShare(it) } }, // T573b
         jobs = manager.downloads.snapshot().mapNotNull { OfflineMapList.Job.of(it) },
         regionJob = runCatching { OfflineMapList.RegionJob.of(service.region.json(), now) }.getOrNull(),
         areaJob = AreaDownload.job?.let { j -> OfflineMapList.AreaJob(j.id, j.running, (j.json()["percent"] as? Number)?.toDouble(), j.isNew, wasDone = j.stateBefore == "done") },
         queued = TripCorridors.queued,
-        catalog = runCatching { manager.catalogClient.rows() }.getOrDefault(emptyList()).associate { it.pack.name to it.status },
+        catalog = runCatching { t.of("catalog") { manager.catalogClient.rows() } }.getOrDefault(emptyList()).associate { it.pack.name to it.status },
         older = records.mapNotNull { r -> if (older[r.id].isNullOrEmpty()) null else r.id to Areas.fromOtherSource(r) }.toMap(),
         active = manager.activeName(), units = AppSettings.units, now = now,
         indexing = indexing, // T242
@@ -457,16 +457,16 @@ internal fun offlineMapInputs(app: DystopoApp = DystopoApp.instance): OfflineMap
         elevationBehind = behind, // T413
         trip = AheadPrefetch.held(), // T421
         worldBytes = io.github.jasondorjeshort.dystopo.app.firstrun.WorldOverview.storedBytes(app.filesDir).takeIf { it > 0 }, // T421
-        peakBytes = Areas.peakBytes().orEmpty(), // T421b: each sky read's row by what its pins hold
-        routesNearEnds = records.filter { it.pack == null && it.opaque == null && io.github.jasondorjeshort.dystopo.app.search.AreaTiles.keptAsTiles(it) && !RoadsRows.routingOnly(it) && io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.nearEndsOnly(it) }.map { it.id }.toSet(), // T432
+        peakBytes = t.of("peakBytes") { Areas.peakBytes() }.orEmpty(), // T421b: each sky read's row by what its pins hold
+        routesNearEnds = t.of("routesNearEnds") { records.filter { it.pack == null && it.opaque == null && io.github.jasondorjeshort.dystopo.app.search.AreaTiles.keptAsTiles(it) && !RoadsRows.routingOnly(it) && io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.nearEndsOnly(it) }.map { it.id }.toSet() }, // T432
         // T434: the roads rows (those being removed too) and the countries an area touches without one
         roads = RoadsRows.rows(records + Areas.removals.map { it.record }).associate { (r, c) -> r.id to c.name },
-        roadsOffers = runCatching { RoadsRows.offers(records) }.getOrDefault(emptyList()),
+        roadsOffers = runCatching { t.of("roadsOffers") { RoadsRows.offers(records) } }.getOrDefault(emptyList()),
         refreshDays = AutoRefresh.waiting(), // T443d: "Updating over about N days" with Update now
-        routeBuilds = io.github.jasondorjeshort.dystopo.app.settings.BackgroundWorkState.rowRoutes(app, records), // T473; T478: every held area's routes state
+        routeBuilds = t.of("routeBuilds") { io.github.jasondorjeshort.dystopo.app.settings.BackgroundWorkState.rowRoutes(app, records) }, // T473; T478: every held area's routes state
         byItself = continuesByItself(android.os.Build.VERSION.SDK_INT, DownloadJobService.heldBy(app) != null), // T508
         standings = standings, // T573a
-        ofTrips = records.filter(Areas::isTrips).associate { it.id to Areas.tripsFor(it) }, // T573c
+        ofTrips = t.of("trips") { records.filter(Areas::isTrips).associate { it.id to Areas.tripsFor(it) } }, // T573c
         files = MapFiles.progress().let { p -> MapFiles.files.all().associate { it.id to OfflineMapList.FileRow(it, p?.takeIf { (id, _) -> id == it.id }?.second) } }, updateFrom = MapFiles.sourceName(), // T585
         public = service.fetcher?.server == io.github.jasondorjeshort.dystopo.app.online.DirectSources.SERVER, // T573b
     )

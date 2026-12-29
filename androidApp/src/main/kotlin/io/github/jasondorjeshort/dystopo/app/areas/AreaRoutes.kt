@@ -538,7 +538,8 @@ object AreaRoutes {
     /** T234: `GET /areas/rows`: the one list's rows as the sheet draws them, with `detailOpen` per row, and how long the read took. */
     private fun rowsJson(): Map<String, Any?> {
         val t0 = System.nanoTime()
-        val rows = OfflineMapList.rows(offlineMapInputs())
+        val parts = SheetTimes.Parts()
+        val rows = OfflineMapList.rows(offlineMapInputs(t = parts))
         val open = Areas.detailOpen
         return linkedMapOf(
             "rows" to rows.map { it.json(it.detailKey in open) }, "count" to rows.size,
@@ -548,6 +549,7 @@ object AreaRoutes {
             },
             "budget" to budgetJson(rows), // T421
             "ms" to Math.round((System.nanoTime() - t0) / 1e5) / 10.0,
+            "parts" to parts.json(), "openings" to SheetTimes.json(), // T618
         )
     }
 
@@ -835,6 +837,7 @@ private fun standingRoutes(r: Request): Response? {
         "POST" to "/areas/fixture/cells" -> makeOlder(id(), count("fail"), heldBack = true)
         "POST" to "/areas/fixture/state" -> leaveAs(id(), r.query["as"] ?: throw IllegalArgumentException("as=full|network|closed|failing|budget|nosource|cap|raise|done")) // T576
         "POST" to "/areas/fixture/unused" -> orphan(id()) // T576
+        "POST" to "/areas/fixture/large" -> ManyBlocks.make(count("blocks"), r.query["part"]?.toIntOrNull()?.coerceIn(0, 100) ?: 85, r.query["small"]?.toIntOrNull()?.coerceIn(0, 500) ?: 0) // T618
         "POST" to "/areas/fixture/older" -> makeOlder(id(), count("blocks"), heldBack = false)
         else -> return null
     })

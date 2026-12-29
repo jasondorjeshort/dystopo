@@ -57,6 +57,7 @@ import io.github.jasondorjeshort.dystopo.app.areas.DRAW_AREA
 import io.github.jasondorjeshort.dystopo.app.areas.MapRow
 import io.github.jasondorjeshort.dystopo.app.areas.OfflineMapList
 import io.github.jasondorjeshort.dystopo.app.areas.PickerButton
+import io.github.jasondorjeshort.dystopo.app.areas.SheetTimes
 import io.github.jasondorjeshort.dystopo.app.areas.offlineMapInputs
 import io.github.jasondorjeshort.dystopo.app.areas.rowAction
 import io.github.jasondorjeshort.dystopo.app.control
@@ -88,6 +89,7 @@ object PacksUi {
         get() = Areas.screenOpen && !AreaPicker.onMap()
         set(v) {
             if (v && AreaPicker.onMap()) AreaPicker.close()
+            if (v && !Areas.screenOpen) SheetTimes.opened()
             Areas.screenOpen = v
         }
 
@@ -249,9 +251,17 @@ private fun OfflineMapsScreen(manager: PackManager, close: () -> Unit) {
     val foldShown = catalogOpen || (PacksUi.foldOpen ?: empty)
     val low = catalogOpen || PacksUi.lowered
 
+    androidx.compose.runtime.DisposableEffect(Unit) { SheetTimes.opened(again = true); onDispose { SheetTimes.closed() } }
+    LaunchedEffect(yours.isEmpty()) {
+        if (yours.isNotEmpty()) { repeat(2) { androidx.compose.runtime.withFrameNanos { } }; SheetTimes.drawn() } // the second frame begins once the first is drawn
+    }
     LaunchedEffect(refresh) {
         while (true) {
-            val (i, held) = withContext(Dispatchers.IO) { offlineMapInputs(app).let { it to io.github.jasondorjeshort.dystopo.app.areas.heldOf(it) } }
+            val (i, held) = withContext(Dispatchers.IO) {
+                val t0 = System.nanoTime()
+                val parts = SheetTimes.Parts()
+                offlineMapInputs(app, parts).let { it to parts.of("heldOf") { io.github.jasondorjeshort.dystopo.app.areas.heldOf(it) } }.also { SheetTimes.read(System.nanoTime() - t0, parts) }
+            }
             inputs = i
             val now = OfflineMapList.rows(i.copy(records = Areas.list, removals = Areas.removals))
             AreaOutlines.show(Areas.list, now, held) // T576: and its squares that could not be fetched; T235: every row's outline, a pack with no record by its bounds; T366: each by its row's level and off state
