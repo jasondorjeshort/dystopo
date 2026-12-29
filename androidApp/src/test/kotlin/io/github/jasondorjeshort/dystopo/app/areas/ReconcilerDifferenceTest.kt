@@ -52,7 +52,7 @@ import kotlin.test.assertTrue
  */
 class ReconcilerDifferenceTest {
     private val dir: File = Files.createTempDirectory("difference").toFile()
-    private val open = ArrayList<Closeable>()
+    private val open = ArrayList<AutoCloseable>()
 
     @AfterTest
     fun cleanup() {

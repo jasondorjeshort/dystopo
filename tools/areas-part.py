@@ -4478,6 +4478,8 @@ class FlatMap(Slow):
 
         class Handler(self.server.RequestHandlerClass):
             def answer(self, body):
+                if self.path.startswith("/blocks"):
+                    return 404, b"not found", {"Content-Type": "text/plain"}  # T583b: the server behind lists its own tiles, not the made ones
                 m = re.match(r"/(osm|dem)/(\d+)/(\d+)/(\d+)", self.path)
                 if m:
                     with lock:
@@ -5605,6 +5607,143 @@ def step_import_area(ctx):
 # end T585
 
 
+# T583b
+DIFFERENCE_WEST = -118.0  # circle A's tiles lie west of this, those of the view at Lake McDonald east of it
+DIFFERENCE_VERSIONS = ("20990101_000000_pt.00000000", "20990102_000000_pt.00000000")  # the map's route-wide version, as the phone hears it, before each refresh
+DIFFERENCE_ASKS = 4  # a listing, and three more of what is still being worked out
+
+
+def another_hash(h):
+    """A tile's or a block's hash of the same definition as [h] and of other content."""
+    return h[:-1] + ("0" if h[-1] != "0" else "1")
+
+
+def listing_with(answer, block):
+    """`POST /blocks`' [answer] with another hash for one map block: [block], or where that is None the first that lies at z11; and which it is."""
+    if answer.get("layer") != "osm":
+        return answer, block
+    block = block or next((b for g in answer["groups"] for b in sorted(g["hashes"]) if b.startswith("11/")), None)
+    groups = [{**g, "hashes": {b: another_hash(h) if b == block else h for b, h in g["hashes"].items()}} for g in answer["groups"]]
+    return {**answer, "groups": groups}, block
+
+
+def tiles_with(answer, tile):
+    """`GET /blocks/osm/...`' [answer] with another hash for one tile: [tile], or where that is None the first at z14; and which it is."""
+    tile = tile or next((t for t in sorted(answer["tiles"]) if t.startswith("14/")), None)
+    return {**answer, "hash": answer["hash"] and another_hash(answer["hash"]), "tiles": {t: another_hash(h) if t == tile else h for t, h in answer["tiles"].items()}}, tile
+
+
+def tile_with(data, packed):
+    """The vector tile [data] with one more layer, which draws nothing; [packed]: it is gzip, and stays so."""
+    plain = (gzip.decompress(data) if packed else data) + b"\x1a\x09\x0a\x05T583b\x78\x02"
+    return gzip.compress(plain) if packed else plain
+
+
+def in_the_west(z, x):
+    return (x + 0.5) / (1 << z) * 360 - 180 < DIFFERENCE_WEST
+
+
+class OneChanged(Slow):
+    """The pinned server behind a port of this PC, of whose map one tile is another once [renew] was called: in its listing of the blocks, in that of the
+    block's tiles, and in the tile. The server, its cache and its set of tiles are as they were. [older]: it has no listings. It counts what it is asked for."""
+
+    def __init__(self, ctx):
+        super().__init__(ctx, 0)
+        self.version, self.older, self.block, self.tile, self.lock = None, False, None, None, threading.Lock()
+        self.count()
+        front = self
+
+        class Handler(self.server.RequestHandlerClass):
+            def answer(self, body):
+                path = self.path.split("?")[0]
+                m = re.match(r"/osm/(\d+)/(\d+)/(\d+)", path)
+                name = "/".join(m.groups()) if m else None
+                with front.lock:
+                    if m and int(m[1]) >= 8 and in_the_west(int(m[1]), int(m[2])):
+                        front.tiles.append(name)
+                    if path == "/blocks":
+                        front.listings += 1
+                    elif path.startswith("/blocks/"):
+                        front.blocks.append(path)
+                if front.older and path.startswith("/blocks"):
+                    return 404, b"not found", {"Content-Type": "text/plain"}
+                status, data, headers = super().answer(body)
+                if not front.version or status != 200:
+                    return status, data, headers
+                with front.lock:
+                    if path == "/version":
+                        data = json.dumps({**json.loads(data), "osm": front.version}).encode()
+                    elif path == "/blocks" and self.command == "POST":
+                        got, front.block = listing_with(json.loads(data), front.block)
+                        data = json.dumps(got).encode()
+                    elif front.block and path == f"/blocks/osm/{front.block}":
+                        got, front.tile = tiles_with(json.loads(data), front.tile)
+                        data = json.dumps(got).encode()
+                    elif m:
+                        if name == front.tile:
+                            data = tile_with(data, data[:2] == b"\x1f\x8b")
+                        headers = {**{k: v for k, v in headers.items() if k.lower() != "x-dystopo-version"}, "X-Dystopo-Version": front.version}
+                return status, data, headers
+        self.server.RequestHandlerClass = Handler
+
+    def count(self):
+        self.listings, self.blocks, self.tiles = 0, [], []
+
+    def renew(self, version):
+        with self.lock:
+            self.version = version
+            self.count()
+
+
+def difference_problems(r):
+    """What a refresh fetched beside what had changed, and what it lost."""
+    out, one, old = [], r["one"], r["older"]
+    if not 1 <= one["listings"] <= DIFFERENCE_ASKS or len(one["blocks"]) != 1:
+        out.append(f"one tile changed: the listing was asked for {one['listings']} times, the tiles of {len(one['blocks'])} blocks")
+    if not one["changed"] or one["tiles"] != [one["changed"]]:
+        out.append(f"one tile changed, {one['changed']}: {len(one['tiles'])} were asked for: {one['tiles'][:5]}")
+    if one["servedAt"] != DIFFERENCE_VERSIONS[0]:
+        out.append(f"the changed tile is read at {one['servedAt']}")
+    if old["listings"] != 1 or old["blocks"]:
+        out.append(f"an older server: its listing was asked for {old['listings']} times, the tiles of {len(old['blocks'])} blocks")
+    if not old["wants"] or old["asked"] != old["wants"]:
+        out.append(f"an older server: {old['asked']} map tiles asked for of the area's {old['wants']}")
+    for name, x in (("one tile changed", one), ("an older server", old)):
+        if x["lost"] or x["newer"] != 0:
+            out.append(f"{name}: {x['lost']} tiles lost, {x['newer']} blocks still older")
+    return out
+
+
+def step_refresh_difference(ctx):
+    """An Update asks the server what changed (T583b): with one tile of the map changed it fetches that tile alone; from a server without the listing, all of the map."""
+    bare = lambda names: {re.sub(r"@[^/]*", "", k) for k in names}
+    r = {}
+    with OneChanged(ctx) as front:
+        area = ctx.only("A")["A"]
+        for what, version in zip(("one", "older"), DIFFERENCE_VERSIONS):
+            ctx.look(14, "D")  # what the map on the screen asks for is not the area's
+            ctx.still()
+            had = ctx.blocks()
+            front.older = what == "older"
+            front.renew(version)
+            ctx.dev.restart()
+            ctx.ready()
+            ctx.until("the newer map known", lambda: "osm" in (ctx.ask(f"/areas/cells?id={area}", timeout=120).get("olderThanSource") or []), 120)
+            ctx.ask(f"/areas/{area}/retry", "POST", 120)
+            job = ctx.whole(area, f"circle A renewed ({what})")
+            with front.lock:
+                x = {"listings": front.listings, "blocks": list(front.blocks), "tiles": sorted(front.tiles), "changed": front.tile}
+            x.update({"fetched": job.get("fetched"), "ms": job.get("elapsedMs"), "asked": len(set(x["tiles"])), "wants": sum(k.endswith(".pbf") for k in bare(had)),
+                      "lost": len(bare(had) - bare(ctx.blocks())), "newer": (ctx.stands(area) or {}).get("newer")})
+            if x["changed"]:
+                x["servedAt"] = (ctx.ask(f"/areas/cells?id={area}&tile=osm/{x['changed']}", timeout=120).get("servedAt") or {}).get("version")
+            r[what] = {"servedAt": None, **x}
+    bad = difference_problems(r)
+    r["older"]["tiles"] = r["older"]["tiles"][:5]
+    return {**r, "error": "; ".join(bad) or None, "ok": not bad}
+# end T583b
+
+
 # T618
 OPENS_BLOCKS = 12000  # asked of the fixture, which rounds up to a square of ground and its margin
 OPENS_LEAST = 15000  # the blocks the store then holds at least
@@ -5782,6 +5921,7 @@ STEPS = {
     "list-states": step_list_states,  # T576
     "list-opens": step_list_opens,  # T618
     "import-area": step_import_area,  # T585
+    "refresh-difference": step_refresh_difference,  # T583b
     "area-readers": step_area_readers,  # T567
     "route-pieces": step_route_pieces,  # T578a
     "server-pieces": step_server_pieces,  # T583a

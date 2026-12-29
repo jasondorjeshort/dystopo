@@ -121,6 +121,12 @@ the blocks' failures; so a kill needs no repair, and no job keeps a list of tile
 - **What is enough**: a block complete to the depth wanted, at least as good as the source's. One whose copy names no version is as good until its age
   says otherwise (30 days the map, 365 the elevation). A copy at another version name that brings no date is stale at once. A tap that meets the same
   source holding a block deeper than asked for asks to that depth, so a refresh loses no level.
+- **What a refresh fetches** (T583b, `areas/BlockListing.kt`; the server's side: `docs/SERVER.md` › What changed): a pass over a server's area asks `POST /blocks` for the blocks it is
+  about to fetch, 4,096 at a time, and each block keeps its group's `version` and `dataMs` (`block-format.md` › `group`). The same hash: nothing is fetched, the block is written again under
+  the source's version. Another hash, or unknown under another `version`: the block's tiles are asked for, and those that are unknown or differ are fetched. Unknown under the stored `version`: nothing is
+  fetched (elevation past its 365 days: all of it). Of an older date than the stored one, or without a `version`: the block stays as it is and is asked for at the next refresh, and so
+  does one still pending after three more asks. Only a block the server's tiles could replace is asked for. No good answer (404, a 5xx, a 429 twice, a timeout, no JSON, a hash of
+  another definition): the rest of the pass fetches whole blocks, as before, and no block counts as failed. A listed tile the server then does not give is a failed tile. A server that moves to another version in the middle of a pass: the blocks still to come are fetched whole.
 - **An offline map** answers a block for the areas on its ground when it has every tile they need of it, to its depth; a map that ends higher saves
   nothing of the block. A map that is only switched off is not a removed one.
 - **Failures**: 48 tiles in a row that did not come end a run ("the network stopped answering"); then the back-off (30 s, 2, 10 and 30 min, then every

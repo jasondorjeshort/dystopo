@@ -687,7 +687,7 @@ means anything.
 - **`unknown`**: at least one tile is not held here (nobody asked for it yet, or the cache dropped it), or is one the server
   makes when it is asked: the public tile merged with an offline map's cut edge. A tile that is there and cannot be read (tried
   again after a minute), and a pack whose file was replaced or deleted under the server, are unknown too. Refresh such a block whole when its `version` is not the one it was
-  stored with and its date is not older; or ask for its tiles, and leave out those that are known and equal.
+  stored with and its date is not older; or ask for its tiles, and leave out those that are known and equal (the app does this, T583b).
 - **`pending`**: held, and being hashed for the first time. Nothing is wrong and nothing need be fetched: keep the block and ask
   for these again after `retryAfterS` seconds (there only when something is pending), three times at most; what is pending still
   is left for the next pass, not refreshed. An ask waits 2 seconds at most, so a

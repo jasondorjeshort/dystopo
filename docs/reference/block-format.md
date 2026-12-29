@@ -105,7 +105,13 @@ sorted, at every level, so the same facts are the same bytes and one set, in wha
 | `version` | The source's name for its version |
 | `dataMs` | The date of the data |
 | `owner` | The area an imported file or a peer's delivery was saved as |
-| `record` | An object with the dataset's own facts: `credits`, `licence`, `profile`, `name` |
+| `record` | An object with the dataset's own facts: `credits`, `licence`, `profile`, `name`; `group` in a server's block (T583b, below) |
+
+**`group`** is what the server's listing said the block's tiles come from when they were fetched: `{"version": "20261220_080001_pt", "dataMs": 1797753601000}`,
+the `version` and `dataMs` of its group in `POST /blocks` (`docs/SERVER.md` › What changed), `dataMs` left out where no date is known. It is compared with a later listing
+of the same server only, never with the record's own `version`, which is the route's. A block without it (from before T583b, from a server that has no listing or could not name the
+version, or with tiles the phone already held) is refreshed once and has it then. An app that does not know it keeps it unread. So blocks of one route version may lie in several folders,
+one a group.
 
 ## The trunk file
 
@@ -194,7 +200,7 @@ and 8). The archive is only read, and nothing is deleted.
 - A tile is clipped when the header's box does not contain it, one wholly outside the box too. A map whose provenance names
   `openfreemap` keeps whole tiles, so there only those outside the box are.
 - A tile the archive cannot give (cut off, not to be decompressed, over 16 MiB) is not written. Its block is complete only to above it.
-- The content hash of every tile is the phone's.
+- The content hash of every tile is the phone's. So it is in a server's block once a refresh has compared it (T583b); a first download leaves them out, and the first refresh makes them.
 
 **The space** is told from the directory before anything is written: the files' lengths, exact when every tile can be read
 (a trunk file that is there is read first and counts only when it is whole; a block counts as there by its name);
