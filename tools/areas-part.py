@@ -5643,6 +5643,12 @@ def in_the_west(z, x):
     return (x + 0.5) / (1 << z) * 360 - 180 < DIFFERENCE_WEST
 
 
+def of_the_area(name):
+    """Whether the stored tile [name] is one of the map that [OneChanged] counts: not the overview above the area, nor the view's."""
+    m = re.search(r"osm/(\d+)/(\d+)/\d+\.pbf$", name)
+    return bool(m) and int(m[1]) >= 8 and in_the_west(int(m[1]), int(m[2]))
+
+
 class OneChanged(Slow):
     """The pinned server behind a port of this PC, of whose map one tile is another once [renew] was called: in its listing of the blocks, in that of the
     block's tiles, and in the tile. The server, its cache and its set of tiles are as they were. [older]: it has no listings. It counts what it is asked for."""
@@ -5722,6 +5728,7 @@ def step_refresh_difference(ctx):
         area = ctx.only("A")["A"]
         for what, version in zip(("one", "older"), DIFFERENCE_VERSIONS):
             ctx.look(14, "D")  # what the map on the screen asks for is not the area's
+            time.sleep(2)  # before the new view asks for its tiles, still() is true of the old one
             ctx.still()
             had = ctx.blocks()
             front.older = what == "older"
@@ -5733,7 +5740,7 @@ def step_refresh_difference(ctx):
             job = ctx.whole(area, f"circle A renewed ({what})")
             with front.lock:
                 x = {"listings": front.listings, "blocks": list(front.blocks), "tiles": sorted(front.tiles), "changed": front.tile}
-            x.update({"fetched": job.get("fetched"), "ms": job.get("elapsedMs"), "asked": len(set(x["tiles"])), "wants": sum(k.endswith(".pbf") for k in bare(had)),
+            x.update({"fetched": job.get("fetched"), "ms": job.get("elapsedMs"), "asked": len(set(x["tiles"])), "wants": sum(map(of_the_area, bare(had))),
                       "lost": len(bare(had) - bare(ctx.blocks())), "newer": (ctx.stands(area) or {}).get("newer")})
             if x["changed"]:
                 x["servedAt"] = (ctx.ask(f"/areas/cells?id={area}&tile=osm/{x['changed']}", timeout=120).get("servedAt") or {}).get("version")

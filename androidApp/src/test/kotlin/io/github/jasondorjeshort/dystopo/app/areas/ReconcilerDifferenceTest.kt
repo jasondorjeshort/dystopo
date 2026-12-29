@@ -80,6 +80,9 @@ class ReconcilerDifferenceTest {
         val none: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
         val denied: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
+        /** Those of [denied] are answered with no bytes, not with a 404. */
+        @Volatile var deniedAsEmpty = false
+
         /** So many asks more say "pending" of every deep block. */
         @Volatile var pending = 0
 
@@ -163,7 +166,7 @@ class ReconcilerDifferenceTest {
                     before(tiles.size)
                     tiles += name
                     val headers = mapOf("X-Dystopo-Version" to version, "X-Dystopo-Schema" to schema)
-                    if (name in denied) Reply(404) else Reply(200, tile(name), headers)
+                    if (name !in denied) Reply(200, tile(name), headers) else if (deniedAsEmpty) Reply(200, headers = headers) else Reply(404)
                 }
             }
         }
@@ -577,12 +580,13 @@ class ReconcilerDifferenceTest {
             val s = server()
             val p = Phone(s)
             s.moves(p, 3, 9)
-            if (empty) s.before = { s.none += p.names()[9] } else s.denied += p.names()[9]
+            s.denied += p.names()[9]
+            s.deniedAsEmpty = empty
             val end = p.refresh()
-            assertTrue(end.left != 0)
             val b = p.block()
-            assertEquals("1", b.meta.version.name)
-            assertTrue(p.store.content(b)!!.tiles.values.all { it.bytes!!.isNotEmpty() }, "all that it had")
+            assertEquals("1", b.meta.version.name, "empty: $empty")
+            assertTrue(p.store.content(b)!!.tiles.values.all { it.bytes!!.isNotEmpty() }, "all that it had, empty: $empty")
+            assertEquals(1, end.left, "it is still to come, empty: $empty")
         }
     }
 

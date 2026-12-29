@@ -1744,6 +1744,10 @@ class RefreshDifference(unittest.TestCase):  # T583b
         self.assertEqual((tile, got["hash"], got["tiles"]["11/331/721"]), ("14/2648/5768", None, self.HASH))
         self.assertNotEqual(got["tiles"][tile], self.HASH)
 
+    def test_which_tiles_are_the_areas(self):
+        names = ["no_backup/tiles/k/osm/14/2648/5768.pbf", "no_backup/tiles/k/osm/7/20/45.pbf", "no_backup/tiles/k/osm/14/3008/5662.pbf", "no_backup/tiles/k/dem/14/2648/5768.png"]
+        self.assertEqual([n for n in names if part.of_the_area(n)], names[:1])
+
     def test_a_tile_with_a_layer_more(self):
         self.assertEqual(part.tile_with(b"\x1a\x02\x08\x01", False)[:4], b"\x1a\x02\x08\x01")
         more = gzip.decompress(part.tile_with(gzip.compress(b""), True))
