@@ -119,8 +119,8 @@ object OfflineMapList {
         }
     }
 
-    /** The tile area download now ([AreaDownload.job]): [id] is its record's. [isNew] false when it downloads a record again; [wasDone]: one that was finished. */
-    data class AreaJob(val id: String, val running: Boolean, val percent: Double? = null, val isNew: Boolean = true, val wasDone: Boolean = false)
+    /** The tile area download now ([AreaDownload.job]): [id] is its record's. [isNew] false when it downloads a record again; [wasDone]: one that was finished. [saved]: [AreaStanding.saved] as the download counts it, about once a second. */
+    data class AreaJob(val id: String, val running: Boolean, val percent: Double? = null, val isNew: Boolean = true, val wasDone: Boolean = false, val saved: Double? = null)
 
     /**
      * What [rows] joins. [coverage] is the share on the phone per record id (records with no pack only; an unfinished one's by [Areas.savedShare]); [queued] the trips whose
@@ -212,6 +212,8 @@ object OfflineMapList {
         val updateFrom: String? = null,
         /** T618: the areas whose count is under way and of which nobody knows an earlier one: their rows say [COUNTING], and nothing that the count may deny. */
         val counting: Set<String> = emptySet(),
+        /** T618: the areas whose count failed: what is here of them is not known, and their rows say so ([DETAILS_UNREAD], [NOT_FINISHED]). */
+        val uncounted: Set<String> = emptySet(),
         /** T573c: per record that trips alone ask for, those trips; an area that the user asked for as well is his and not here. */
         val ofTrips: Map<String, Set<String>> = records.mapNotNull { r -> r.tripId?.let { r.id to setOf(it) } }.toMap(),
     )
@@ -230,7 +232,7 @@ object OfflineMapList {
         if (other.isEmpty()) return i.copy(records = records)
         return i.copy(
             records = records, counting = i.counting + other, coverage = i.coverage - other, standings = i.standings - other, older = i.older - other,
-            elevationBehind = i.elevationBehind - other, areaQueued = i.areaQueued - other, areaCut = i.areaCut - other,
+            uncounted = i.uncounted - other, elevationBehind = i.elevationBehind - other, areaQueued = i.areaQueued - other, areaCut = i.areaCut - other,
         )
     }
 
@@ -753,14 +755,14 @@ object OfflineMapList {
         val past = blocks != null && r.state == "done" && !left
         // T573b: what of an unfinished area is here: its tiles wherever they lie, so the same before they are moved into blocks and after; no other count
         // takes its place while it is not known
-        val here = i.coverage[r.id]
+        val here = i.coverage[r.id]?.let { if (job?.wasDone == false) further(it, job.saved) else it } // T618: and as far as its download is by now
         val saved = savedShare(here)
         val back = stands?.heldBack?.takeIf { it > 0 && r.opaque == null && job == null && !queued }
         val lowering = i.lowerings.firstOrNull { it.isOf(r.id) } // T386
         val raise = r.raise?.takeIf { r.opaque == null } // T386
         // T413: only its elevation is behind (its vector tiles held), so an earlier whole-area run's stop and its reason are past
         val behind = r.id in i.elevationBehind && raise == null && r.opaque == null && olderFrom != null
-        val percent = job?.takeUnless { counting }?.let { updatePercent(it, stands, here) } // T618: none before the count says how much is here
+        val percent = job?.let { if (counting) it.saved?.takeIf { _ -> !it.wasDone }?.times(100) else updatePercent(it, stands, here) } // T618: before the area is counted only what its download counted of the same tiles
         val (state, tone) = when {
             r.opaque != null && Areas.detailsLost(r) -> SAVED to Tone.PLAIN // T444c: a stub adopted after the store was lost keeps its tiles
             r.opaque != null -> NEEDS_NEWER to Tone.BAD
@@ -768,8 +770,8 @@ object OfflineMapList {
             job != null && raise != null -> percentWord(ADDING_DETAIL, job.percent) to Tone.BUSY // T386
             raise != null && (r.state == "pending" || r.state == "downloading") -> WAITING to Tone.BUSY // T386
             raise != null -> if (r.pinned) SAVED to Tone.GOOD else MAY_BE_CLEARED to Tone.PLAIN // T386: its old detail is whole
-            // T573b: the rest of an unfinished area is no update, unless its source has newer
-            job != null -> percentWord(if (job.isNew || !job.wasDone && r.state == "downloading" && olderFrom == null) DOWNLOADING else UPDATING, percent) to Tone.BUSY
+            // T573b: the rest of an unfinished area is no update, unless its source has newer; T618: nor as its record says already that it is done
+            job != null -> percentWord(if (job.isNew || !job.wasDone && (r.state == "downloading" || r.state == "done") && olderFrom == null) DOWNLOADING else UPDATING, percent) to Tone.BUSY
             queued -> (if (r.state == "done" || behind) UPDATE_QUEUED else if (counting) COUNTING else WAITING) to Tone.BUSY // T406: an update waits; a Retry waits; T413
             behind -> UPDATE_AVAILABLE to Tone.PLAIN // T413: not "Download stopped" over a refusal its Update no longer meets
             r.state == "pending" || r.state == "downloading" || tripsWait -> WAITING to Tone.BUSY
@@ -799,7 +801,7 @@ object OfflineMapList {
             r.error != null && left -> stopLine(r.error, update = true) ?: UPDATE_AVAILABLE
             r.state in FAILED_RECORD || r.state == "partial" || r.error != null && !past -> stopLine(r.error, update = r.state == "done")
                 ?: if (r.error == RESUME_INTERRUPTED || r.error == RESUME_PAUSED || r.error == null && (r.state == "partial" || r.state == "cancelled")) pausedLine(here.takeUnless { roads }) else STOPPED
-            state == SAVED -> if (someMissing) SOME_NOT_HERE else null
+            state == SAVED -> if (someMissing) SOME_NOT_HERE else if (r.id in i.uncounted) DETAILS_UNREAD else null // T618
             else -> state
         }
         val detail = ArrayList<String>()
@@ -868,12 +870,16 @@ object OfflineMapList {
     /**
      * T573a: the percent of [job]'s Update of a finished area by its blocks: what it does not have to fetch is done from the beginning, so 3
      * of 100 blocks newer begins at 97%. T573b: an unfinished area's is its share [here], which its row says before and after. The download's
-     * own where nobody has counted that or can say what the source has. Pure.
+     * own where nobody has counted that or can say what the source has.
+     * T618: [s] and [here] are counted anew only now and then while tiles come ([CountPace]), so the download's own count of the very same goes before them
+     * once it is further: the figure moves with the download and does not fall back when the area is counted. Pure.
      */
     fun updatePercent(job: AreaJob, s: AreaStanding?, here: Double? = null): Double? = when {
-        job.wasDone -> if (s?.newerIn != null) s.percentDone ?: job.percent else job.percent
-        else -> here?.let { it * 100 } ?: job.percent
+        job.wasDone -> further(if (s?.newerIn != null) s.percentDone else null, job.percent)
+        else -> further(here, job.saved)?.let { it * 100 } ?: job.percent
     }
+
+    private fun further(a: Double?, b: Double?): Double? = if (a == null || b == null) a ?: b else maxOf(a, b)
 
     /** T573a: the places [refreshingLine] counts: the blocks, where they decide the row or a finished area's Update runs; else none. Pure. */
     fun placesOf(s: AreaStanding?, job: AreaJob?): io.github.jasondorjeshort.dystopo.areas.CurrentCells? = when {

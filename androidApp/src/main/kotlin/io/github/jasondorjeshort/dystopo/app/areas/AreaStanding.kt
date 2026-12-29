@@ -45,6 +45,8 @@ import io.github.jasondorjeshort.dystopo.routing.RoadsLayer
 class AreaStanding(
     val blocks: Int, val missing: Int, val lacking: Int, val newer: Int, val heldBack: Int, val tiles: Long, val tilesHeld: Long, val tilesDone: Long,
     val newerIn: Set<BlockLayer>?, val speaks: Boolean, val edges: Int = 0, val mapLeft: Long = 0L, val mapBytesLeft: Long = 0L,
+    /** T618: the part of all tiles of its blocks that is here, as [savedPart] counts it and never more than that: what a download at work may show beside it. */
+    val saved: Double? = null,
 ) {
     /** The part of the area that is on the phone; null when it asks for nothing. */
     val share: Double? get() = if (tiles == 0L) null else tilesHeld.toDouble() / tiles
@@ -78,6 +80,8 @@ class AreaStanding(
             var done = 0L
             var mapLeft = 0L
             var mapBytesLeft = 0L
+            var savedAll = 0L
+            var savedHere = 0L
             var came = 0L
             var cameBytes = 0L
             var cameEstimate = 0L
@@ -87,6 +91,9 @@ class AreaStanding(
                 val all = BlockTiles.whole(key, need.depth)
                 val n = all.count
                 val some = if (need.state == BlockState.MISSING) there(need, all) else n
+                val asked = if (need.depth == depth) all else BlockTiles.whole(key, depth) // a block may be asked for deeper than this area wants it
+                savedAll += asked.count
+                savedHere += if (need.state != BlockState.MISSING) asked.count else if (asked === all) some else there(need, asked)
                 val come = if (need.state == BlockState.MISSING) n - some else if (need.state == BlockState.MET) 0 else n
                 if (key.layer == BlockLayer.MAP && come > 0) {
                     mapLeft += come
@@ -122,7 +129,7 @@ class AreaStanding(
                 }
             }
             if (came >= MANY) mapBytesLeft = Math.round(mapBytesLeft * (cameBytes.toDouble() / cameEstimate))
-            return AreaStanding(blocks, missing, lacking, newer, back, tiles, has, done, newerIn.takeIf { known() }, speaks, edges, mapLeft, mapBytesLeft)
+            return AreaStanding(blocks, missing, lacking, newer, back, tiles, has, done, newerIn.takeIf { known() }, speaks, edges, mapLeft, mapBytesLeft, if (savedAll == 0L) null else savedHere.toDouble() / savedAll)
         }
     }
 }
@@ -195,6 +202,12 @@ internal class AreaStandings(
         val from = from(r) ?: return Known(null, known = true, due = CountMemo.Due.NO)
         val k = synchronized(kept) { kept[r.id] }?.takeIf { it.its == from.its } ?: return Known(null, known = false, due = CountMemo.Due.NOW)
         return Known(k.standing, known = true, due = due(k, from, store.changes))
+    }
+
+    /** T618: [standing] is how [r] stands, counted by the pass that finished it: shown until [of] counts it, where nobody has yet. */
+    fun finished(r: Areas.Record, standing: AreaStanding) {
+        val from = from(r) ?: return
+        synchronized(kept) { if (kept[r.id]?.its != from.its) kept[r.id] = Kept(from.its, from.near, changes = -1L, at = from.at, took = 0L, standing = standing) }
     }
 
     /** One that could not be made is asked for again each time. */

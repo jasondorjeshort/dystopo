@@ -1,5 +1,6 @@
 package io.github.jasondorjeshort.dystopo.app.areas
 
+import android.util.Log
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.online.DirectSources
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
@@ -39,6 +40,15 @@ internal class CountMemo<V> {
         kept[id] = of to value
     }
 
+    /** [value] is shown of [id] as it is now until it is counted, where nobody has yet. */
+    @Synchronized
+    fun until(id: String, of: Of, value: V) {
+        if (due(id, of) == Due.NOW) kept[id] = of.copy(changes = emptyList()) to value
+    }
+
+    /** [put]s what [count] makes; [failed] where it throws, which is then what is known until the area is due again: not tried at every look. */
+    fun count(id: String, of: Of, failed: (Throwable) -> V, count: () -> V) = put(id, of, runCatching(count).getOrElse(failed))
+
     /** Nothing is kept of an area that is not among [ids]. */
     @Synchronized
     fun keep(ids: Set<String>) {
@@ -63,10 +73,10 @@ internal class CountPace(private val now: () -> Long = { System.nanoTime() / 1_0
 
 /** T618: the counts that the rows of the areas kept as tiles are made of, for [offlineMapInputs]: on any thread but the UI's. */
 internal object AreaCounts {
-    /** [coverage]: [Areas.coverage]; [saved]: [Areas.savedShare] of an unfinished area; [standing]: [Areas.standing]. */
-    class Count(val coverage: Map<String, Any?>, val saved: Double?, val standing: AreaStanding?)
+    /** [coverage]: [Areas.coverage]; [saved]: [Areas.savedShare] of an unfinished area; [standing]: [Areas.standing]; [failed]: the first two could not be counted. */
+    class Count(val coverage: Map<String, Any?>, val saved: Double?, val standing: AreaStanding?, val failed: Boolean)
 
-    private class Tiles(val coverage: Map<String, Any?>, val saved: Double?)
+    private class Tiles(val coverage: Map<String, Any?>, val saved: Double?, val failed: Boolean = false)
 
     private val tiles = CountMemo<Tiles>()
 
@@ -111,7 +121,7 @@ internal object AreaCounts {
             val standing = Areas.standingKnown(r)
             if (!standing.known) return null
             val t = (if (ready) tiles.known(r.id, of(r)) else Tiles(Areas.coverage(r), Areas.savedShare(r))) ?: return null
-            return Count(t.coverage, t.saved, standing.standing)
+            return Count(t.coverage, t.saved, standing.standing, t.failed)
         }
 
         /** Those of [records] to count now, the smallest first: one very large area holds up no other. [changed]: also where there is a count to show that may be old. */
@@ -121,12 +131,22 @@ internal object AreaCounts {
             return records.filter { r -> counts(r) && (Areas.standingKnown(r).due >= from || ready && tiles.due(r.id, of(r)) >= from) }.sortedBy { it.tiles }
         }
 
+        /** All of [r] is here. */
+        fun finished(r: Areas.Record) {
+            if (ready) tiles.until(r.id, of(r), Tiles(mapOf("share" to 1.0), null))
+        }
+
         /** What of [r] its [standing][Areas.standing] does not say, counted and kept. */
         fun count(r: Areas.Record) {
             if (!ready) return
             val of = of(r)
             if (tiles.due(r.id, of) == CountMemo.Due.NO) return
-            tiles.put(r.id, of, Tiles(Areas.coverage(r), if (!r.isWhole && r.raise == null && !Areas.peakNames(r)) Areas.savedShare(r) else null)) // T573b
+            tiles.count(r.id, of, failed = {
+                Log.w(Areas.TAG, "what is here of ${r.id} could not be counted", it)
+                Tiles(linkedMapOf("share" to null, "why" to "could not be counted"), null, failed = true)
+            }) {
+                Tiles(Areas.coverage(r), if (!r.isWhole && r.raise == null && !Areas.peakNames(r)) Areas.savedShare(r) else null) // T573b
+            }
         }
 
         private fun copies(source: String?, held: Boolean) = copies.getOrPut(source to held) { BlockLayer.entries.map { Areas.keyPrefixes(it.route, source, held) } }
@@ -152,6 +172,18 @@ internal object AreaCounts {
         Areas.standing(r)
         Look().count(r) // as things are now: others were counted since they were looked at
         SheetTimes.counting(System.nanoTime() - t1, held = t1 - t0)
+    }
+
+    /**
+     * A pass finished [r], as it is recorded now, and counted [standing] last: its row goes from "Downloading" to its end by that, for the seconds that the
+     * count of a large area takes. The count is made all the same, in the paced round.
+     */
+    fun finished(r: Areas.Record, standing: AreaStanding) {
+        if (!counts(r) || standing.lacking > 0 || standing.newer > 0) return
+        runCatching {
+            Areas.finished(r, standing)
+            Look().finished(r)
+        }.onFailure { Log.w(Areas.TAG, "the end of ${r.id} is not shown before its count", it) }
     }
 
     /** Everything due of [records], waited for. */

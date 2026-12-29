@@ -96,6 +96,68 @@ class AreaCountsTest {
         assertEquals("Downloading: 60%", row(runs.copy(counting = emptySet(), coverage = mapOf(r.id to 0.6))).stateLine)
     }
 
+    /** A first or a continued download while the area's last count is old: the row goes with the download, and a new count takes nothing back. */
+    @Test
+    fun aDownloadsPercentMovesBetweenTheCounts() {
+        fun line(saved: Double?, counted: Double?, isNew: Boolean = false) = row(OfflineMapList.Inputs(
+            records = listOf(r.copy(state = "downloading")), coverage = mapOf(r.id to counted), areaJob = OfflineMapList.AreaJob(r.id, true, 12.0, isNew = isNew, saved = saved),
+        ))
+        for (isNew in listOf(true, false)) {
+            val seen = listOf(0.600 to 0.60, 0.625 to 0.60, 0.65 to 0.60, 0.65 to 0.66, 0.67 to 0.66, 0.70 to 0.66).map { (saved, counted) -> line(saved, counted, isNew).stateLine }
+            assertEquals(listOf(60, 62, 65, 66, 67, 70).map { "Downloading: $it%" }, seen, "$isNew")
+        }
+        assertTrue(line(0.70, 0.60).detail.any { "70% on this phone" in it }, "the opened row says the same")
+        assertEquals("Downloading: 60%", line(null, 0.6).stateLine, "the download has not counted yet")
+        assertEquals("Downloading: 40%", line(0.4, null).stateLine, "the area could not be counted")
+        val first = OfflineMapList.Inputs(records = listOf(r.copy(state = "downloading")), counting = setOf(r.id), areaJob = OfflineMapList.AreaJob(r.id, true, 12.0, saved = 0.4))
+        assertEquals("Downloading: 40%", row(first).stateLine, "not counted yet")
+        // Its record is written as done a moment before the download is over: neither an update nor being counted.
+        val end = OfflineMapList.Inputs(records = listOf(r.copy(state = "done")), counting = setOf(r.id), areaJob = OfflineMapList.AreaJob(r.id, true, 100.0, isNew = false, saved = 1.0))
+        assertEquals("Downloading: 99%", row(end).stateLine)
+        // Over: the count alone.
+        assertEquals("Paused at 60%", row(OfflineMapList.Inputs(records = listOf(r), coverage = mapOf(r.id to 0.6), areaJob = OfflineMapList.AreaJob(r.id, false, 12.0, saved = 0.7))).stateLine)
+    }
+
+    /** What a pass counted as it finished stands until the area is counted, and never in the place of a count. */
+    @Test
+    fun aFinishedPassIsShownUntilTheCount() {
+        val memo = CountMemo<String>()
+        val done = r.copy(state = "done")
+        memo.put(r.id, AreaCounts.of(r, from), "60%")
+        val now = AreaCounts.of(done, from)
+        assertEquals(null, memo.known(r.id, now), "what was counted of the unfinished area is not said of the finished one")
+        memo.until(r.id, now, "all")
+        assertEquals("all" to Due.CHANGED, memo.known(r.id, now) to memo.due(r.id, now))
+        memo.put(r.id, now, "counted")
+        memo.until(r.id, now, "all")
+        assertEquals("counted" to Due.NO, memo.known(r.id, now) to memo.due(r.id, now))
+        assertEquals(null, memo.known(r.id, AreaCounts.of(done, from.copy(copies = listOf(listOf("other"))))), "the source has another version by now")
+    }
+
+    /** One that throws is not tried again until something changes, and the row neither says that it is being counted nor any figure. */
+    @Test
+    fun aCountThatFailsIsRemembered() {
+        val memo = CountMemo<String>()
+        val was = AreaCounts.of(r, from)
+        var tries = 0
+        fun count(of: CountMemo.Of, make: () -> String) { if (memo.due(r.id, of) != Due.NO) memo.count(r.id, of, failed = { "not known: ${it.message}" }) { tries++; make() } }
+        repeat(5) { count(was) { throw IllegalStateException("a bad file") } }
+        assertEquals(listOf<Any?>(1, "not known: a bad file", Due.NO), listOf(tries, memo.known(r.id, was), memo.due(r.id, was)))
+        val changed = AreaCounts.of(r, from.copy(blocks = 1))
+        assertEquals(Due.CHANGED, memo.due(r.id, changed), "in the paced round")
+        count(changed) { "60%" }
+        assertEquals("60%", memo.known(r.id, changed))
+
+        fun failed(x: Areas.Record) = row(OfflineMapList.Inputs(records = listOf(x), coverage = mapOf(x.id to null), uncounted = setOf(x.id)))
+        val whole = failed(r.copy(state = "done"))
+        assertEquals(OfflineMapList.DETAILS_UNREAD, whole.stateLine)
+        assertTrue(OfflineMapList.DOWNLOAD_AGAIN in whole.actions && OfflineMapList.REMOVE in whole.actions, "${whole.actions}")
+        val part = failed(r.copy(error = RESUME_INTERRUPTED))
+        assertEquals(OfflineMapList.NOT_FINISHED, part.stateLine)
+        assertTrue(OfflineMapList.RETRY in part.actions && OfflineMapList.REMOVE in part.actions, "${part.actions}")
+        for (x in listOf(whole, part)) assertTrue(x.detail.none { "%" in it || OfflineMapList.INDEXING_LINE in it }, "${x.detail}")
+    }
+
     @Test
     fun theSheetOpensOnTheLastList() {
         val other = r.copy(id = "a0002", name = "Other")

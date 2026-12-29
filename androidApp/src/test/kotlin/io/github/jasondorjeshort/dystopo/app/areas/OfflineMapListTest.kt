@@ -102,7 +102,7 @@ class OfflineMapListTest {
         val areaJob = when (c.areaJob) {
             AreaJobKind.NONE -> null
             AreaJobKind.NEW -> L.AreaJob("a0001", true, 40.0, isNew = true)
-            AreaJobKind.AGAIN -> L.AreaJob("a0001", true, 40.0, isNew = false)
+            AreaJobKind.AGAIN -> L.AreaJob("a0001", true, 40.0, isNew = false, wasDone = c.state == "done")
             AreaJobKind.FINISHED -> L.AreaJob("a0001", false, 100.0)
         }
         val rowIds = buildSet { if (c.removing) { add(L.PACK + p); add(L.AREA + "a0001") } }
@@ -674,7 +674,7 @@ class OfflineMapListTest {
         assertTrue(stopped.detail.indexOf(OLDER_NOTE) < stopped.detail.indexOf("30 of 100 places current"), "after the older line")
         assertEquals(L.UPDATE, stopped.actions.firstOrNull { it == L.UPDATE })
         // While it runs: the Update's word and the same line, from no place current on.
-        val running = L.rows(inputs(0, L.AreaJob(r.id, true, 3.0, isNew = false, wasDone = true))).single()
+        val running = L.rows(inputs(0, L.AreaJob(r.id, true, 0.0, isNew = false, wasDone = true))).single()
         assertEquals("Updating 0%", running.state)
         assertTrue("0 of 100 places current" in running.detail, running.detail.toString())
         // No line when every place is current, when none is and nothing runs, for a first download, or without a summary.
@@ -931,6 +931,7 @@ class OfflineMapListTest {
         assertEquals("Downloading: 60%", lineOf(part, i = running(5.0)))
         assertEquals("Downloading: 5%", lineOf(part, here = null, i = running(5.0)))
         assertEquals("Updating: 97%", lineOf(part, stands(newer = 3, speaks = false), i = running(5.0, wasDone = true)))
+        assertEquals("Updating: 98%", lineOf(part, stands(newer = 3, speaks = false), i = running(98.4, wasDone = true)), "T618: its blocks were counted a while ago")
         assertEquals("Waiting", lineOf(inBlocks.copy(state = "pending")))
         assertEquals("Waiting", lineOf(inBlocks.copy(state = "partial"), i = L.Inputs(areaQueued = setOf("a0001"))))
         assertEquals("Update queued", lineOf(inBlocks, i = L.Inputs(areaQueued = setOf("a0001"))))

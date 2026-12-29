@@ -471,15 +471,16 @@ internal fun offlineMapInputs(app: DystopoApp = DystopoApp.instance, t: SheetTim
         routeBuilds = if (quick) emptyMap() else t.of("routeBuilds") { io.github.jasondorjeshort.dystopo.app.settings.BackgroundWorkState.rowRoutes(app, records) }, // T473; T478: every held area's routes state
         byItself = continuesByItself(android.os.Build.VERSION.SDK_INT, DownloadJobService.heldBy(app) != null), // T508
         standings = standings, // T573a
+        uncounted = known.filterValues { it?.failed == true }.keys, // T618
         ofTrips = t.of("trips") { records.filter(Areas::isTrips).associate { it.id to Areas.tripsFor(it) } }, // T573c
         files = MapFiles.progress().let { p -> MapFiles.files.all().associate { it.id to OfflineMapList.FileRow(it, p?.takeIf { (id, _) -> id == it.id }?.second) } }, updateFrom = MapFiles.sourceName(), // T585
         public = service.fetcher?.server == io.github.jasondorjeshort.dystopo.app.online.DirectSources.SERVER, // T573b
     )
 }
 
-/** The download that runs now, or ran last. */
+/** The download that runs now, or ran last. T618: one that got everything runs until all is written of it: till then its row would say that the area is being counted. */
 internal fun areaJobNow(): OfflineMapList.AreaJob? =
-    AreaDownload.job?.let { j -> OfflineMapList.AreaJob(j.id, j.running, (j.json()["percent"] as? Number)?.toDouble(), j.isNew, wasDone = j.stateBefore == "done") }
+    AreaDownload.job?.let { j -> OfflineMapList.AreaJob(j.id, j.running || j.state == "done" && !j.handedOn, (j.json()["percent"] as? Number)?.toDouble(), j.isNew, wasDone = j.stateBefore == "done", saved = j.standing?.saved) }
 
 /**
  * T234: [action] on [row] as its tap does, on the caller's thread (never the UI thread: the deletes take as long as they take):

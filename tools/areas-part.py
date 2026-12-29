@@ -4643,7 +4643,9 @@ def step_list_states(ctx):
     ctx.ask("/packs/ui?show=true", "POST")
     for name in LIST_SAYS:
         ctx.ask(f"/areas/fixture/state?id={a}&as={name}", "POST", 120)
-        r["states"][name] = rows()[a].get("stateLine")
+        row = rows()[a]  # counted
+        r["states"][name] = row.get("stateLine")
+        ctx.until(f"the sheet to say {name}", lambda: (ctx.ask("/areas/opens")["openings"][-1]["said"].get("area:" + a) or [None])[-1] == (row.get("stateLine") or row["state"]), 60)  # T618: it draws the rows before their count
         time.sleep(1.0)
         r["frames"].append(ctx.window("list-" + name))
 
@@ -5331,11 +5333,15 @@ def step_import_area(ctx):
 OPENS_BLOCKS = 12000  # asked of the fixture, which rounds up to a square of ground and its margin
 OPENS_LEAST = 15000  # the blocks the store then holds at least
 OPENS_ROWS_MS = 1000
+OPENS_COUNTED_MS = 20000  # until every row is counted: 3 to 5 s; asking for the whole blocks of the large area as well took over a minute
 OPENS_SHARE = 0.1  # of the time the sheet is open, for the counts
 OPENS_COUNTING = "Counting the map tiles"
 OPENS_BUILDING = "Building"
 OPENS_REMOVED = 12  # finished areas removed while the sheet is open, one every OPENS_PAUSE_S: each takes blocks away
 OPENS_PAUSE_S = 4
+OPENS_DELAY_S = 0.4  # before each tile's answer: circle W then takes over a minute
+OPENS_HELD_FROM = 60  # percent of that download from which every count is held back, so that its end is met by a slow one
+OPENS_STILL_S = 15  # the longest that its row may say one percent; a round of counts over this store rests for about a minute
 
 
 def opens_problems(r):
@@ -5348,6 +5354,8 @@ def opens_problems(r):
             bad.append(f"{name}: the first rows after {o['rowsMs']} ms")
         if o["countedMs"] is None:
             bad.append(f"{name}: never counted to the end")
+        elif o["countedMs"] >= OPENS_COUNTED_MS:
+            bad.append(f"{name}: all counted after {o['countedMs']} ms")
         for row, said in o["said"].items():
             if name == "busy" and row not in r["final"]:
                 continue  # it says that it is being removed
@@ -5364,13 +5372,32 @@ def opens_problems(r):
         bad.append(f"busy: counts took {busy['countMs']} of {busy['openMs']} ms")
     if len(r["before"]) - len(r["final"]) != OPENS_REMOVED:
         bad.append(f"busy: {len(r['before'])} rows before the removals and {len(r['final'])} after")
+    return bad + percent_problems(r["running"])
+
+
+def percent_problems(run):
+    """What was wrong with the percent of a download's row: [run] `figures`, [seconds, percent] whenever it changed, and `end`, when it was last read."""
+    at, figures = [s for s, _ in run["figures"]], [p for _, p in run["figures"]]
+    bad = []
+    if len(figures) < 5:
+        bad.append(f"running: the row said only {figures}")
+    if any(b < a for a, b in zip(figures, figures[1:])):
+        bad.append(f"running: the percent fell back: {figures}")
+    still = max((b - a for a, b in zip(at, at[1:] + [run["end"]])), default=0)
+    if still >= OPENS_STILL_S:
+        bad.append(f"running: the percent stood still for {still:.0f} s: {run['figures']}")
+    if run["countMs"] >= OPENS_SHARE * run["openMs"]:
+        bad.append(f"running: counts took {run['countMs']} of {run['openMs']} ms")
+    after = [s for s in run["said"] if s != OPENS_BUILDING]
+    if run["state"] != "done" or not run["held"] or after[-1:] != ["Saved"] or not after[-2:-1] or not after[-2].startswith("Downloading"):
+        bad.append(f"running: ended {run['state']} (counts held: {run['held']}), and the row said {after[-4:]}")
     return bad
 
 
 def step_list_opens(ctx):
     """T618: Offline maps over a store of many blocks with one very large unfinished area and twenty small finished ones, all made up on the phone: the
     first rows on a first and a second opening, by the phone's clock; what each row said until it was counted, against its finished count; and what the
-    counts take while blocks go, as areas are removed under the open sheet. The first opening is of an app just started, its index whole; for the frame of
+    counts take while blocks go, as areas are removed under the open sheet; and the percent of a slow download's row. The first opening is of an app just started, its index whole; for the frame of
     the rows that wait, another first one has its counts held back, so no time is read of it."""
     r = {"frames": [], "openings": {}}
     ctx.only()
@@ -5401,6 +5428,39 @@ def step_list_opens(ctx):
         ctx.ask("/packs/ui?show=false", "POST")
         r["openings"][name] = {k: o[k] for k in ("rowsMs", "countedMs", "openMs", "reads", "readMs", "countMs", "said", "first")}
 
+    def running():
+        """A circle's slow download under the open sheet: the percent its row says, by this PC's clock."""
+        with Slow(ctx, OPENS_DELAY_S):
+            area = ctx.ask("/areas/download?parts=before&made=1&state=partial&" + ctx.query("W"), "POST", 120)["id"]
+            ctx.ask("/packs/ui?show=true", "POST")
+            ctx.until("the counts", lambda: newest()["countedMs"] is not None, 300)
+            ctx.ask(f"/areas/{area}/retry", "POST", 120)
+            t0, end, figures, held = time.time(), None, [], False
+            while time.time() - t0 < 600:
+                d = ctx.ask("/areas/download")
+                said = newest()["said"].get("area:" + area) or [""]
+                now = round(time.time() - t0, 1)
+                m = re.fullmatch(r"Downloading: (\d+)%", said[-1])
+                if m:
+                    end = now
+                    if not figures or figures[-1][1] != int(m[1]):
+                        figures.append([now, int(m[1])])
+                        if len(figures) == 5:
+                            r["frames"].append(ctx.window("list-opens-running"))
+                if figures and figures[-1][1] >= OPENS_HELD_FROM and not held:
+                    held = ctx.ask("/areas/counts?holdMs=3000", "POST")  # a count of the finished area takes this long at least, as a very large one's does
+                if d.get("id") == area and d.get("state") in ENDED:
+                    break
+                time.sleep(0.5)
+            else:
+                raise RuntimeError(f"the slow download did not end: {figures}")
+            time.sleep(8.0)  # twice what a held count takes and more
+            r["frames"].append(ctx.window("list-opens-ended"))
+            o = newest()
+            ctx.ask("/areas/counts?holdMs=0", "POST")
+            ctx.ask("/packs/ui?show=false", "POST")
+            return {"held": bool(held), "figures": figures, "end": end or 0, "state": d["state"], "said": o["said"].get("area:" + area), "openMs": o["openMs"], "countMs": o["countMs"], "readMs": o["readMs"]}
+
     made = ctx.ask(f"/areas/fixture/large?blocks={OPENS_BLOCKS}&part=85&small=20", "POST", 900)
     r["made"] = {"blocks": made["blocks"], "asked": made["large"]["asked"], "ms": made["ms"]}
     r["large"] = "area:" + made["large"]["id"]
@@ -5419,6 +5479,7 @@ def step_list_opens(ctx):
             time.sleep(OPENS_PAUSE_S)
     opened("busy", remove)
     r["final"] = rows()
+    r["running"] = running()
     ctx.clear()
     bad = opens_problems(r)
     return {**r, "error": "; ".join(bad) or None, "ok": not bad}

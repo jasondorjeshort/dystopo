@@ -83,6 +83,8 @@ object AreaDownload {
         /** The area's tiles, and how many of them need nothing more ([AreaStanding]). */
         val planned = AtomicInteger()
         val done = AtomicInteger()
+        /** T618: the count that they are of. */
+        @Volatile var standing: AreaStanding? = null
         /** The answers: from the network, and those that were on the phone already, with their bytes. */
         val fetched = AtomicInteger()
         val cached = AtomicInteger()

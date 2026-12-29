@@ -325,7 +325,7 @@ internal class LoopPartsTest {
     private var stands: AreaStanding? = null
     private var asked = 0
     private var slow = 0L
-    private fun standing(tiles: Long, done: Long) = AreaStanding(1, 1, 1, 0, 0, tiles, done, done, emptySet(), true)
+    private fun standing(tiles: Long, done: Long) = AreaStanding(1, 1, 1, 0, 0, tiles, done, done, emptySet(), true, saved = done.toDouble() / tiles)
     private val progress = LoopProgress({ asked++; clock += slow; stands }) { clock }
     private val hit = Fetch.Hit(ByteArray(100), cached = false)
     private val a = tile(BlockLayer.MAP, "home/osm")
@@ -336,6 +336,7 @@ internal class LoopPartsTest {
         val j = progress.begin(rec(), "home", auto = false, trigger = "user")
         assertEquals(listOf<Any?>("tiles", 1000, 970, "done", false), listOf(j.state, j.planned.get(), j.done.get(), j.stateBefore, j.isNew))
         assertEquals(97.0, j.json()["percent"])
+        assertEquals(0.97, j.standing?.saved, "T618")
         assertTrue(progress.begin(rec("pending"), "home", auto = false, trigger = "user").isNew)
     }
 
@@ -351,6 +352,7 @@ internal class LoopPartsTest {
         slow = 400
         progress.told(j, a, hit)
         assertEquals(2 to 5, asked to j.done.get())
+        assertEquals(0.005, j.standing?.saved, "T618: it goes on with them")
         clock += 7000
         progress.told(j, a, hit)
         assertEquals(2, asked, "a large area is counted in a twentieth of the time")
@@ -363,7 +365,8 @@ internal class LoopPartsTest {
     fun theEndOfAPassIsTheEndOfItsJob() {
         fun end(reason: Reconciler.Reason, left: Int, r: Areas.Record? = rec("partial").copy(error = "why")) =
             progress.begin(rec("partial"), "home", auto = false, trigger = "user").also { progress.end(it, r, Reconciler.Ended(reason, null, left, 0, 1, 0, 0, false, "x")) }
-        end(Reconciler.Reason.DONE, 0, rec()).let { assertEquals(listOf<Any?>("done", null, false), listOf(it.state, it.error, it.running)) }
+        stands = standing(1000, 1000)
+        end(Reconciler.Reason.DONE, 0, rec()).let { assertEquals(listOf<Any?>("done", null, false), listOf(it.state, it.error, it.running)); assertEquals(1000L, it.standing?.tilesDone, "T618: its last count") }
         end(Reconciler.Reason.DONE, 3).let { assertEquals("partial" to "why", it.state to it.error) }
         end(Reconciler.Reason.PAUSED, 3).let { assertEquals("partial" to RESUME_PAUSED, it.state to it.pausedBy) }
         end(Reconciler.Reason.NETWORK, 3).let { assertTrue(it.stalledByNetwork && it.state == "partial") }

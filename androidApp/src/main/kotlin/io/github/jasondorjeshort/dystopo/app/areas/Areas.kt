@@ -1206,6 +1206,8 @@ object Areas : VersionPins {
     /** T573a: how [r] stands by its blocks; null where its record alone says it. Reads files and may count for long: not on the UI thread. */
     internal fun standing(r: Record): AreaStanding? = runCatching { standings.of(r) }.onFailure { Log.w(TAG, "the blocks of ${r.id} could not be looked at", it) }.getOrNull()
 
+    internal fun finished(r: Record, standing: AreaStanding) = standings.finished(r, standing) // T618
+
     /** T618: what is known of [standing] without counting. */
     internal fun standingKnown(r: Record): AreaStandings.Known = runCatching { standings.known(r) }.getOrElse { AreaStandings.Known(null, known = true, due = CountMemo.Due.CHANGED) }
 

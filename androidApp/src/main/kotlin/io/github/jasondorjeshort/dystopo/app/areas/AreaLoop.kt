@@ -434,6 +434,7 @@ internal object AreaLoop {
                 keepManifest(r, r.area)
                 // What an earlier app's runs of a part of it left.
                 for (f in listOf(Areas.raiseManifestFile(r.id), AreaDownload.updateManifestFile(r.id), AreaDownload.partManifestFile(r.id), AreaDownload.fetchedFile(r.id))) f.delete()
+                j.standing?.let { s -> Areas.get(r.id)?.let { AreaCounts.finished(it, s) } } // T618: after all that a count goes by is written
             }
             // T434 (ADR 0073, ADR 0071): the roads for long routes are made anew where a run saved z7 tiles.
             if (j.state == "done" && j.area.osmZooms()?.contains(RoadsLayer.ZOOM) == true) {

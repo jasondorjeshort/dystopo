@@ -283,7 +283,7 @@ private fun OfflineMapsScreen(manager: PackManager, close: () -> Unit) {
             val due = withContext(Dispatchers.IO) { Areas.all().let { all -> AreaCounts.keep(all); AreaCounts.Look().due(all, changed = pace.may()) } }
             val t1 = System.nanoTime()
             for (r in due) {
-                withContext(Dispatchers.IO) { runCatching { AreaCounts.count(r) } }
+                withContext(Dispatchers.IO) { runCatching { AreaCounts.count(r) }.onFailure { android.util.Log.w(Areas.TAG, "${r.id} could not be looked at", it) } }
                 counted.trySend(Unit)
             }
             if (due.isNotEmpty()) pace.took((System.nanoTime() - t1) / 1_000_000)
