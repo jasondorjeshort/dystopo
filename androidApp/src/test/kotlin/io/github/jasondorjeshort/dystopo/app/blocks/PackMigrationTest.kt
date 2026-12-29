@@ -601,6 +601,7 @@ class PackMigrationTest {
                 try { p.start() } catch (e: Killed) { p.start() }
                 p.assertReads(why = "$kill, $at")
             }
+            p.step = {} // a kill past the last write of these rounds is none: the loop ends
             p.begin()
             val a = p.files.all().single()
             assertEquals(listOf(a.id), p.list!!.keys.toList(), "$kill, $at")
