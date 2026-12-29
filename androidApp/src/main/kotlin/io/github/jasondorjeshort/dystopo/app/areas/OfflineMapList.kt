@@ -330,10 +330,13 @@ object OfflineMapList {
             (deeper?.let { " Its detail past zoom ${new.maxZoom} goes for good." } ?: "") + again(" To have it back, open the file again.", a)
     }
 
-    /** What the Remove of the area that was to take a file's place says of the file's [a]: the [share] of each layer that is gone for good ([FileAreas.lostShare]). */
-    fun fileComesBack(a: FileAreas.Area, share: Map<BlockLayer, Double>): String {
-        if (share.isEmpty()) return "The map from your file comes back whole."
-        val parts = listOf(BlockLayer.MAP to "map detail", BlockLayer.ELEVATION to "elevation").mapNotNull { (l, word) -> share[l]?.let { "${(it * 100).toInt().coerceIn(1, 100)}% of its $word" } }
+    /**
+     * What the Remove of the area that was to take a file's place says of the file's [a]: some of the layers in [lost] is gone for good
+     * ([FileAreas.lostShare]; no figure, as that share counts files of the store and not ground).
+     */
+    fun fileComesBack(a: FileAreas.Area, lost: Set<BlockLayer>): String {
+        if (lost.isEmpty()) return "The map from your file comes back whole."
+        val parts = listOf(BlockLayer.MAP to "map detail", BlockLayer.ELEVATION to "elevation").filter { it.first in lost }.map { "some of its ${it.second}" }
         val gone = if (parts.size > 1) "were replaced and are gone" else "was replaced and is gone"
         return again("The map from your file comes back, but not whole: ${parts.joinToString(" and ")} $gone for good, unless you open the file again.", a)
     }

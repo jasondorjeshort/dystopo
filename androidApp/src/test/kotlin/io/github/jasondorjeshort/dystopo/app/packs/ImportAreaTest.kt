@@ -750,17 +750,17 @@ class ImportAreaTest {
         assertEquals("Needs 1.0 GB free to finish. The map works meanwhile.", row(with { it.copy(first = null, stays = FileAreas.Stays.SPACE, need = 1L shl 30) }).stateLine)
         assertEquals(OfflineMapList.FILE_PART, row(with { it.copy(lost = 2) }).stateLine)
         assertEquals("Part of this map is gone. Open the file again to have it back.", OfflineMapList.FILE_PART)
-        assertEquals("The map from your file comes back whole.", OfflineMapList.fileComesBack(a, emptyMap()))
+        assertEquals("The map from your file comes back whole.", OfflineMapList.fileComesBack(a, emptySet()))
         assertEquals(
-            "The map from your file comes back, but not whole: 50% of its map detail was replaced and is gone for good, unless you open the file again.",
-            OfflineMapList.fileComesBack(a, mapOf(BlockLayer.MAP to 0.5)),
+            "The map from your file comes back, but not whole: some of its map detail was replaced and is gone for good, unless you open the file again.",
+            OfflineMapList.fileComesBack(a, setOf(BlockLayer.MAP)),
         )
         // Of two files: only both together are this area again.
         val two = a.copy(archives = a.archives + a.archives.single().copy(layer = BlockLayer.ELEVATION, lost = 2))
         assertEquals("Part of this map is gone. Open the files again to have it back.", row(two).stateLine)
         assertEquals(
-            "The map from your file comes back, but not whole: 50% of its map detail and 1% of its elevation were replaced and are gone for good, unless you open the files again.",
-            OfflineMapList.fileComesBack(two, mapOf(BlockLayer.ELEVATION to 0.001, BlockLayer.MAP to 0.5)),
+            "The map from your file comes back, but not whole: some of its map detail and some of its elevation were replaced and are gone for good, unless you open the files again.",
+            OfflineMapList.fileComesBack(two, setOf(BlockLayer.ELEVATION, BlockLayer.MAP)),
         )
         assertEquals("1,200 tiles of the file cannot be read", row(with { it.copy(first = null, stays = FileAreas.Stays.DAMAGED, unread = 1200) }).stateLine)
         assertNull(row(with { it.copy(stays = FileAreas.Stays.MISSING) }).stateLine) // the store has it all

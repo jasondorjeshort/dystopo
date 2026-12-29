@@ -91,7 +91,7 @@ internal fun cutBytes(store: BlockStore, h: BlockStore.Held, depth: Int): Long {
  * phone: not for a thread that draws. Not in it: tiles of an older version that nobody holds once it is gone.
  */
 internal fun Areas.removeFigure(r: Areas.Record): RemoveFigure =
-    figureOf(r).with(MapFiles.files.all().firstOrNull { it.updating == r.id }?.let { OfflineMapList.fileComesBack(it, MapFiles.files.lostShare(it)) }) // T585
+    figureOf(r).with(MapFiles.files.all().firstOrNull { it.updating == r.id }?.let { OfflineMapList.fileComesBack(it, MapFiles.files.lostShare(it).keys) }) // T585
 
 private fun Areas.figureOf(r: Areas.Record): RemoveFigure {
     val service = OnlineService.get(io.github.jasondorjeshort.dystopo.app.DystopoApp.instance)

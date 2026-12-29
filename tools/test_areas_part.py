@@ -1558,7 +1558,7 @@ class ImportArea(unittest.TestCase):
             "cut": {"status": 400, "error": "t585-dem.pmtiles: 9 bytes, but its header needs 1009 (an incomplete copy?)", "kept": True, "areas": 1},
             "later": STANDS, "lost": {**STANDS, "storeLost": True}, "offline": {"statuses": {"200": 9, "204": 1}, "answers": {"dem": {"200": 4}, "osm": {"200": 5}}, "fetches": 0, "route": {"distanceM": 4000}},
             "credits": {"row": "T585 survey of the heights, T585 survey of the paths", "map": "T585 survey of the paths, T585 survey of the heights"}, "asked": 0, "original": True,
-            "halfway": {"left": 20, "question": "The map from your file comes back, but 50% of it was replaced and is gone for good", "back": {**STANDS, "tiles": 20, "trunks": 1, "line": part.IMPORT_PART}, "again": STANDS},
+            "halfway": {"left": 20, "question": "The map from your file comes back, but some of its map detail was replaced and is gone for good", "back": {**STANDS, "tiles": 20, "trunks": 1, "line": part.IMPORT_PART}, "again": STANDS},
             "shared": {"before": {"tiles": 101, "files": 4}, "after": {"tiles": 101, "files": 4}},
             "update": {"left": None, "old": 0, "names": ["t585"], "files": 0, "fetched": 300, "whole": True, "least": 40}}
 
