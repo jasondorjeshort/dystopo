@@ -524,6 +524,32 @@ class AreasPart(unittest.TestCase):  # T610 (2) and (3)
         self.assertIn("tools/areas-cache.py check --dir $dir", body)
         self.assertIn('throw "refused: $($set.why)"', body)
 
+    def test_the_elevation_not_given_is_named(self):  # T621
+        with tempfile.TemporaryDirectory(prefix="t621-") as d:
+            def line(said):
+                with open(f"{d}/python.ps1", "w", encoding="utf-8") as f:
+                    f.write(f"'{json.dumps(said)}'")
+                return ps_functions(["Complete-AreasElevation"], [{"fn": "Complete-AreasElevation", "args": [f"{d}/python.ps1", "O/set", 8988]}])[0]
+            r = {"asked": 9, "rendered": 9, "notGiven": [], "notAsked": 0, "seconds": 4.5, "limitS": 900}
+            self.assertEqual(line(r), "elevation: 9 tile(s) made in 4.5 s, 0 not given")
+            self.assertEqual(line({**r, "rendered": 8, "notGiven": ["13/1/2"]}), "elevation: 8 tile(s) made in 4.5 s, 1 not given (13/1/2)")
+            self.assertEqual(line({**r, "rendered": 2, "notGiven": [f"13/1/{y}" for y in range(7)], "notAsked": 3}),
+                             "elevation: 2 tile(s) made in 4.5 s, 7 not given (13/1/0, 13/1/1, 13/1/2, 13/1/3, 13/1/4, ...), 3 of them not asked for: the limit of 900 s")
+
+    def test_the_scenario_refuses_a_cache_that_is_not_a_set(self):  # T621: its server writes into the cache
+        with tempfile.TemporaryDirectory(prefix="t621-") as d:
+            for name in ("shared", "other"):
+                os.makedirs(f"{d}/{name}/openfreemap")
+                with open(f"{d}/{name}/openfreemap/planet.json", "w", encoding="utf-8") as f:
+                    f.write('{"tiles": ["https://tiles.example/planet/v1/{z}/{x}/{y}.pbf"]}')
+            for name, says in (("shared", "is the shared tile cache"), ("other", "was not made by tools/areas-cache.py"), ("absent", "there is no set of map tiles")):
+                p = subprocess.run([PS, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(here, "areas-scenario.ps1"), "-Serial", "none", "-Port", "1", "-NoBuild",
+                                    "-Out", f"{d}/out", "-Cache", f"{d}/{name}", "-Python", sys.executable], capture_output=True, text=True, timeout=120, env={**os.environ, "DYSTOPO_CACHE": f"{d}/shared"})
+                self.assertEqual(p.returncode, 1, (p.stdout, p.stderr))
+                self.assertIn("refused: ", p.stdout)
+                self.assertIn(says, " ".join(p.stdout.split()))
+                self.assertEqual(os.listdir(f"{d}/out"), [], "no server was started")
+
     def test_the_scenario_starts_the_sweeps_server(self):  # T621
         with open(os.path.join(here, "areas-scenario.ps1"), encoding="utf-8") as f:
             text = f.read()

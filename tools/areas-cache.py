@@ -18,10 +18,13 @@ nothing of it. So the steps' server has a cache of its own, pinned to one versio
 - Rendered elevation (`live/`) is copied where the other cache has it. A tile that is not there is no fault of the set: `render`, before the
   steps, has the server make it, and it stays. The server has the set as its whole cache (DYSTOPO_CACHE too), so it changes nothing in
   the shared one; the label letters and geoid grids (`glyphs/`, `geoids/`) are copied for it.
+- A set has `areas-cache.json` in it, which `make` writes first. It changes no other folder: it refuses one that has files but not that one,
+  and the shared cache with everything in it. So does `check`, since the steps' server writes into the folder it is given.
 - `check` prints `version`, `tiles` (of the list, held), `missing` and `ok`; exit 1 when the set is absent or incomplete, with the command
   to run in `why` and how many tiles that asks the public host for (`toFetch`).
 - `record` and `list` make the list again: the steps run against `record`'s port, and `list` keeps each map tile that the server's own
-  offline maps did not give whole, and each elevation tile they did not give, asked for or counted before a step. A new step or circle needs this (`--add` keeps the old ones).
+  offline maps did not give whole, and each elevation tile they did not give, asked for or counted before a step. A new step or circle needs this (`--add` keeps the old ones). A map
+  tile that the set lacks is answered with an error, and listed for that; then `make` gets it, and the step runs again.
 
 Each command prints one JSON object (`record` one line per request to its log). A link into another cache is never made.
 """
@@ -50,6 +53,28 @@ AGENT = "dystopo-devtool/0.1 (+https://github.com/jasondorjeshort/dystopo)"
 KEPT = ("glyphs", "geoids")  # the label letters it serves and the geoid grids it renders elevation with, about 30 MB
 PAUSE_S = 0.2  # between two requests to the public host
 MAKE = "python -I tools/areas-cache.py make"
+MARK = "areas-cache.json"  # in a folder that this tool made
+RENDER_S = 900  # for all the elevation that a set lacks: a set with next to none of it took 193 s
+
+
+def shared_caches():
+    """The caches that other servers use: DYSTOPO_CACHE and the main checkout's."""
+    p = subprocess.run(["git", "-C", HERE, "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True, text=True)
+    main_one = os.path.join(os.path.dirname(p.stdout.strip()), "cache") if p.returncode == 0 else "cache"
+    return [c for c in (os.environ.get("DYSTOPO_CACHE"), main_one) if c]
+
+
+def refusal(folder):
+    """Why nothing may be written in [folder], or None: only a folder that this tool made, or one that is absent or empty, is its own to change."""
+    def real(p):
+        return os.path.normcase(os.path.realpath(p))
+    at = real(folder)
+    for c in map(real, shared_caches()):
+        if at == c or at.startswith(c.rstrip(os.sep) + os.sep):
+            return f"{folder} is the shared tile cache, or lies in it: the areas steps have one of their own"
+    if os.path.lexists(folder) and not os.path.isfile(os.path.join(folder, MARK)) and (not os.path.isdir(folder) or os.listdir(folder)):
+        return f"{folder} was not made by tools/areas-cache.py (it has no {MARK})"
+    return None
 
 
 def packed(tiles):
@@ -115,6 +140,7 @@ def unrendered(folder, elevation):
 def state(folder, tiles, elevation=()):
     """What [folder] holds of the list, and in `why` the sentence for one who cannot start: None when it is whole."""
     version, _ = described(folder)
+    no = refusal(folder)
     missing = [t for t in tiles if not version or not os.path.isfile(map_file(folder, version, t))]
     why = None
     if not version:
@@ -122,7 +148,7 @@ def state(folder, tiles, elevation=()):
     elif missing:
         why = f"the set of map tiles for the areas steps in {folder} (version {version}) lacks {len(missing)} of {len(tiles)}, such as {'/'.join(map(str, missing[0]))}"
     return {"dir": folder, "version": version, "tiles": len(tiles) - len(missing), "missing": len(missing), "missingTiles": ["/".join(map(str, t)) for t in missing[:10]],
-            "elevation": len(elevation) - len(unrendered(folder, elevation)), "elevationListed": len(elevation), "ok": why is None, "why": why and f"{why}. Make it with: {MAKE}"}
+            "elevation": len(elevation) - len(unrendered(folder, elevation)), "elevationListed": len(elevation), "refused": no, "ok": not (no or why), "why": no or why and f"{why}. Make it with: {MAKE}"}
 
 
 def put(path, data):
@@ -178,7 +204,10 @@ def nowhere(folder, sources, tiles, version):
 
 
 def make(folder, sources, tiles, elevation=(), version=None, host=None):
-    """Makes or completes the set in [folder]; [host] None: nothing is fetched. What it did."""
+    """Makes or completes the set in [folder]; [host] None: nothing is fetched. What it did. A [refusal] comes before anything is asked, written or deleted."""
+    no = refusal(folder)
+    if no:
+        raise RuntimeError(f"refused: {no}")
     sources = [s for s in sources if os.path.isdir(s) and os.path.realpath(s) != os.path.realpath(folder)]
     own, _ = described(folder)
     text, gone = None, None
@@ -200,6 +229,7 @@ def make(folder, sources, tiles, elevation=(), version=None, host=None):
         if version == gone:
             raise RuntimeError(f"the public host names {gone} but does not give its tiles")
     copied = fetched = 0
+    put(os.path.join(folder, MARK), b'{"madeBy": "tools/areas-cache.py"}\n')  # first, so that a make that is cut off can go on
     if own != version:  # until the end it is no set
         with contextlib.suppress(FileNotFoundError):
             os.remove(os.path.join(folder, "openfreemap", "planet.json"))
@@ -245,18 +275,25 @@ def make(folder, sources, tiles, elevation=(), version=None, host=None):
 ASKED = re.compile(r"^\S+ (\d+) GET /(osm|dem)/(\d+)/(\d+)/(\d+)\.(?:pbf|png)\S* (\S+)")
 
 
-def render(folder, server, elevation, get=urllib.request.urlopen, at_once=4):
-    """Asks [server], whose tile cache is [folder], for the listed elevation that is not rendered yet. A step counts such a tile as lacking."""
+def render(folder, server, elevation, get=urllib.request.urlopen, at_once=4, limit_s=RENDER_S):
+    """Asks [server], whose tile cache is [folder], for the listed elevation that is not rendered yet, for [limit_s] at the most: what was not
+    asked for by then is `notAsked`, and part of `notGiven`. A step counts such a tile as lacking."""
+    todo, start, late = unrendered(folder, elevation), time.time(), []
+
     def one(t):
-        try:
-            with get(f"{server}/dem/{t[0]}/{t[1]}/{t[2]}.png", timeout=600) as r:
-                return r.status == 200 and bool(r.read())
-        except OSError:
+        left = min(limit_s, start + limit_s - time.time())
+        if left <= 0:
+            late.append(t)
             return False
-    todo, start = unrendered(folder, elevation), time.time()
+        try:
+            with get(f"{server}/dem/{t[0]}/{t[1]}/{t[2]}.png", timeout=left) as r:
+                return r.status == 200 and bool(r.read())
+        except (OSError, http.client.HTTPException):
+            return False
     with concurrent.futures.ThreadPoolExecutor(at_once) as pool:
         given = list(pool.map(one, todo))
-    return {"asked": len(todo), "rendered": sum(given), "notGiven": ["/".join(map(str, t)) for t, ok in zip(todo, given) if not ok][:20], "seconds": round(time.time() - start, 1)}
+    return {"asked": len(todo), "rendered": sum(given), "notGiven": ["/".join(map(str, t)) for t, ok in zip(todo, given) if not ok][:20], "notAsked": len(late),
+            "seconds": round(time.time() - start, 1), "limitS": limit_s}
 
 
 COUNTED = re.compile(r"^\S+ 200 GET /live/sources\?bbox=([-\d.]+),([-\d.]+),([-\d.]+),([-\d.]+)&dz=(\d+)&oz=(\d+) ")
@@ -328,10 +365,7 @@ def recorder(port, to, log):
 
 def shared():
     """The cache to copy from: DYSTOPO_CACHE, else the main checkout's."""
-    if os.environ.get("DYSTOPO_CACHE"):
-        return os.environ["DYSTOPO_CACHE"]
-    p = subprocess.run(["git", "-C", HERE, "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True, text=True)
-    return os.path.join(os.path.dirname(p.stdout.strip()), "cache") if p.returncode == 0 else "cache"
+    return shared_caches()[0]
 
 
 def main(argv=None):
@@ -342,6 +376,7 @@ def main(argv=None):
         s.add_argument("--dir", default=SET)
         s.add_argument("--list", default=LIST)
     sub.choices["render"].add_argument("--server", required=True)
+    sub.choices["render"].add_argument("--limit-s", type=float, default=RENDER_S, help="stop asking after this many seconds (default %(default)s)")
     s = sub.choices["make"]
     s.add_argument("--from", dest="sources", action="append", help="a tile cache to copy from (default: the shared one); may be given again")
     s.add_argument("--version", help="the public map's version to pin")
@@ -374,7 +409,7 @@ def main(argv=None):
     tiles, elevation = listed(o.list)
     o.dir, did = os.path.abspath(o.dir), {}
     if o.cmd == "render":
-        print(json.dumps(render(o.dir, o.server, elevation)))
+        print(json.dumps(render(o.dir, o.server, elevation, limit_s=o.limit_s)))
         return 0
     if o.cmd == "make":
         try:
@@ -382,7 +417,7 @@ def main(argv=None):
         except (RuntimeError, OSError, ValueError) as e:
             did = {"error": f"{type(e).__name__}: {e}"}
     r = {**did, **state(o.dir, tiles, elevation)}
-    if o.cmd == "check" and not r["ok"]:
+    if o.cmd == "check" and not r["ok"] and not r["refused"]:
         r["toFetch"] = len(nowhere(o.dir, [shared()], tiles, best(o.dir, [shared()], tiles)))
         r["why"] += f" (it copies from {shared()} and asks the public map host for {r['toFetch']} tiles, once)"
     print(json.dumps(r))

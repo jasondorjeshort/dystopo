@@ -868,7 +868,10 @@ function Assert-AreasCache([string]$python, [string]$dir) { # refuses in areas-c
 }
 function Complete-AreasElevation([string]$python, [string]$dir, [int]$port) { # what the set has no rendered elevation of, this server makes now: a step counts it as lacking
     $r = try { "$(& $python -I tools/areas-cache.py render --dir $dir --server "http://127.0.0.1:$port")" | ConvertFrom-Json } catch { $null }
-    if ($r) { "elevation: $($r.rendered) tile(s) made in $($r.seconds) s, $($r.asked - $r.rendered) not given" } else { 'the elevation tiles were not asked for' }
+    if (-not $r) { return 'the elevation tiles were not asked for' }
+    $lost = $r.asked - $r.rendered
+    $names = if ($lost) { " ($((@($r.notGiven) | Select-Object -First 5) -join ', ')$(if ($lost -gt 5) { ', ...' }))" }
+    "elevation: $($r.rendered) tile(s) made in $($r.seconds) s, $lost not given$names$(if ($r.notAsked) { ", $($r.notAsked) of them not asked for: the limit of $($r.limitS) s" })"
 }
 function Get-AreasServer([int]$port, [string]$packDir, [string]$outDir, [string]$cacheDir) {
     $dead = (@('https', 'http') | ForEach-Object { "-D$_.proxyHost=127.0.0.1 -D$_.proxyPort=9" }) -join ' '

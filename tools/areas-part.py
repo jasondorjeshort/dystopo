@@ -215,13 +215,61 @@ def held_problems(t, source, fetches):
     return bad
 
 
+def index_names(data):
+    """T621: the paths under the store that the app's saved index ([data], `tiles.index`) lists; its format: TileIndexSnapshot in TileIndex.kt."""
+    head, _, body = data.partition(b"\n\n")
+    lines = head.decode("utf-8").split("\n")
+    if lines[0] != "DYSTOPO-TILE-INDEX" or "format: 2" not in lines:
+        raise ValueError(f"not a tile index of format 2: {lines[:2]}")
+    if int.from_bytes(body[-8:], "big") != zlib.crc32(data[:-8]):
+        raise ValueError("the tile index has a bad checksum")
+    at = 0
+
+    def number():
+        nonlocal at
+        v = shift = 0
+        while True:
+            b = body[at]
+            at += 1
+            v |= (b & 0x7f) << shift
+            if b < 0x80:
+                return v
+            shift += 7
+
+    def text():
+        nonlocal at
+        n = int.from_bytes(body[at:at + 2], "big")
+        at += 2 + n
+        return body[at - n:at].decode("utf-8")
+    ends, out = [(text(), text())[1] for _ in range(number())], set()
+    for _ in range(number()):
+        folder = text()
+        for _ in range(number()):
+            tag = number()
+            name = f"{number()}.{ends[tag - 1]}" if tag else text()
+            number(), number()  # its bytes and its minute
+            at += 1  # its flags
+            out.add(f"{folder}/{name}" if folder else name)
+    if f"entries: {len(out)}" not in lines or at != len(body) - 8:
+        raise ValueError(f"{len(out)} entries read of the tile index, which says {[x for x in lines if x.startswith('entries')]}")
+    return out
+
+
+def half_written(name):
+    """T621: whether a file of the store is one that TileCache.put was writing (`<name>.<thread>.tmp`, renamed to `<name>` when it is whole): a stop
+    then leaves it. The index lists none, so Clear does not delete it; only a start that walks the store does, once it is a minute old."""
+    return name.endswith(".tmp")
+
+
 def clear_restart_problems(r):
-    """T593: what a start after a clear, the same tiles again and a stop got wrong."""
+    """T593: what a start after a clear, the same tiles again and a stop got wrong. T621: a file half written at the stop is a figure (`tmpAfter`, `leftTmp`), no fault."""
     out = []
     if not r["fromSnapshot"]:
         out.append("the start walked the store: it proves nothing about the journal")
     if r["indexEntries"] < r["filesAfter"]:
         out.append(f"the index lists {r['indexEntries']} of {r['filesAfter']} files")
+    if r.get("indexLacks"):
+        out.append(f"the index lacks {r['indexLacks']} of the files: {', '.join(k for k in r['lacking'] if not half_written(k))}")
     if r["filesAfter"] < r["planned"]:
         out.append(f"{r['filesAfter']} of the {r['planned']} tiles written are there after the start")
     if r["leftByClear"] > MAP_OWN:
@@ -337,6 +385,14 @@ class Ctx:
 
     def store(self):
         return listing(*self.dev.runas(stat_all(STORE), timeout=300))
+
+    def index(self):
+        """T621: the files of the store that its index lists, written now, under the names of [store]."""
+        self.save_index()
+        code, text = self.dev.runas(f"base64 {STORE}.index", timeout=60)
+        if code != 0:
+            raise RuntimeError(f"reading the store's index: exit {code}: {text.strip()[-200:]}")
+        return {f"{STORE}/{k}" for k in index_names(base64.b64decode("".join(text.split()), validate=True))}
 
     def blocks(self):
         """T572a: the tiles in blocks and kept aside, under the names they would have loose (their bytes; no allocation of their own)."""
@@ -723,15 +779,28 @@ def step_clear_restart(ctx):
         ctx.dev.restart()
         ctx.ready()
         ctx.still()
-        after, cache = ctx.store(), ctx.ask("/debug/cache")["online"]
+        there, cache = ctx.store(), ctx.ask("/debug/cache")["online"]
+        after = [k for k in there if not half_written(k)]
         load = cache["snapshot"].get("journal", {}).get("load") or {}
-        r = {"planned": planned, "files": len(files), "filesAfter": len(after), "indexEntries": cache["entries"], "replayed": load.get("records"),
+        r = {"planned": planned, "files": len(files), "filesAfter": len(after), "tmpAfter": len(there) - len(after), "indexEntries": cache["entries"], "replayed": load.get("records"),
              "journals": load.get("journals"), "fromSnapshot": cache.get("fromSnapshot")}
         runs.append(r)
         if (r["replayed"] or 0) < 2 * planned:  # a removal and a put for each tile
             continue
+        names = lambda ks, half_first: [k.removeprefix(f"{STORE}/") for k in sorted(ks, key=lambda k: (half_written(k) != half_first, k))[:10]]
+        if r["tmpAfter"] or r["indexEntries"] < r["filesAfter"]:  # T621: which they are
+            try:
+                has = ctx.index()
+                lacking = [k for k in there if k not in has]
+                r.update(indexLacks=sum(not half_written(k) for k in lacking), lacking=names(lacking, False))
+            except (RuntimeError, ValueError, IndexError) as e:
+                r["lackingUnread"] = f"{type(e).__name__}: {e}"[:300]
         ctx.ask("/online/cache/clear?pinned=1", "POST", 300)
-        r["leftByClear"] = len(ctx.store())
+        left = ctx.store()
+        r["leftTmp"] = sum(map(half_written, left))
+        r["leftByClear"] = len(left) - r["leftTmp"]
+        if left:
+            r["left"] = names(left, True)
         bad = clear_restart_problems(r)
         break
     return {"runs": runs, "error": "; ".join(bad) or None, "ok": not bad}

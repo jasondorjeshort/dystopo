@@ -6,7 +6,8 @@
 #   powershell -ExecutionPolicy Bypass -File tools\areas-scenario.ps1 -Serial emulator-5574 -Port 9071 -Steps list-states,edit-shape
 #
 # The app under test is the one on the emulator. -Record <file> puts tools/areas-cache.py's recorder (-ServerPort + 1) between the two, for
-# making the list of tiles again; -Cache <folder> takes another tile cache unchecked, which a recording of a new step needs.
+# making the list of tiles again; the set that lacks a new step's tiles will do for that, since the server's refusals are recorded too.
+# -Cache <folder> takes another set, whole or not, that tools/areas-cache.py made. The server writes into it, so the shared cache is refused.
 # In -Out: areas.json and the frames, server.log, server.err.log; after a failure also logcat.txt and stats.json, what the app and the
 # server saw. Exit code: areas-part.py's (0 when every step is ok), 1 when
 # the server did not start, 3 when a step of -Steps was skipped. It stops only what it started, by PID.
@@ -42,7 +43,12 @@ foreach ($name in 'Get-AreasServer', 'Find-AreasCache', 'Assert-AreasCache', 'Co
 }
 $packs = Join-Path $repo 'out'
 if (-not (Test-Path (Join-Path $packs 'rainier-outdoors.pmtiles'))) { $packs = $DataDir }
-if ($Cache) { $Cache = [IO.Path]::GetFullPath($Cache) } else {
+if ($Cache) {
+    $Cache = [IO.Path]::GetFullPath($Cache)
+    $set = try { "$(& $Python -I tools/areas-cache.py check --dir $Cache)" | ConvertFrom-Json } catch { $null }
+    $no = if (-not $set) { "tools/areas-cache.py check said nothing about $Cache" } elseif ($set.refused) { $set.refused } elseif (-not $set.version) { $set.why }
+    if ($no) { Write-Output "refused: $no"; exit 1 }
+} else {
     $Cache = Find-AreasCache @((Join-Path $repo 'out'), $DataDir)
     try { Assert-AreasCache $Python $Cache } catch { Write-Output "$($_.Exception.Message)"; exit 1 }
 }

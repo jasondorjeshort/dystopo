@@ -9,6 +9,7 @@ import re
 import shutil
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -53,8 +54,13 @@ class Folders(unittest.TestCase):
         self.tmp = tempfile.mkdtemp(prefix="t621-")
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.shared, self.set = os.path.join(self.tmp, "shared"), os.path.join(self.tmp, "set")
+        env = mock.patch.dict(os.environ, {"DYSTOPO_CACHE": self.shared})
+        env.start()
+        self.addCleanup(env.stop)
 
     def fill(self, folder, version, tiles, names=None):
+        if folder == self.set:
+            cache.put(os.path.join(folder, cache.MARK), b"{}")
         cache.put(os.path.join(folder, "openfreemap", "planet.json"), planet(names or version).encode())
         for t in tiles:
             cache.put(cache.map_file(folder, version, t), b"held")
@@ -133,6 +139,66 @@ class Make(Folders):
             return r
         r = cache.render(self.set, "http://s", [(13, 1, 2), (13, 1, 3), (13, 1, 4)], get)
         self.assertEqual((sorted(urls), r["asked"], r["rendered"], r["notGiven"]), (["http://s/dem/13/1/3.png", "http://s/dem/13/1/4.png"], 2, 1, ["13/1/4"]))
+
+
+    def test_the_time_for_the_elevation_is_limited(self):
+        def get(url, timeout):
+            self.assertLessEqual(timeout, 0.2)
+            time.sleep(0.3)
+            raise TimeoutError
+        r = cache.render(self.set, "http://s", [(13, 1, y) for y in range(9)], get, at_once=2, limit_s=0.2)
+        self.assertEqual((r["asked"], r["rendered"], r["notAsked"], len(r["notGiven"]), r["limitS"]), (9, 0, 7, 9, 0.2))
+
+
+class Refused(Folders):
+    """What is not this tool's to change stays as it was: `make --dir` on the shared cache would rewrite its planet.json and delete its version."""
+
+    def refused(self, folder, says, sources=()):
+        web, before = FakeHost(NEW, {NEW}), self.listing(self.tmp)
+        with self.assertRaisesRegex(RuntimeError, says):
+            cache.make(folder, list(sources), TILES, version=NEW, host=cache.Host(web, 0))
+        self.assertEqual((self.listing(self.tmp), web.asked), (before, []), "nothing written, deleted or asked for")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(cache.main(["make", "--dir", folder, "--no-fetch"]), 1)
+            self.assertEqual(cache.main(["check", "--dir", folder]), 1)
+        self.assertEqual(self.listing(self.tmp), before)
+        check = json.loads(out.getvalue().splitlines()[1])
+        self.assertRegex(check["refused"], says)
+        self.assertEqual(check["why"], check["refused"], "not the advice to make it there")
+
+    def test_the_shared_cache_and_what_lies_in_it(self):
+        self.fill(self.shared, OLD, TILES)
+        self.refused(self.shared, "is the shared tile cache")
+        self.refused(os.path.join(self.shared, "openfreemap", ".."), "is the shared tile cache", [self.shared])
+        self.refused(os.path.join(self.shared, "areas"), "or lies in it")
+        cache.put(os.path.join(self.shared, cache.MARK), b"{}")
+        self.refused(self.shared, "is the shared tile cache")
+
+    def test_the_main_checkouts_cache_whatever_the_environment_says(self):
+        with mock.patch.object(cache.subprocess, "run", return_value=mock.Mock(returncode=0, stdout=os.path.join(self.tmp, "main", ".git") + "\n")):
+            self.fill(os.path.join(self.tmp, "main", "cache"), OLD, TILES)
+            self.refused(os.path.join(self.tmp, "main", "cache"), "is the shared tile cache")
+
+    def test_a_folder_that_the_tool_did_not_make(self):
+        other = os.path.join(self.tmp, "other")
+        self.fill(other, OLD, TILES)
+        self.refused(other, "was not made by tools/areas-cache.py")
+        self.refused(os.path.join(other, "openfreemap", "planet.json"), "was not made by")
+
+    def test_an_absent_or_empty_folder_is_taken_and_a_cut_off_make_goes_on(self):
+        os.makedirs(self.set)
+
+        class Cut(FakeHost):
+            def __call__(self, req, timeout):
+                if len(self.asked) > 2:
+                    raise urllib.error.URLError("cut off")
+                return super().__call__(req, timeout)
+        with self.assertRaises(OSError):
+            cache.make(self.set, [], TILES, host=cache.Host(Cut(NEW, {NEW}), 0))
+        self.assertTrue(os.listdir(self.set))
+        cache.make(self.set, [], TILES, host=cache.Host(FakeHost(NEW, {NEW}), 0))
+        self.assertTrue(cache.state(self.set, TILES)["ok"])
 
 
 class Check(Folders):
