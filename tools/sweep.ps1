@@ -874,9 +874,9 @@ function Get-AreasServer([int]$port, [string]$packDir, [string]$outDir, [string]
     $dead = (@('https', 'http') | ForEach-Object { "-D$_.proxyHost=127.0.0.1 -D$_.proxyPort=9" }) -join ' '
     [ordered]@{ name = 'areas-server'; port = $port; phone = "http://10.0.2.2:$port"
         argv = @('serve', '--live', '--port', "$port", '--dem', (Join-Path $packDir 'rainier-dem.pmtiles'), '--osm', (Join-Path $packDir 'rainier-outdoors.pmtiles'))
-        env = @{ DEVTOOL_OPTS = $dead + ' "-Dhttp.nonProxyHosts=localhost|127.*|prd-tnm.s3.amazonaws.com|tnmaccess.nationalmap.gov|copernicus-dem-30m.s3.amazonaws.com"'
+        env = @{ DEVTOOL_OPTS = $dead + ' "-Dhttp.nonProxyHosts=localhost|127.*|prd-tnm.s3.amazonaws.com|tnmaccess.nationalmap.gov|copernicus-dem-30m.s3.amazonaws.com|cdn.proj.org"'
             DYSTOPO_SYNC_DB = (Join-Path $outDir 'areas-server.db')
-            DYSTOPO_TILE_CACHE = $cacheDir } }
+            DYSTOPO_CACHE = $cacheDir; DYSTOPO_TILE_CACHE = $cacheDir } } # both: source elevation is kept under the first, and the shared cache is only read
 }
 $areasCache = Find-AreasCache (@($localOut, $DataDir) + $extraDirs)
 if ($DryRun) {

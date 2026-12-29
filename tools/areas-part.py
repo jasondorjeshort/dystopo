@@ -27,10 +27,10 @@ be is put back at the end):
   server whose box holds circle S's two blocks whole (that of Rainier, `docs/reference/machines.md`) and its routing pieces built, which the
   server does by itself after its start (not with `--no-build-graphs`) (`GET /route/status` `pieces.packs[].complete`); it is skipped until then.
 - the public map host is never asked, so start the server cut off from it, on a tile cache of its own that holds the steps' tiles of one version of the
-  public map (T621: `DYSTOPO_TILE_CACHE=out/areas-cache`, made by `tools/areas-cache.py make`; the shared cache moves on to a new version every week, of which
+  public map (T621: `DYSTOPO_CACHE` and `DYSTOPO_TILE_CACHE` both `out/areas-cache`, made by `tools/areas-cache.py make`; the shared cache moves on to a new version every week, of which
   it holds next to nothing). tools/areas-scenario.ps1 starts such a server and runs steps on it. By hand (Windows; DEVTOOL_OPTS is read by devtool.bat):
       DEVTOOL_OPTS=-Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=9 -Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort=9
-        "-Dhttp.nonProxyHosts=localhost|127.*|prd-tnm.s3.amazonaws.com|tnmaccess.nationalmap.gov|copernicus-dem-30m.s3.amazonaws.com"
+        "-Dhttp.nonProxyHosts=localhost|127.*|prd-tnm.s3.amazonaws.com|tnmaccess.nationalmap.gov|copernicus-dem-30m.s3.amazonaws.com|cdn.proj.org"
   (one line): nothing listens on port 9, and only the elevation hosts are reached past it. Ask such a server for `/version` once: it
   then knows from its own copy which build of the vector map it holds, and until then it reports every cached tile as lacking.
 - text size, display size and rotation are what tools/sweep.ps1 sets; the day palette is set here (`cmd uimode night no`).

@@ -16,7 +16,8 @@ nothing of it. So the steps' server has a cache of its own, pinned to one versio
   version is the set's own if there is one, else the one of which the other caches hold the most of the list, else the host's current
   one; so it is too when the host has given up the version and tiles of it are lacking. Run again, it completes the set.
 - Rendered elevation (`live/`) is copied where the other cache has it. A tile that is not there is no fault of the set: `render`, before the
-  steps, has the server make it, and it stays. A few tiles far from the steps' circles are never made (their source is not reachable).
+  steps, has the server make it, and it stays. The server has the set as its whole cache (DYSTOPO_CACHE too), so it changes nothing in
+  the shared one; the label letters and geoid grids (`glyphs/`, `geoids/`) are copied for it.
 - `check` prints `version`, `tiles` (of the list, held), `missing` and `ok`; exit 1 when the set is absent or incomplete, with the command
   to run in `why` and how many tiles that asks the public host for (`toFetch`).
 - `record` and `list` make the list again: the steps run against `record`'s port, and `list` keeps each map tile that the server's own
@@ -46,6 +47,7 @@ LIST = os.path.join(HERE, "areas-tiles.json")
 SET = os.path.join(os.path.dirname(HERE), "out", "areas-cache")
 HOST = "https://tiles.openfreemap.org/planet"  # sources.json `openfreemap`
 AGENT = "dystopo-devtool/0.1 (+https://github.com/jasondorjeshort/dystopo)"
+KEPT = ("glyphs", "geoids")  # the label letters it serves and the geoid grids it renders elevation with, about 30 MB
 PAUSE_S = 0.2  # between two requests to the public host
 MAKE = "python -I tools/areas-cache.py make"
 
@@ -224,10 +226,19 @@ def make(folder, sources, tiles, elevation=(), version=None, host=None):
                         with open(os.path.join(live, f"{name}.{ext}"), "rb") as f:
                             put(os.path.join(folder, "live", f"{name}.{ext}"), f.read())
                     heights += 1
+    kept = 0
+    for s in sources:  # the server's other files: it has [folder] as its whole cache, so that it writes nothing into the shared one
+        for top, _, names in (w for name in KEPT for w in os.walk(os.path.join(s, name))):
+            for name in names:
+                to = os.path.join(folder, os.path.relpath(os.path.join(top, name), s))
+                if not os.path.isfile(to):
+                    with open(os.path.join(top, name), "rb") as f:
+                        put(to, f.read())
+                    kept += 1
     put(os.path.join(folder, "openfreemap", "planet.json"), text.encode("utf-8"))
     if own and own != version:
         shutil.rmtree(os.path.join(folder, "openfreemap", own), ignore_errors=True)
-    return {"copied": copied, "fetched": fetched, "requests": host.requests if host else 0, "fetchedBytes": host.bytes if host else 0, "elevationCopied": heights,
+    return {"copied": copied, "fetched": fetched, "requests": host.requests if host else 0, "fetchedBytes": host.bytes if host else 0, "elevationCopied": heights, "filesCopied": kept,
             "versionGone": gone}
 
 

@@ -112,6 +112,13 @@ class Make(Folders):
         s = cache.state(self.set, TILES, [(13, 1328, 2884), (13, 1328, 2885)])
         self.assertEqual((s["elevation"], s["ok"]), (1, True), "what is not there is rendered")
 
+    def test_the_servers_other_files_come_along(self):
+        self.fill(self.shared, OLD, TILES)
+        cache.put(os.path.join(self.shared, "geoids", "us", "a.bin"), b"x")
+        cache.put(os.path.join(self.shared, "3dep13", "n47", "a.bin"), b"x")
+        self.assertEqual([cache.make(self.set, [self.shared], TILES)["filesCopied"] for _ in range(2)], [1, 0])
+        self.assertEqual((os.path.isfile(os.path.join(self.set, "geoids", "us", "a.bin")), os.path.isdir(os.path.join(self.set, "3dep13"))), (True, False))
+
 
     def test_the_elevation_that_is_not_there_is_asked_of_the_server(self):
         cache.put(os.path.join(self.set, "live", "best-v2", "13", "1", "2.png"), b"x")

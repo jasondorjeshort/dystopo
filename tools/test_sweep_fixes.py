@@ -508,6 +508,7 @@ class AreasPart(unittest.TestCase):  # T610 (2) and (3)
         self.assertFalse([h for h in hosts if "openfreemap" in h])
         self.assertNotEqual(s["env"]["DYSTOPO_SYNC_DB"], "")
         self.assertEqual(s["env"]["DYSTOPO_TILE_CACHE"], "O/out/areas-cache", "T621: not the shared one")
+        self.assertEqual(s["env"]["DYSTOPO_CACHE"], "O/out/areas-cache", "T621: nor does it write source elevation into that")
         self.assertEqual(s["phone"], "http://10.0.2.2:8988")
 
     def test_a_set_that_is_absent_is_refused_with_the_command(self):  # T621
