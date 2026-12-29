@@ -64,7 +64,7 @@ class MapCoverageTest {
         assertEquals("Routes need an offline map or a downloaded area here", routeSentence(MapCoverage.NO_MAP))
         assertEquals(ROUTE_TILES_ONLY, routeSentence(MapCoverage.TILES_ONLY))
         assertEquals(ROUTE_NO_MAP, routeSentence(MapCoverage.NO_MAP))
-        assertEquals(listOf("vector", "tiles-only", "no-map"), MapCoverage.entries.map { it.code })
+        assertEquals(listOf("vector", "tiles-only", "no-map", "looking"), MapCoverage.entries.map { it.code })
     }
 
     @Test

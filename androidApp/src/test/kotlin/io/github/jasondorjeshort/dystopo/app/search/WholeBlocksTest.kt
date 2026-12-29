@@ -111,7 +111,7 @@ class WholeBlocksTest {
         assertTrue(seen.size > 100, "${seen.size} different answers")
     }
 
-    /** The made-up store of step `whole-blocks` in small: some 27,000 blocks, 85 of 100 of its rows there. The counts are the report's. */
+    /** The made-up store of step `whole-blocks` in small: some 27,000 blocks, 85 of 100 of its rows there. */
     @Test
     fun aRouteAndASearchLookAtTheirOwnBlocksOfALargeArea() {
         val side = 40
@@ -134,7 +134,6 @@ class WholeBlocksTest {
         val count = new.picks { assertEquals(old.before.of(r, wait = true).squares, new.now.of(r, wait = true).squares) }
         new.tile()
         val corrected = new.picks { assertEquals(held.size, new.now.of(r, wait = true).squares.size) }
-        println("T620 picks, a way of ${way.size} squares in an area of ${side * side * 17} blocks: before $oldFirst at first and $oldAgain after a tile; now $newFirst and $newAgain; the count $count, corrected with $corrected")
         assertTrue(oldFirst > 20_000 && oldAgain > 20_000, "$oldFirst, $oldAgain")
         assertEquals(17 * way.size, newFirst)
         assertEquals(17, newAgain)
