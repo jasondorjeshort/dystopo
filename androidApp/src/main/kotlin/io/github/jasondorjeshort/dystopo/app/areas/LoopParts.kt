@@ -292,6 +292,7 @@ internal class LoopProgress(private val standing: (id: String) -> AreaStanding?,
             if (s == null) return
             j.planned.set(s.tiles.toInt())
             j.done.set(s.tilesDone.toInt())
+            j.standing = s
         } finally {
             counting.unlock()
         }

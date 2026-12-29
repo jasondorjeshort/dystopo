@@ -104,6 +104,48 @@ class AreaStandingTest {
         assertEquals(MiniJson.parseObject(MiniJson.encode(met.json()))["missing"].toString(), "0")
     }
 
+    /** T618: what the pass that finished an area counted is known at once, and counted all the same. */
+    @Test
+    fun aFinishedPassSaysHowItStands() {
+        val r = list.single()
+        fill(r)
+        val s = AreaStanding(7, 0, 0, 0, 0, 100L, 100L, 100L, emptySet(), true)
+        standings.finished(r, s)
+        assertEquals(listOf<Any?>(true, 7, CountMemo.Due.CHANGED), standings.known(r).let { listOf(it.known, it.standing?.blocks, it.due) })
+        val counted = standings.of(r)!!
+        assertTrue(counted.blocks != 7)
+        standings.finished(r, s)
+        assertEquals(counted.blocks, standings.known(r).standing?.blocks, "not in the place of a count")
+        assertEquals(false, standings.known(r.copy(state = "partial")).known)
+    }
+
+    /** T618: what is known without a count, and what makes it old. */
+    @Test
+    fun whatIsKnownIsNotCounted() {
+        val r = list.single()
+        fun known(x: Areas.Record = r) = standings.known(x).let { listOf(it.known, it.standing?.missing, it.due) }
+        assertEquals(listOf<Any?>(false, null, CountMemo.Due.NOW), known())
+        fill(r)
+        standings.of(r)
+        assertEquals(listOf<Any?>(true, 0, CountMemo.Due.NO), known())
+        // Blocks that go, as with another area, and come.
+        val gone = store.all().first { !it.key.isTrunk && ground(r).tiles(it.key, 12).count > 0 }
+        store.delete(gone.id)
+        assertEquals(listOf<Any?>(true, 0, CountMemo.Due.CHANGED), known())
+        assertEquals(1, standings.of(r)!!.missing)
+        assertEquals(listOf<Any?>(true, 1, CountMemo.Due.NO), known())
+        store.commit(BlockContent(gone.key, gone.meta, clock, tiles(gone.key, 12)))
+        assertEquals(listOf<Any?>(true, 1, CountMemo.Due.CHANGED), known())
+        standings.of(r)
+        assertEquals(listOf<Any?>(true, 0, CountMemo.Due.CHANGED), known(r.copy(pinned = !r.pinned)), "shown until the new one is there")
+        // Another state, shape, version or source, or a newer version there: not of this area any more.
+        for (x in listOf(r.copy(state = "downloading"), r.copy(area = record(top = 11).area), r.copy(source = "t"), r.copy(versions = mapOf("s" to mapOf("osm" to "v2")))))
+            assertEquals(listOf<Any?>(false, null, CountMemo.Due.NOW), known(x), "$x")
+        offered = offered + (BlockLayer.MAP to "s/osm@v2")
+        assertEquals(listOf<Any?>(false, null, CountMemo.Due.NOW), known())
+        assertEquals(listOf<Any?>(true, null, CountMemo.Due.NO), known(r.copy(blocksOnly = false)), "its record says it")
+    }
+
     /** T573b: the public host counts map tiles and their bytes: what is left of them is what the row's taps are made of. */
     @Test
     fun theMapTilesLeftAreCounted() {
@@ -178,8 +220,22 @@ class AreaStandingTest {
             assertEquals(files, store.files(keys.first()).size)
             val s = AreaStanding.of(BlockSet.of(keys), plan, { _, _ -> 0 }, { false }, { BlockTiles.whole(it.key, it.depth) }, { true }, speaks = true, size = store::sizeOf)
             assertEquals(listOf<Any>(6, 2, 170L), listOf<Any>(s.blocks, s.missing, s.mapLeft))
+            assertEquals(4.0 / 6, s.saved!!, 1e-9, "T618")
             assertEquals(960_000.0, s.mapBytesLeft.toDouble(), 20_000.0, "$files files a block")
         }
+    }
+
+    /** T618: what a download shows beside [savedPart]'s count is over the same tiles, so never more: an edge that lacks nothing of the area's own is no whole block. */
+    @Test
+    fun whatIsSavedCountsWholeBlocks() {
+        val keys = (0 until 4).map { BlockKey(BlockLayer.MAP, 11, 330 + it, 720) }
+        val one = BlockTiles.whole(keys.first(), 14).let { BlockTiles().plus(0) }
+        val plan = BlockPlan(BlockSet.of(keys), 1L, clock, copies = { emptyList() }, offer = { null }, builtMs = BlockClock.WRITTEN_MS)
+        val s = AreaStanding.of(BlockSet.of(keys), plan, { n, all -> if (n.key == keys[0]) minOf(1, all.count) else 0 }, { false }, { one }, { true }, speaks = true)
+        assertEquals(1, s.edges)
+        val n = BlockTiles.whole(keys[0], keys[0].let { BlockSet.of(keys).depth(it)!! }).count
+        assertEquals(1.0 / (4 * n), s.saved!!, 1e-9)
+        assertTrue(s.share!! > s.saved!!, "${s.share}")
     }
 
     /** T573b: once some hundred map tiles have come, what the rest takes goes by how large those were; before, by the estimate. */

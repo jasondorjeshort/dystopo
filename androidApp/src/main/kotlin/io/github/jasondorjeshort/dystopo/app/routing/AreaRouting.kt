@@ -596,7 +596,7 @@ object AreaRouting {
     internal val marks: MarkLook by lazy {
         val app = DystopoApp.instance
         MarkLook(
-            { runCatching { AreaTiles.areas().filter(AreaTiles::keptAsTiles) }.getOrDefault(emptyList()) }, { readMark(app, it) }, { steadily(app) { isCurrent(app, it) } },
+            { runCatching { AreaTiles.finished() }.getOrDefault(emptyList()) }, { readMark(app, it) }, { steadily(app) { isCurrent(app, it) } },
             { id, was, now -> runCatching { if (readMark(app, id) == was) markFile(fileFor(app, id), id).writeText(now.text()) }.onFailure { Log.w(RoutePlanner.TAG, "the build mark of $id", it) } },
             { states[it]?.busy == true }, RoutePieces.looker, GRAPH_FORMAT,
         )
