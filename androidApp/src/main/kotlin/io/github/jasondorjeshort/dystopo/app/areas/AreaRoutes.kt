@@ -205,7 +205,7 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   so leaves it, its tiles untouched, and answers its row; `POST /areas/fixture/unused?id=<area>` takes the area off the list and leaves its blocks,
  *   as nothing else does: `unusedMaps` of `GET /storage` counts them.
  * - T618, what the list costs ([SheetTimes]): `GET /areas/rows` gives `parts`, the ms of each part of its own read, which counts all that is due first; it and
- *   `GET /areas/opens`, which reads nothing, give `openings`, the last twelve of the sheet, times by the phone's clock from the tap: `rowsMs` (the first rows drawn),
+ *   `GET /areas/opens`, which reads nothing and says too whether the block files and the loose tiles are `listed` since the start, give `openings`, the last twelve of the sheet, times by the phone's clock from the tap: `rowsMs` (the first rows drawn),
  *   `countedMs` (a list with no row still being counted), `openMs`, `closed`, `reads` with `readMs`, `countMs` (what the counts took), `first` (the parts of the first
  *   read) and `said` (per row its lines, one after the other). `POST /areas/counts?holdMs=<ms>` holds each count back that long, for a frame of the rows meanwhile
  *   (0: not), and `forget=1` drops the remembered counts and the last list, as a start of the app does. Debug builds: `POST
@@ -845,7 +845,7 @@ private fun standingRoutes(r: Request): Response? {
         "POST" to "/areas/fixture/state" -> leaveAs(id(), r.query["as"] ?: throw IllegalArgumentException("as=full|network|closed|failing|budget|nosource|cap|raise|done")) // T576
         "POST" to "/areas/fixture/unused" -> orphan(id()) // T576
         "POST" to "/areas/fixture/large" -> ManyBlocks.make(count("blocks"), r.query["part"]?.toIntOrNull()?.coerceIn(0, 100) ?: 85, r.query["small"]?.toIntOrNull()?.coerceIn(0, 500) ?: 0) // T618
-        "GET" to "/areas/opens" -> mapOf("openings" to SheetTimes.json()) // T618
+        "GET" to "/areas/opens" -> io.github.jasondorjeshort.dystopo.app.online.OnlineService.get(DystopoApp.instance).let { mapOf("listed" to (it.blocks.listed && it.cache.ready), "openings" to SheetTimes.json()) } // T618
         "POST" to "/areas/counts" -> { // T618
             r.query["holdMs"]?.toLongOrNull()?.let { AreaCounts.holdMs = it.coerceIn(0, 60_000) }
             if (r.query["forget"] == "1") AreaCounts.forget()

@@ -5333,6 +5333,7 @@ OPENS_LEAST = 15000  # the blocks the store then holds at least
 OPENS_ROWS_MS = 1000
 OPENS_SHARE = 0.1  # of the time the sheet is open, for the counts
 OPENS_COUNTING = "Counting the map tiles"
+OPENS_BUILDING = "Building"
 OPENS_REMOVED = 12  # finished areas removed while the sheet is open, one every OPENS_PAUSE_S: each takes blocks away
 OPENS_PAUSE_S = 4
 
@@ -5351,6 +5352,7 @@ def opens_problems(r):
             if name == "busy" and row not in r["final"]:
                 continue  # it says that it is being removed
             want = r["final"].get(row, r["before"].get(row))
+            said = [s for s in said if s != OPENS_BUILDING]  # its routes are made after a start and as a neighbour goes: work that runs, not a count
             if not said or said[-1] != want or set(said) - {want, OPENS_COUNTING}:
                 bad.append(f"{name}: {row} said {said}, and its finished count says {want!r}")
     if OPENS_COUNTING not in r["openings"]["first"]["said"].get(r["large"], []):
@@ -5374,7 +5376,10 @@ def step_list_opens(ctx):
     ctx.only()
 
     def rows():
-        return {x["id"]: x.get("stateLine") or x["state"] for x in ctx.ask("/areas/rows", timeout=600)["rows"] if x["section"] == "yours"}
+        def still():
+            now = {x["id"]: x.get("stateLine") or x["state"] for x in ctx.ask("/areas/rows", timeout=600)["rows"] if x["section"] == "yours"}
+            return None if OPENS_BUILDING in now.values() else now
+        return ctx.until("no routes being made", still, 180, 2)
 
     def newest():
         return ctx.ask("/areas/opens")["openings"][-1]
@@ -5400,8 +5405,8 @@ def step_list_opens(ctx):
     r["made"] = {"blocks": made["blocks"], "asked": made["large"]["asked"], "ms": made["ms"]}
     r["large"] = "area:" + made["large"]["id"]
     ctx.dev.restart()
-    ctx.ready()
-    time.sleep(5.0)  # the start's own work
+    ctx.until("the tiles listed", lambda: ctx.ask("/areas/opens")["listed"], 120)  # not ctx.ready(): GET /areas counts every area, and the opening were no first one
+    time.sleep(5.0)  # the start's other work
     opened("first")
     opened("second")
     ctx.ask("/areas/counts?forget=1", "POST")

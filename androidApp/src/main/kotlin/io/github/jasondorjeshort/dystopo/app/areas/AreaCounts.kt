@@ -10,15 +10,16 @@ import io.github.jasondorjeshort.dystopo.packs.PackBounds
  * T618: what was counted of each area, kept until something it was made from differs. [known] never counts: the list draws what is known and says of the
  * others that they are being counted. Three kinds of things make a count old:
  * - [Of.its]: what the area and its source are. The count is no longer of this area as it is, and nobody may show it.
- * - [Of.near]: what may change it and mostly does not. It is shown until the new one is there, which is made at the next look.
- * - [Of.changes]: the tiles on the phone. They change all the time while something is fetched, so whoever looks again and again makes it anew only
- *   so often ([CountPace]).
+ * - [Of.near]: what may change it and mostly does not. It is shown until the new one is there.
+ * - [Of.changes]: the tiles on the phone; shown until then as well.
+ * The last two change again and again while something is fetched or removed, for every area at once, so whoever looks all the time makes those counts anew
+ * only so often ([CountPace]).
  */
 internal class CountMemo<V> {
     /** What a count is made from, read before it begins. */
     data class Of(val its: List<Any?>, val near: List<Any?>, val changes: List<Any?>)
 
-    /** Whether to count: [CHANGED]: only the tiles on the phone did. */
+    /** Whether to count: [NOW]: nobody knows a count of the area as it is; [CHANGED]: there is one to show, and it may be old. */
     enum class Due { NO, CHANGED, NOW }
 
     private val kept = HashMap<String, Pair<Of, V>>()
@@ -30,7 +31,7 @@ internal class CountMemo<V> {
     @Synchronized
     fun due(id: String, of: Of): Due {
         val was = kept[id]?.first ?: return Due.NOW
-        return if (was.its != of.its || was.near != of.near) Due.NOW else if (was.changes != of.changes) Due.CHANGED else Due.NO
+        return if (was.its != of.its) Due.NOW else if (was != of) Due.CHANGED else Due.NO
     }
 
     @Synchronized
@@ -113,10 +114,12 @@ internal object AreaCounts {
             return Count(t.coverage, t.saved, standing.standing)
         }
 
-        /** Those of [records] to count now, the smallest first: one very large area holds up no other. [changed]: also where only the tiles on the phone changed. */
-        fun due(records: List<Areas.Record>, changed: Boolean = true): List<Areas.Record> = records.filter { r ->
-            counts(r) && (if (changed) CountMemo.Due.CHANGED else CountMemo.Due.NOW).let { from -> Areas.standingKnown(r).due >= from || ready && tiles.due(r.id, of(r)) >= from }
-        }.sortedBy { it.tiles }
+        /** Those of [records] to count now, the smallest first: one very large area holds up no other. [changed]: also where there is a count to show that may be old. */
+        fun due(records: List<Areas.Record>, changed: Boolean = true): List<Areas.Record> {
+            if (!service.blocks.listed) return emptyList() // after a start: a count would wait for the listing
+            val from = if (changed) CountMemo.Due.CHANGED else CountMemo.Due.NOW
+            return records.filter { r -> counts(r) && (Areas.standingKnown(r).due >= from || ready && tiles.due(r.id, of(r)) >= from) }.sortedBy { it.tiles }
+        }
 
         /** What of [r] its [standing][Areas.standing] does not say, counted and kept. */
         fun count(r: Areas.Record) {
@@ -152,7 +155,10 @@ internal object AreaCounts {
     }
 
     /** Everything due of [records], waited for. */
-    fun countAll(records: List<Areas.Record>) = Look().due(records).forEach(::count)
+    fun countAll(records: List<Areas.Record>) {
+        OnlineService.get(DystopoApp.instance).blocks.warm()
+        Look().due(records).forEach(::count)
+    }
 
     /** As after a start of the app: for a debug route. */
     fun forget() {

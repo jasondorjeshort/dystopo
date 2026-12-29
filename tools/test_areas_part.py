@@ -1561,7 +1561,7 @@ class ListOpens(unittest.TestCase):
 
     def good(self, **openings):
         first = self.opening(said={"area:big": [self.WAIT, "Paused at 84%"], "area:s1": [self.WAIT, "Saved"]})
-        busy = self.opening(said={**self.opening()["said"], "area:r1": ["Saved", "Removing"]})
+        busy = self.opening(said={**self.opening()["said"], "area:r1": ["Saved", "Removing"], "area:s1": ["Saved", "Building"]})
         return {"made": {"blocks": 16000}, "large": "area:big", "before": {**self.FINAL, **self.REMOVED}, "final": self.FINAL,
                 "openings": {"first": first, "second": self.opening(), "counting": first, "busy": busy, **openings}}
 
@@ -1570,7 +1570,8 @@ class ListOpens(unittest.TestCase):
         big = lambda *said: self.opening(said={"area:big": list(said), "area:s1": ["Saved"]})
         for made, says in ((self.good(second=self.opening(rowsMs=1000)), "second: the first rows after 1000 ms"), (self.good(second=self.opening(rowsMs=None)), "after None ms"),
                            (self.good(counting=self.opening(countedMs=None)), "counting: never counted"), (self.good(counting=big("Part saved", "Paused at 84%")), "said ['Part saved'"),
-                           (self.good(counting=big(self.WAIT)), "its finished count says 'Paused at 84%'"), (self.good(first=self.opening()), "did not say that it was being counted"),
+                           (self.good(counting=big(self.WAIT)), "its finished count says 'Paused at 84%'"), (self.good(second=self.opening(said={"area:big": ["Paused at 84%"], "area:s1": ["Update available", "Saved"]})), "said ['Update available'"),
+                           (self.good(first=self.opening()), "did not say that it was being counted"),
                            (self.good(second=big(self.WAIT, "Paused at 84%")), "was not remembered"), (self.good(busy=self.opening(countMs=6000)), "counts took 6000 of 60000 ms"),
                            ({**self.good(), "made": {"blocks": 14999}}, "holds 14999 blocks"), ({**self.good(), "before": self.FINAL}, "2 rows before the removals and 2 after")):
             got = part.opens_problems(made)

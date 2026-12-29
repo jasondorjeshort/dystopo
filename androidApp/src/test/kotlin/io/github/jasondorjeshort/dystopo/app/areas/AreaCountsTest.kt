@@ -37,10 +37,10 @@ class AreaCountsTest {
             "the source has a newer version" to after(f = from.copy(copies = listOf(listOf("s/osm@v2")))), "another kind of source" to after(f = from.copy(public = true)),
             "another manifest" to after(f = from.copy(manifest = 6L to 100L)), "a map over it is switched off, imported or removed" to after(f = from.copy(maps = 1)),
         )) assertEquals(null to Due.NOW, now, why)
-        // It may still be so, and is counted at once.
+        // It may still be so: shown until the next round, which rests: a removal changes one of these for every area there is.
         for ((why, now) in mapOf(
             "kept or not" to after(r.copy(pinned = !r.pinned)), "versions that areas hold" to after(f = from.copy(held = listOf(listOf("s/osm@v1", "s/osm@v0")))), "a round of the loop" to after(f = from.copy(round = 2)),
-        )) assertEquals("60%" to Due.NOW, now, why)
+        )) assertEquals("60%" to Due.CHANGED, now, why)
         // The tiles changed: a download, a refresh, an import, a clear, or blocks that went with another area.
         for (f in listOf(from.copy(blocks = 1), from.copy(loose = 1), from.copy(standing = 1))) assertEquals("60%" to Due.CHANGED, after(f = f), "$f")
         // Removed.

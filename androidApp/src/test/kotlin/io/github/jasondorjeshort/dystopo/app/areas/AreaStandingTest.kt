@@ -122,6 +122,7 @@ class AreaStandingTest {
         store.commit(BlockContent(gone.key, gone.meta, clock, tiles(gone.key, 12)))
         assertEquals(listOf<Any?>(true, 1, CountMemo.Due.CHANGED), known())
         standings.of(r)
+        assertEquals(listOf<Any?>(true, 0, CountMemo.Due.CHANGED), known(r.copy(pinned = !r.pinned)), "shown until the new one is there")
         // Another state, shape, version or source, or a newer version there: not of this area any more.
         for (x in listOf(r.copy(state = "downloading"), r.copy(area = record(top = 11).area), r.copy(source = "t"), r.copy(versions = mapOf("s" to mapOf("osm" to "v2")))))
             assertEquals(listOf<Any?>(false, null, CountMemo.Due.NOW), known(x), "$x")

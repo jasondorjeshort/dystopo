@@ -199,8 +199,8 @@ internal class AreaStandings(
 
     /** One that could not be made is asked for again each time. */
     private fun due(k: Kept, from: From, changes: Long): CountMemo.Due = when {
-        k.its != from.its || k.near != from.near -> CountMemo.Due.NOW
-        k.standing == null || k.changes != changes && from.at - k.at !in 0 until REST * k.took -> CountMemo.Due.CHANGED
+        k.its != from.its -> CountMemo.Due.NOW
+        k.near != from.near || k.standing == null || k.changes != changes && from.at - k.at !in 0 until REST * k.took -> CountMemo.Due.CHANGED
         else -> CountMemo.Due.NO
     }
 

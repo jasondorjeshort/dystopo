@@ -298,8 +298,9 @@ private fun OfflineMapsScreen(manager: PackManager, close: () -> Unit) {
                 val from = System.nanoTime()
                 offlineMapInputs(app, parts, wait = false).let { it to parts.of("heldOf") { AreaCounts.squaresOf(it) } }.also { SheetTimes.read(System.nanoTime() - from, parts) }
             }
+            val quick = if (inputs == null) async(Dispatchers.IO) { offlineMapInputs(app, wait = false, quick = true) } else null // begun at the tap, shown only if the whole read is slow
             val first = async { read() }
-            if (inputs == null && kotlinx.coroutines.withTimeoutOrNull(FIRST_READ_MS) { first.join() } == null) inputs = withContext(Dispatchers.IO) { offlineMapInputs(app, wait = false, quick = true) }
+            if (quick != null && kotlinx.coroutines.withTimeoutOrNull(FIRST_READ_MS) { first.join() } == null) inputs = quick.await()
             var (i, held) = first.await()
             if (inputs == null && i.counting.isNotEmpty() && System.nanoTime() - t0 < FIRST_COUNT_NS) { // small areas are counted in that time: no word that is gone at once
                 kotlinx.coroutines.delay(FIRST_COUNT_NS / 1_000_000)
