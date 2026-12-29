@@ -17,9 +17,9 @@ import io.github.jasondorjeshort.dystopo.areas.ReleaseAct
  * T576 (ADR 0089, ADR 0031): what the Remove of an area does to the bytes on the phone: [frees] go; [shared] stay, as other saved areas use them,
  * and [ofFile], which a map file brought, and [beside], which no other area's outline asks for: one beside it may have brought whole cells and be all
  * there is of them, so they stay until that one goes ([WantedBlocks.outgrown]). [unreadable]: the list of areas cannot be read whole, so nobody can say what another one wants and every
- * block stays.
+ * block stays. T585: [file]: what becomes of the opened file whose place the area was to take.
  */
-internal class RemoveFigure(val frees: Long, val shared: Long, val ofFile: Long, val unreadable: Boolean = false, val beside: Long = 0L) {
+internal class RemoveFigure(val frees: Long, val shared: Long, val ofFile: Long, val unreadable: Boolean = false, val beside: Long = 0L, val file: String? = null) {
     /** "Frees 40 MB. 120 MB stays: other saved areas use it." */
     val line: String get() = when {
         unreadable -> "The list of saved areas could not be read, so the map stays on the phone."
@@ -30,7 +30,9 @@ internal class RemoveFigure(val frees: Long, val shared: Long, val ofFile: Long,
             if (beside > 0L) "${OfflineMapList.sizeText(beside)} stays: it goes when a saved area beside it is removed." else null,
             if (ofFile > 0L) "${OfflineMapList.sizeText(ofFile)} stays: it belongs to a map file." else null,
         ).joinToString(" ")
-    }
+    }.let { if (file == null) it else "$it $file" }
+
+    fun with(file: String?) = RemoveFigure(frees, shared, ofFile, unreadable, beside, file)
 
     fun json(): Map<String, Any?> = linkedMapOf("frees" to frees, "shared" to shared, "ofFile" to ofFile, "beside" to beside, "unreadable" to unreadable, "line" to line)
 
@@ -88,7 +90,10 @@ internal fun cutBytes(store: BlockStore, h: BlockStore.Held, depth: Int): Long {
  * T576: [blocksAtRemove] of [r] with its loose tiles, by the same question that [remove] asks of each. Waits for the count of the tiles on the
  * phone: not for a thread that draws. Not in it: tiles of an older version that nobody holds once it is gone.
  */
-internal fun Areas.removeFigure(r: Areas.Record): RemoveFigure {
+internal fun Areas.removeFigure(r: Areas.Record): RemoveFigure =
+    figureOf(r).with(MapFiles.files.all().firstOrNull { it.updating == r.id }?.let { OfflineMapList.fileComesBack(MapFiles.files.lostShare(it)) }) // T585
+
+private fun Areas.figureOf(r: Areas.Record): RemoveFigure {
     val service = OnlineService.get(io.github.jasondorjeshort.dystopo.app.DystopoApp.instance)
     if (FileAreas.isMount(r.pack)) return fileAtRemove(service.blocks, releaseList, r, MapFiles.files.copiesBytes(r.id)) // T585
     val f = blocksAtRemove(service.blocks, releaseList, r)

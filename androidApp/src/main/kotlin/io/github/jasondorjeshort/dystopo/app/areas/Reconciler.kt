@@ -178,8 +178,8 @@ internal class Reconciler(
     private val day: LoopDay,
     /** The parts of mounted maps in a block, where the map covers the wanted ground. */
     private val maps: (BlockKey) -> List<BlockCopy> = { emptyList() },
-    /** The datasets the user gave up for a block ("Update from ..."). */
-    private val givenUp: (BlockKey) -> Set<String> = { emptySet() },
+    /** Whether the user gave a copy up ("Update from ..."). */
+    private val givenUp: (BlockCopy) -> Boolean = { false },
     /** The z11 square under the middle of the map: near it first. */
     private val view: () -> Pair<Int, Int>? = { null },
     /** The areas under the middle of the map. */
@@ -268,8 +268,8 @@ internal class Reconciler(
         /** The overview above area [id], held or not. */
         fun above(id: String): List<BlockKey> = over.getOrPut(id) { Blocks.wanted(listOfNotNull(areas[id]?.asked), 0, 0).walk().map { it.first }.filter { isAbove(id, it) }.toList() }
 
-        /** What area [id] keeps; null when it is not on the list. */
-        fun ownKept(id: String): BlockSet? = areas[id]?.let { a -> listing.files(id) ?: Blocks.wanted(listOfNotNull(a.kept), Blocks.ELEVATION_TOP) }
+        /** What area [id] keeps; null when it is not on the list, nor (T585) a file's area that may come back to it. */
+        fun ownKept(id: String): BlockSet? = listing.files(id) ?: areas[id]?.let { a -> Blocks.wanted(listOfNotNull(a.kept), Blocks.ELEVATION_TOP) }
     }
 
     private var made: Pair<List<Any?>, Sets>? = null
@@ -926,11 +926,11 @@ internal class Reconciler(
         private fun endGivenUp() {
             val s = goesOn() ?: return
             for ((key, _) in s.ownAsked(area.id).walk()) {
-                val out = givenUp(key) - offers.getValue(key.layer).dataset
-                if (out.isEmpty()) continue
-                val (old, rest) = store.files(key).filter { !it.staged }.partition { it.meta.dataset in out }
+                val theirs = offers.getValue(key.layer).dataset
+                val (old, rest) = store.files(key).filter { !it.staged }.partition { it.meta.dataset != theirs && givenUp(it.copy) }
+                if (old.isEmpty()) continue
                 val all = BlockTiles.whole(key, s.wanted.depth(key) ?: continue)
-                if (old.isNotEmpty() && rest.any { (all - store.tilesOf(it)).count == 0 && store.content(it) != null && store.secured(it) }) store.delete(old.map { it.id })
+                if (rest.any { (all - store.tilesOf(it)).count == 0 && store.content(it) != null && store.secured(it) }) store.delete(old.map { it.id })
             }
         }
 

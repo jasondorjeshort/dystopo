@@ -258,6 +258,7 @@ object OfflineMapList {
     const val FILE_WHOLE = "The app keeps its copy of the whole file and draws the map from it."
     const val FILE_CHANGED = "The app's copy of this file is not the one that was added. Remove this map and open the file again."
     const val FILE_MISSING = "The app's copy of this file is gone. Open the file again."
+    const val FILE_PART = "Part of this map is gone. Open the file again to have it back."
     const val FILE_REFUSED = "This file cannot be split into parts"
     const val FILE_WAITS = "Adding the file stopped. It goes on by itself."
     const val FILE_STOPPED = "Adding the file did not finish"
@@ -271,6 +272,7 @@ object OfflineMapList {
     /** The closed row's line of a file's area, with its tone; null: all of it is in the app's store. */
     fun fileLine(f: FileRow): Pair<String, Tone>? {
         if (f.percent != null) return percentLine(ADDING_FILE, f.percent.toDouble()) to Tone.BUSY
+        if (f.area.archives.any { it.lost > 0 }) return FILE_PART to Tone.BAD
         val open = f.area.archives.filter { it.first == null || it.stays == FileAreas.Stays.CHANGED }
         val x = open.firstOrNull { it.stays != null } ?: return if (open.isEmpty()) null else ADDING_FILE to Tone.BUSY
         return when (x.stays!!) {
@@ -323,6 +325,13 @@ object OfflineMapList {
         val deeper = a.archives.filter { it.maxZoom > new.maxZoom }.maxOfOrNull { it.maxZoom }
         return "The new map is downloaded first. The file's own map goes part by part as the new parts arrive: ${fileDateLine(a, locale, zone).replaceFirstChar { it.lowercase() }}, ${sizeText(a.bytes)}." +
             (deeper?.let { " Its detail past zoom ${new.maxZoom} goes for good." } ?: "") + " To have it back, open the file again."
+    }
+
+    /** What the Remove of the area that was to take a file's place says of the file: the [share] of each layer that is gone for good. */
+    fun fileComesBack(share: Map<BlockLayer, Double>): String {
+        if (share.isEmpty()) return "The map from your file comes back whole."
+        val parts = listOf(BlockLayer.MAP to "map detail", BlockLayer.ELEVATION to "elevation").mapNotNull { (l, word) -> share[l]?.let { "${(it * 100).toInt().coerceIn(1, 100)}% of its $word" } }
+        return "The map from your file comes back, but not whole: ${parts.joinToString(" and ")} was replaced and is gone for good, unless you open the file again."
     }
     // end T585
 

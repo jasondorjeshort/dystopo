@@ -13,9 +13,9 @@ import io.github.jasondorjeshort.dystopo.pmtiles.TileIds
 
 /**
  * T585: the tiles of an archive that [Unpacker] put into [store], read as the archive gave them: those of [dataset] and [owner] alone. [header] is
- * the archive's, given by the caller, so that a pack is opened without listing the store. Never closes the store, which is the app's.
+ * the archive's, given by the caller, as is its metadata ([known]; null: read from the trunk file), so that a pack is opened without listing the store. Never closes the store, which is the app's.
  */
-internal class StoredArchive(private val store: BlockStore, private val layer: BlockLayer, private val dataset: String, private val owner: String, override val header: PmtilesHeader) : PackTiles {
+internal class StoredArchive(private val store: BlockStore, private val layer: BlockLayer, private val dataset: String, private val owner: String, override val header: PmtilesHeader, private val known: (() -> Map<String, Any?>)? = null) : PackTiles {
     /** The trunk file, with the store's [BlockStore.changes] it was found at. */
     private var trunk: Pair<Long, BlockStore.Held?>? = null
 
@@ -46,6 +46,7 @@ internal class StoredArchive(private val store: BlockStore, private val layer: B
     }
 
     override fun metadata(): Map<String, Any?> {
+        known?.let { return it() }
         val b = trunk()?.let { h -> store.trunkFile(h) { it.archiveMetadata } } ?: return emptyMap()
         return MiniJson.parseObject((if (header.internalCompression == Compression.GZIP) gunzip(b) else b).decodeToString())
     }

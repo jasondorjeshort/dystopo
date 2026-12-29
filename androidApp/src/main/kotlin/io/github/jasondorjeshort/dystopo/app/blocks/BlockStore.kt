@@ -320,8 +320,8 @@ class BlockStore internal constructor(
         return if (tilesOf(held).has(i)) reading(held, asking = true) { it.block?.info(i) }.orNull() else null
     }
 
-    /** T572a: the bytes of the files on the disk, the staged ones apart: a stopped download's, which nothing shows as saved. */
-    class Bytes(val saved: Long, val staged: Long)
+    /** T572a: the bytes of the files on the disk, the staged ones apart: a stopped download's, which nothing shows as saved. T585: [files], of the saved ones, those that an opened file brought, by its area. */
+    class Bytes(val saved: Long, val staged: Long, val files: Map<String, Long> = emptyMap())
 
     val bytes: Bytes get() = synchronized(lock) { scan(); totals }
 
@@ -331,7 +331,11 @@ class BlockStore internal constructor(
 
     private fun count(held: Held, sign: Int) {
         val n = sign * held.bytes
-        totals = totals.let { if (held.staged) Bytes(it.saved, it.staged + n) else Bytes(it.saved + n, it.staged) }
+        val owner = held.meta.owner?.takeIf { held.meta.origin == BlockOrigin.FILE && !held.staged }
+        totals = totals.let {
+            val files = if (owner == null) it.files else it.files + (owner to (it.files[owner] ?: 0L) + n)
+            if (held.staged) Bytes(it.saved, it.staged + n, files) else Bytes(it.saved + n, it.staged, files)
+        }
     }
 
     /**

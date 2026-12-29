@@ -227,7 +227,9 @@ A map file the user opens is an area of its own (T585, ADR 0089 items 6 to 8; `a
 came along and `area.json`, the one place that knows how far each copy is: JSON, `version` 1, `id`, `name`, `mount`, `box`, zooms,
 `dataMs`, `updating`, `removed`, and per file under `archives` its `layer`, `copy`, `display`, `dataset` (SHA-256), `bytes` and
 `modified` as they were when it was hashed, the archive's `header`, `attribution`, `first` and `second` account (each with the
-hash and the app start it was made in), `gone`, `stays`, `unread`, `need`, `tries`. The area's id is made of the hashes, so the
+hash and the app start it was made in), `gone`, `stays`, `unread`, `need`, `tries`, and, each of them optional, `metadata` (the archive's
+JSON where it is under 256 KB, so that a launch opens the map without listing the store), `pieces` (files its blocks take) and `lost`
+(tiles gone for good). The area's id is made of the hashes, so the
 same files are the same area.
 
 | Step | What is on the phone | Drawn from |
@@ -243,14 +245,16 @@ The copy stays, and `stays` says why, when a tile cannot be read (`damaged`), th
 not the file that was hashed (`changed`), space is short (`space`: tried again), or a write failed (`failed`: five tries). An area
 list that cannot be read whole, or is without the area, deletes and unpacks nothing. A second account that is not complete takes the
 first back. Length and date are looked at first and the bytes hashed when either differs; before the delete they are always hashed.
-One unpacking runs at a time. An archive's `copy` may be a whole path, so the same steps take a map pack's file (T587).
+One unpacking runs at a time, and no other area waits for it. A removal renames the folder to `new-<id>` before it deletes anything. An archive's `copy` may be a whole path, so the same steps take a map pack's file (T587).
 
 The area's record in the want store is an ordinary one whose `pack` is `<name> (file)`. An app before this one finds no pack of
 that name, asks no source for it and shows it as not on the phone. A list that lost the area gets it back from the note at the next start.
 
 "Update from ..." starts the new area first, takes the file's record off the list and notes the new area under `updating`. The
-file's datasets are then given up (`ReleaseLog`), so each block goes as its new one is committed; the rest goes when the new area is
-whole, or was removed. A trunk file goes once every tile of it that an area still wants lies in another saved file too.
+file's blocks are then given up, by owner: those of another area of the same file stay. Each goes as its new one is committed, and the
+rest when the new area is listed and whole. When the new area leaves the list before that, or the list is lost, `updating` is cleared and
+the file's area recorded again: a copy that is still there is unpacked again, and without one `lost` counts what is gone until the
+file is opened again. The same file opened during the update brings its area back beside the new one. A trunk file goes once every tile of it that an area still wants lies in another saved file too.
 
 ## Why it is laid out so
 

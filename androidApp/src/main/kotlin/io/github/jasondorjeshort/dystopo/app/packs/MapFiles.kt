@@ -76,25 +76,16 @@ internal object MapFiles : FileAreas.Host {
 
     private var held: Triple<String, Long, BlockSet>? = null
 
-    /** The blocks that the area [id] holds of its files; null: it is no file's. */
+    /** The blocks that the area [id] holds of its files, on the list or while another takes its place; null: it is no file's, or was removed. */
     fun blocksOf(id: String): BlockSet? {
-        if (files.get(id) == null) return null
+        if (files.get(id)?.removed != false) return null
         val at = OnlineService.get(app).blocks.changes // before the look
         synchronized(this) { held?.takeIf { it.first == id && it.second == at }?.let { return it.third } }
         return files.blocksOf(id).also { synchronized(this) { held = Triple(id, at, it) } }
     }
 
-    private var counted: Triple<Set<String>, Long, Long>? = null
-
-    /** The bytes of the files' blocks, which are outside the budget: they cannot be fetched again. */
-    fun blockBytes(): Long {
-        val owners = files.all().map { it.id }.toSet()
-        if (owners.isEmpty()) return 0L
-        val store = OnlineService.get(app).blocks
-        val at = store.changes
-        synchronized(this) { counted?.takeIf { it.first == owners && it.second == at }?.let { return it.third } }
-        return store.all().filter { !it.staged && it.meta.owner in owners }.sumOf { it.bytes }.also { synchronized(this) { counted = Triple(owners, at, it) } }
-    }
+    /** Of the store's [totals] the bytes of the files' blocks, which are outside the budget: they cannot be fetched again. Never waits, as the budget must not. */
+    fun blockBytes(totals: BlockStore.Bytes = OnlineService.get(app).blocks.totals): Long = if (totals.files.isEmpty()) 0L else files.all().sumOf { totals.files[it.id] ?: 0L }
 
     // ---- "Update from ..." ----
 

@@ -1173,7 +1173,7 @@ object Areas : VersionPins {
      * stretch) and the world overview's copy on storage ([io.github.jasondorjeshort.dystopo.app.firstrun.WorldOverview.storedBytes]).
      * Before T421 the budget was the pinned tiles alone. Never waits.
      */
-    fun budgetBytes(): Long = blockTotals().let { it.saved - MapFiles.blockBytes() + it.staged } + // T585: what files brought is outside of it, as a map file is
+    fun budgetBytes(): Long = blockTotals().let { it.saved - MapFiles.blockBytes(it) + it.staged } + // T585: what files brought is outside of it, as a map file is
         // T572a: the areas' blocks, and what a stopped download left
         OnlineService.get(app).cache.pinnedBytes + io.github.jasondorjeshort.dystopo.app.firstrun.WorldOverview.storedBytes(app.filesDir)
     // end T421

@@ -123,6 +123,10 @@ class ReconcilerTest {
         /** A mounted map over all but the trunk; the datasets given up; the request at which the user cancels, and what. */
         var mapped = false
         var givenUp = emptySet<String>()
+
+        /** T585: the file's area whose blocks are given up. */
+        var updating: String? = null
+        fun gaveUp(dataset: String, owner: String?) = dataset in givenUp || owner != null && owner == updating
         var cancelAt: Pair<Int, String>? = null
 
         /** Before each answer, with the number of the request. */
@@ -131,7 +135,7 @@ class ReconcilerTest {
         fun copy() = World().also { w ->
             w.name = name; w.public = public; w.map = map; w.dem = dem; w.schema = schema; w.none += none; w.failing += failing; w.refuses = refuses; w.away = away; w.clock = clock; w.loose += loose
             w.requests += requests; w.acts = acts; w.automatic = automatic; w.limit = limit; w.used = used; w.gated = gated; w.known = known; w.tileBytes = tileBytes; w.script = script
-            w.mapped = mapped; w.givenUp = givenUp; w.cancelAt = cancelAt; w.awayWords = awayWords; w.peer += peer
+            w.mapped = mapped; w.givenUp = givenUp; w.updating = updating; w.cancelAt = cancelAt; w.awayWords = awayWords; w.peer += peer
         }
 
         fun copyOf(layer: BlockLayer) = "$name/${layer.route}" + (if (layer == BlockLayer.MAP) map else dem).let { if (it.isEmpty()) "" else "@$it" }
@@ -256,7 +260,7 @@ class ReconcilerTest {
         val said = ArrayList<String>()
         val loop: Reconciler = Reconciler(
             store, held, this, releases, asks, ledger, { src }, dropLoose = { l -> step("drop loose", null); l.forEach { w.loose -= it } }, day = limit,
-            maps = { maps(it) }, givenUp = { w.givenUp }, now = { w.clock }, parallel = parallel, pool = tilePool,
+            maps = { maps(it) }, givenUp = { w.gaveUp(it.dataset, it.owner) }, now = { w.clock }, parallel = parallel, pool = tilePool,
             pace = if (paced) Pace({ w.clock }, later = { timer = it }) else null, told = { said += it }, execute = { queued = it },
         )
 
@@ -391,7 +395,7 @@ class ReconcilerTest {
             fun rank(h: BlockStore.Held) = if (key.layer == BlockLayer.ELEVATION && !key.isTrunk) minOf(h.copy.rank, need) else h.copy.rank
             fun noOlder(h: BlockStore.Held) = w.clock < BlockClock.WRITTEN_MS || h.fetchedAtMs >= x.fetchedAtMs || h.meta == x.meta && x.meta.version.name != null
             assertTrue(
-                others.any { h -> val d = h.copy.depth ?: -1; !h.staged && d >= need && (h.meta.dataset != x.meta.dataset && x.meta.dataset in w.givenUp || need < to && d >= to || rank(h) >= rank(x) && noOlder(h)) },
+                others.any { h -> val d = h.copy.depth ?: -1; !h.staged && d >= need && (h.meta.dataset != x.meta.dataset && w.gaveUp(x.meta.dataset, x.meta.owner) || need < to && d >= to || rank(h) >= rank(x) && noOlder(h)) },
                 "$said: none of them is as good",
             )
         }
@@ -2364,7 +2368,7 @@ class ReconcilerTest {
             val w = World().apply { public = true; schema = MapSchema.PUBLIC }
             val p = phone(w)
             w.unpack(p, "f", a)
-            w.givenUp = setOf("hash")
+            w.updating = "f"
             val trunk = asked(a).walk().map { it.first }.first { it.isTrunk && it.layer == BlockLayer.MAP }
             if (fails) w.failing += "${trunk.z}/${trunk.x}/${trunk.y}.pbf"
             p.add(a)
@@ -2376,6 +2380,38 @@ class ReconcilerTest {
             assertEquals(if (fails) 1 else 0, p.releases.open.size)
             assertTrue(p.store.copies(trunk).isNotEmpty())
             if (!fails) p.assertMet("in the file's place")
+        }
+    }
+
+    /** T585: two areas of one file, one of them updated, both ways round: neither a commit nor the end of the pass takes a block of the other. */
+    @Test
+    fun aFileThatTwoAreasShareStaysWithTheOther() {
+        for ((gone, stays) in listOf("f" to "g", "g" to "f")) for (deeper in listOf(false, true)) {
+            val said = "$gone goes, deeper: $deeper"
+            val w = World()
+            val p = phone(w)
+            for (id in listOf("f", "g")) w.unpack(p, id, a)
+            fun of(id: String) = p.store.all().filter { it.meta.owner == id }.map { it.id }.toSet()
+            val before = of(stays)
+            w.updating = gone
+            // As deep as the file the other's copy will do, and only the end of the pass looks at the block; deeper, a commit does.
+            val new = a.copy(id = "n", depth = if (deeper) 13 else 12)
+            p.add(new)
+            p.tap("n")
+            p.rest()
+            assertEquals(deeper, w.requests.any { "/osm" in it && "/13/" in it }, said)
+            assertEquals(before, of(stays), said)
+            assertEquals(emptySet(), p.store.all().filter { it.meta.owner == gone && !it.isTrunkFile }.map { it.id }.toSet(), said)
+            p.removeFile(gone)
+            p.rest()
+            assertEquals(emptySet(), of(gone), said)
+            assertEquals(before, of(stays), said)
+            p.assertMet(said)
+            w.updating = null
+            p.remove("n")
+            p.removeFile(stays)
+            p.rest()
+            assertEquals(emptyList(), p.store.all().map { it.id }, said)
         }
     }
 

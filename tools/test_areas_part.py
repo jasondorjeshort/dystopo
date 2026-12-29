@@ -1556,9 +1556,11 @@ class ImportArea(unittest.TestCase):
     GOOD = {"first": {"area": "a1", "accounts": [True, True], "copies": 2, "said": ["Adding the file", "Adding the file: 40%"], "tiles": 101, "trunks": 2, "asked": 101},
             "again": {"again": True, "area": "a1", "areas": 1}, "other": {"area": "a2", "names": ["t585", "t585 2"], "firstTiles": 101},
             "cut": {"status": 400, "error": "t585-dem.pmtiles: 9 bytes, but its header needs 1009 (an incomplete copy?)", "kept": True, "areas": 1},
-            "later": STANDS, "lost": {**STANDS, "storeLost": True}, "offline": {"statuses": {"200": 9, "204": 1}, "answers": {"dem": {"200": 4}, "osm": {"200": 5}}, "fetches": 0},
+            "later": STANDS, "lost": {**STANDS, "storeLost": True}, "offline": {"statuses": {"200": 9, "204": 1}, "answers": {"dem": {"200": 4}, "osm": {"200": 5}}, "fetches": 0, "route": {"distanceM": 4000}},
             "credits": {"row": "T585 survey of the heights, T585 survey of the paths", "map": "T585 survey of the paths, T585 survey of the heights"}, "asked": 0, "original": True,
-            "update": {"left": None, "old": 0, "names": ["t585"], "trunks": 0, "fetched": 300, "whole": True, "least": 40}}
+            "halfway": {"left": 20, "question": "The map from your file comes back, but 50% of it was replaced and is gone for good", "back": {**STANDS, "tiles": 20, "trunks": 1, "line": part.IMPORT_PART}, "again": STANDS},
+            "shared": {"before": {"tiles": 101, "files": 4}, "after": {"tiles": 101, "files": 4}},
+            "update": {"left": None, "old": 0, "names": ["t585"], "files": 0, "fetched": 300, "whole": True, "least": 40}}
 
     def test_what_the_step_finds_wrong(self):
         self.assertEqual(part.import_area_problems(self.GOOD), [])
@@ -1569,7 +1571,10 @@ class ImportArea(unittest.TestCase):
                            (of("later", copies=1), "later"), (of("later", tiles=100), "later"), (of("later", trunks=1), "later"), (of("lost", names=["T585 lost"]), "lost"), (of("lost", storeLost=False), "list lost"),
                            (of("offline", fetches=2), "offline"), (of("offline", answers={"osm": {"200": 5}}), "offline"), (of("offline", statuses={"200": 9, "503": 1}), "offline"),
                            (of("credits", map="T585 survey of the paths"), "heights"), ({"asked": 3}, "answered 3 tiles"), ({"original": False}, "own file"),
-                           (of("update", old=4), "Update from"), (of("update", trunks=1), "Update from"), (of("update", fetched=0), "Update from"), (of("update", least=0), "no map for a moment")):
+                           (of("offline", route={"distanceM": None}), "no route"), (of("halfway", left=101, back={**self.GOOD["halfway"]["back"], "tiles": 101}), "halfway"), (of("halfway", question="Frees 1 MB."), "halfway"),
+                           (of("halfway", back={**self.STANDS, "tiles": 20}), "removed halfway"), (of("halfway", again={**self.STANDS, "tiles": 20}), "opened again"),
+                           (of("shared", after={"tiles": 88, "files": 2}), "took of the other"),
+                           (of("update", old=4), "Update from"), (of("update", files=1), "Update from"), (of("update", fetched=0), "Update from"), (of("update", least=0), "no map for a moment")):
             got = part.import_area_problems({**self.GOOD, **more})
             self.assertEqual(len(got), 1, (says, got))
             self.assertIn(says, got[0])
