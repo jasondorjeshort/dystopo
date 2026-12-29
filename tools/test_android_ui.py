@@ -2279,7 +2279,7 @@ class _Phone:
         _did.append(a[1])
 
 
-_real = {k: getattr(ui, k) for k in ("device", "Run", "default_apk", "release_with_pack", "install", "version_of", "map_settled", "open_map", "alive_and_clean", "upgraded_area")}
+_real = {k: getattr(ui, k) for k in ("device", "Run", "default_apk", "release_with_pack", "install", "version_of", "map_settled", "open_map", "alive_and_clean", "upgraded_area", "upgraded_packs")}
 _real_names, _apk = ui.debug.NamesOff, os.path.abspath(ui.__file__)
 _args = type("A", (), {"prev_apk": _apk, "apk": "new.apk", "server": "http://10.0.2.2:1"})
 try:
@@ -2287,7 +2287,7 @@ try:
     _RunOf = type("_RunOf", (_real["Run"],), {})
     ui.release_with_pack = lambda *a, **k: _did.append("previous")
     ui.version_of, ui.map_settled, ui.open_map, ui.alive_and_clean = lambda d: (1, "x"), lambda *a: {"ok": False, "error": "x"}, lambda *a, **k: None, lambda d: {"ok": True}
-    ui.upgraded_area = lambda *a: []
+    ui.upgraded_area = ui.upgraded_packs = lambda *a: []
     with contextlib.redirect_stderr(io.StringIO()):
         for _public, _want in ((True, []), (False, ["off", "previous", "uninstall", "back"])):
             _did.clear()
@@ -2318,4 +2318,46 @@ finally:
     for _k, _v in _real.items():
         setattr(ui, _k, _v)
 print("test_android_ui (T573b): ok")
+
+# T587: a map file's tiles as this PC reads them, the block store's as the format says, and what the way from the one to the other may not do.
+import gzip as _gzip, io as _io, struct as _struct, tarfile as _tarfile
+_ap = ui._load("areas_part", "areas-part.py")
+with tempfile.TemporaryDirectory() as _d:
+    _tiles = {(8, 41, 90): _gzip.compress(b"a"), (11, 331, 722): _gzip.compress(b"b"), (12, 662, 1444): _gzip.compress(b"")}
+    _ap.write_map(os.path.join(_d, "m.pmtiles"), _tiles, {"name": "m"}, "mvt", [-122, 46, -121, 47])
+    _made = ui.map_file_tiles(os.path.join(_d, "m.pmtiles"))
+    assert _made == {_ap.standin.tile_id(*k): ui.tile_hash(v) for k, v in _tiles.items()} and len(_made) == 3
+    assert set(ui.raw_tiles(os.path.join(_d, "m.pmtiles"), {_ap.standin.tile_id(8, 41, 90)}).values()) == {_tiles[8, 41, 90]}
+
+
+def _trunk(owner, tiles):
+    """A trunk file as docs/reference/block-format.md has it, without the page table and the checksums."""
+    record = json.dumps({"dataset": "d", "origin": "file", "owner": owner}).encode()
+    body, index, at = b"", b"", 64 + len(record)
+    for t, b in tiles:
+        index += _struct.pack(">QQIIB", t, at + len(body), len(b), 0, 1).ljust(48, b"\0")
+        body += b
+    head = b"DYBK" + _struct.pack(">IBBBBIIHHQQIIQII", 1, 2, 1, 0, 255, 0, 0, 0, 48, 0, at + len(body) + len(index), len(tiles), len(record), at + len(body), 0, 0)
+    return head + record + body + index
+
+
+_out = _io.BytesIO()
+with _tarfile.open(fileobj=_out, mode="w") as _t:
+    _b = _trunk("a1", [(_ap.standin.tile_id(*k), v) for k, v in _tiles.items()] + [(2 ** 63 - 2, b"head"), (2 ** 63 - 1, b"meta")])
+    _m = _tarfile.TarInfo("no_backup/blocks/osm/d/trunk_1_2.dyt1")
+    _m.size = len(_b)
+    _t.addfile(_m, _io.BytesIO(_b))
+_stored = ui.stored_file_tiles(_out.getvalue(), _ap)
+assert _stored == {("a1", "osm"): _made}, _stored
+_note = lambda copy, **k: {"id": "a1", "archives": [{"copy": f"/x/packs/{copy}", "layer": "osm", "gone": True, "stays": None, **k}]}
+_cut = {**_note("cut-outdoors.pmtiles", gone=False, stays="damaged"), "id": "a2"}
+_good = ({"m-outdoors.pmtiles": _made}, [_note("m-outdoors.pmtiles"), _cut], _stored, {"cut-outdoors.pmtiles": 1}, "cut-outdoors.pmtiles")
+assert ui.moved_packs_problems(*_good) == []
+_one = next(iter(_made))
+for _i, _v, _says in ((1, [_cut], "no area"), (2, {}, "3 of 3 tiles gone"), (2, {("a1", "osm"): {**_made, _one: "x"}}, "0 of 3 tiles gone, 1 other"), (3, {}, "the truncated file is gone"),
+                      (3, {"cut-outdoors.pmtiles": 1, "m-outdoors.pmtiles": 1}, "still there"), (1, [_note("m-outdoors.pmtiles")], "does not know")):
+    _got = ui.moved_packs_problems(*[_v if _k == _i else _w for _k, _w in enumerate(_good)])
+    assert len(_got) == 1 and _says in _got[0], (_says, _got)
+print("test_android_ui (T587): ok")
+# end T587
 # end T573b

@@ -90,6 +90,11 @@ Parts:
                T572b, last, with --server and su: the previous build installed anew, no map pushed, an area around Paradise
                downloaded from the server by taps (`area-previous`), and this build over it (`area-moved`): every tile it held is
                there with its bytes, in blocks but for the few the map fetched for itself, and Offline maps lists the same rows.
+               T587, after it, with su: the previous build with eight map files (a pair, one switched off, terrain alone, a map alone, an
+               old name, one in the app's own storage, several over the same ground, one truncated; `packs-previous`), no host to be
+               found by its name to the end; this build over it on a full disk (`packs-full`), killed five times (`packs-killed`), started
+               again until the files are gone (`packs-gone`): every tile of every file is in the block store with its content, the truncated
+               file is there and its row says so, the route is the same, and no routing piece or search shard was built again.
   update       (T83) the in-app update by taps: --prev-apk (the published release) with the pack, a track and metric
                units, pointed at a mock releases API from its first start (update-api.txt in the app's external files
                dir; the mock on 127.0.0.1:--mock-port is 10.0.2.2 to the emulator; T99), whose own start-up check
@@ -4247,6 +4252,9 @@ def part_upgrade(args):
         for name, fn in upgraded_area(dev, args, new_apk, names):  # T572b
             if not run.step(name, fn):
                 break
+        for name, fn in upgraded_packs(dev, args, new_apk, names):  # T587
+            if not run.step(name, fn):
+                break
     finally:
         names_back(dev, names)
     return run.report(previous=os.path.basename(args.prev_apk), apk=os.path.basename(new_apk))
@@ -4462,6 +4470,310 @@ def upgraded_area(dev, args, new_apk, names):
         return alive_and_clean(dev)
     return [("area-previous", previous), ("area-moved", moved), ("area-alive", alive)]
 # end T572b
+
+
+# T587: the map files (packs) of the previous release become areas: the tiles of each are hashed on this PC, and after the last file went from the phone read
+# out of its block store as root. The phone finds no host by its name all along, so whatever is there after it was not fetched.
+PACK_KILLS = (1, 2, 4, 7, 11)  # seconds after a start at which the app is killed, before it is left alone
+PACK_CUT = 1000  # bytes the truncated file lacks
+
+
+def raw_tiles(path, only=None):
+    """{the archive's tile number: its bytes} of a map file (PMTiles v3), read here and not by the app; [only]: those numbers alone."""
+    import gzip
+    with open(path, "rb") as fh:
+        data = fh.read()
+    if data[:8] != b"PMTiles\x03":
+        raise ValueError(f"{path}: no map file")
+    root, root_n, _, _, leaves, _, tiles, _ = struct.unpack("<8Q", data[8:72])
+    packed = data[97] == 2
+
+    def directory(at, n):
+        raw, i = data[at:at + n], 0
+        raw = gzip.decompress(raw) if packed else raw
+
+        def number():
+            nonlocal i
+            v = shift = 0
+            while True:
+                b = raw[i]
+                i += 1
+                v |= (b & 127) << shift
+                shift += 7
+                if b < 128:
+                    return v
+        count = number()
+        ids, last = [], 0
+        for _ in range(count):
+            last += number()
+            ids.append(last)
+        runs, sizes, places = [number() for _ in range(count)], [number() for _ in range(count)], []
+        for k in range(count):
+            v = number()
+            places.append(places[-1] + sizes[k - 1] if v == 0 else v - 1)
+        return zip(ids, runs, sizes, places)
+
+    out = {}
+
+    def walk(at, n):
+        for tile, run, size, place in directory(at, n):
+            if run == 0:
+                walk(leaves + place, size)
+            else:
+                out.update((t, data[tiles + place:tiles + place + size]) for t in range(tile, tile + run) if only is None or t in only)
+    walk(root, root_n)
+    return out
+
+
+def tile_hash(b):
+    """The SHA-256 of a tile's content: unzipped, as the store may pack it anew."""
+    import gzip
+    return hashlib.sha256(gzip.decompress(b) if b[:2] == b"\x1f\x8b" else b).hexdigest()
+
+
+def map_file_tiles(path):
+    return {t: tile_hash(b) for t, b in raw_tiles(path).items()}
+
+
+def stored_file_tiles(tar, areas_part):
+    """{(the owner's area, layer): {tile number: hash, unzipped}} of what opened and older map files brought into the block store of [tar], its trunk files
+    among them (docs/reference/block-format.md)."""
+    import tarfile
+    out = {}
+
+    def put(meta, layer, tile, b):
+        out.setdefault((meta.get("owner"), layer), {})[tile] = tile_hash(b)
+    with tarfile.open(fileobj=io.BytesIO(tar), mode="r|") as t:
+        for m in t:
+            if not m.isfile() or not m.name.endswith((".dyb1", ".dyt1")) or "/staging/" in m.name or "/aside/" in m.name:
+                continue
+            data = t.extractfile(m).read()
+            layer = {1: "osm", 2: "dem"}[data[9]]
+            step = struct.unpack(">H", data[22:24])[0]
+            entries, record, index = struct.unpack(">IIQ", data[40:56])
+            if m.name.endswith(".dyb1"):
+                at = index + entries * step
+                meta = json.loads(data[at:at + record])
+                if meta.get("origin") == "file":
+                    for z, x, y, _, b in areas_part.block_tiles(data)[1]:
+                        put(meta, layer, areas_part.standin.tile_id(z, x, y), b)
+                continue
+            meta = json.loads(data[64:64 + record])  # a trunk file: header, record, tiles, index
+            for i in range(entries):
+                tile, place, size, _, state = struct.unpack(">QQIIB", data[index + i * step:index + i * step + 25])
+                if state == 1 and tile < 2 ** 63 - 2:  # the last two are the archive's header and metadata
+                    put(meta, layer, tile, data[place:place + size])
+    return out
+
+
+def moved_packs_problems(made, notes, stored, files, cut):
+    """What the way of the map files did wrong (tools/test_android_ui.py). [made]: {file name: its tiles} of map_file_tiles, without the truncated one. [notes]:
+    the areas' notes as the phone has them. [stored]: stored_file_tiles. [files]: the map files still on the phone. [cut]: the truncated file's name."""
+    out = []
+    by_file = {}
+    for n in notes:
+        for x in n["archives"]:
+            by_file[x["copy"].rsplit("/", 1)[-1]] = (n["id"], x)
+    for name, tiles in made.items():
+        area, x = by_file.get(name, (None, None))
+        if not x:
+            out.append(f"{name}: no area")
+            continue
+        got = stored.get((area, x["layer"]), {})
+        lost = [t for t in tiles if t not in got]
+        other = [t for t in tiles if t in got and got[t] != tiles[t]]
+        if lost or other:
+            out.append(f"{name}: {len(lost)} of {len(tiles)} tiles gone, {len(other)} other ones")
+        if not x["gone"] or name in files:
+            out.append(f"{name}: the file is still there ({x['stays']})")
+    if cut not in files:
+        out.append(f"{cut}: the truncated file is gone")
+    elif by_file.get(cut, (None, {"stays": None}))[1]["stays"] != "damaged":
+        out.append(f"{cut}: its row does not know that it is truncated")
+    return out
+
+
+def upgraded_packs(dev, args, new_apk, names):
+    """The steps of [part_upgrade] for the map files."""
+    areas_part = _load("areas_part", "areas-part.py")
+    st, data = {}, f"/data/data/{PACKAGE}"
+    inside, notes_at = f"{data}/files/packs", f"{data}/no_backup/imports"
+    cut = "cut-outdoors.pmtiles"
+    # On the external storage but "inside": a pair, one switched off, terrain alone, a map alone, an old name; all map files over the same ground.
+    files = {"rainier-dem.pmtiles": args.dem, "rainier-outdoors.pmtiles": args.osm, "off-outdoors.pmtiles": args.osm, "paths-outdoors.pmtiles": args.osm, "older-osm.pmtiles": args.osm}
+
+    def skipped():
+        return {"ok": None, "skipped": st["skip"]}
+
+    def on_phone():
+        """{name: bytes} of the map files in both folders."""
+        both = {**store_listing(dev, inside), **store_listing(dev, f"/data/media/0/Android/data/{PACKAGE}/files/packs")}
+        return {k: v for k, v in both.items() if k.endswith(".pmtiles")}
+
+    def notes():
+        out = []
+        for path in su(dev, f"ls {notes_at}/*/area.json 2>/dev/null").split():
+            try:
+                out.append(json.loads(su(dev, f"cat {path}")))
+            except ValueError:
+                pass  # being written
+        return out
+
+    def built():
+        """What was built of the maps: the routing pieces and the search shards, with their sizes and dates."""
+        text = su(dev, f"cd {data}/files && find routing/pieces search/shards -type f ! -name stamps.txt ! -name \"*.json\" -exec stat -c %n:%s:%Y {{}} + 2>/dev/null", timeout=300)
+        return set(text.split())
+
+    def until(what, done, timeout=900):
+        t0 = time.time()
+        while time.time() - t0 < timeout:
+            if done():
+                return round(time.time() - t0)
+            time.sleep(3)
+        raise RuntimeError(f"{what}: not within {timeout} s; {[(n['name'], [(x['stays'], bool(x['first']), x['gone']) for x in n['archives']]) for n in notes()]}")
+
+    def rows(frame):
+        dev.tap_text(PACKS_CHIP, timeout=15)
+        time.sleep(2.5)
+        texts = [t.strip() for t in dev.texts(dev.nodes()) if t.strip()]
+        png = dev.screencap(frame)[0]
+        close_sheet(dev)
+        return texts, png
+
+    def previous():
+        if not has_su(dev):
+            st["skip"] = "no su on this image: the files cannot be read on a release build"
+            return skipped()
+        names.off()
+        install(dev, args.prev_apk)
+        dev.shell("am", "start", "-W", "-n", ACTIVITY, timeout=60)
+        time.sleep(3)
+        dev.shell("am", "force-stop", PACKAGE)
+        push_pack(dev, args.dem, args.osm)
+        for name, src in files.items():
+            if not name.startswith("rainier-"):
+                dev.adb("push", src, f"{EXTERNAL}/packs/{name}", timeout=600)
+        small = os.path.join(dev.out, "t587")
+        os.makedirs(small, exist_ok=True)
+        boxed, _ = square_of(args.dem, small, areas_part)  # a small elevation file of its own ground: terrain alone, in the app's own storage
+        with open(args.osm, "rb") as a, open(os.path.join(small, cut), "wb") as b:
+            b.write(a.read()[:-PACK_CUT])
+        dev.adb("push", os.path.join(small, cut), f"{EXTERNAL}/packs/{cut}", timeout=600)
+        dev.shell(f"chmod a+rw {EXTERNAL}/packs/*", check_ok=False)
+        dev.adb("push", boxed, "/data/local/tmp/t587.pmtiles", timeout=600)
+        own = su(dev, f"mkdir -p {inside} && cp /data/local/tmp/t587.pmtiles {inside}/inside-dem.pmtiles && echo off > {inside}/off && echo rainier > {inside}/active && "
+                      f"chown -R $(stat -c %u:%g {data}/files) {inside} && chcon -R $(stat -c %C {data}/files) {inside} && chmod 700 {inside} && chmod 600 {inside}/* && echo there")
+        if "there" not in own:
+            return fail(f"the app's own packs folder: {own[-200:]}")
+        st["made"] = {**{n: map_file_tiles(src) for n, src in files.items()}, "inside-dem.pmtiles": map_file_tiles(boxed)}
+        st["cut"] = hashlib.sha256(open(os.path.join(small, cut), "rb").read()).hexdigest()
+        open_map(dev, *PARADISE, 13, cold=True)
+        r = map_settled(dev, "upgrade-packs-before")
+        st["route"], _ = plan_and_keep(dev)
+        st["rows"], png = rows("upgrade-packs-list-before")
+        st["listed"] = on_phone()
+        ok = r["ok"] and len(st["listed"]) == len(files) + 2 and bool(re.search(r"\b(km|mi)\b", st["route"]))
+        return {"ok": ok, "files": st["listed"], "tiles": {n: len(t) for n, t in st["made"].items()}, "route": st["route"], "rows": sheet_rows(st["rows"])[:40], "png": [r.get("png"), png]}
+
+    def full():
+        """The new build on a phone without room: every map stays a file and is drawn, and the list says how much it needs."""
+        if st.get("skip"):
+            return skipped()
+        out = dev.adb("install", "-r", new_apk, timeout=300, check_ok=False)
+        if "Success" not in out:
+            return fail(f"install -r: {out.strip()[-200:]}")
+        dev.adb("logcat", "-c", "-b", "crash", check_ok=False)
+        free = int(su(dev, "df -k /data | tail -1").split()[3])
+        su(dev, f"fallocate -l {max(1, free - 3 * 1024) * 1024} /data/local/tmp/t587.full", timeout=300)
+        try:
+            open_map(dev, *PARADISE, 13, cold=True)
+            until("no room", lambda: any(x["stays"] == "space" for n in notes() for x in n["archives"]), 300)
+            texts, png = rows("upgrade-packs-full")
+        finally:
+            dev.shell("am", "force-stop", PACKAGE)
+            su(dev, "rm -f /data/local/tmp/t587.full /data/local/tmp/t587.pmtiles")
+        said = [t for t in texts if re.match(r"Needs .* free to finish\. The map works meanwhile\.", t)]
+        lost = sorted(set(st["listed"]) - set(on_phone()))
+        return {"ok": bool(said) and not lost, "said": said[:2], "lost": lost, "freeKb": free, "png": png}
+
+    def killed():
+        """Killed at growing times, then left alone until every file has its first account; no file goes in the start that unpacked it."""
+        if st.get("skip"):
+            return skipped()
+        seen = []
+        for s in PACK_KILLS:
+            open_map(dev, *PARADISE, 13, cold=True)
+            time.sleep(s)
+            dev.shell("am", "force-stop", PACKAGE)
+            here = on_phone()
+            seen.append({"afterS": s, "files": len(here), "first": sum(bool(x["first"]) for n in notes() for x in n["archives"])})
+            gone = {x["copy"].rsplit("/", 1)[-1] for n in notes() for x in n["archives"] if x["second"]}
+            if set(st["listed"]) - set(here) - gone:
+                return fail(f"killed after {s} s: {sorted(set(st['listed']) - set(here) - gone)} went before its second account")
+        open_map(dev, *PARADISE, 13, cold=True)
+        want = len(st["made"]) + 1
+        ends = lambda: (lambda l: len(l) >= want and all(x["first"] or x["stays"] == "damaged" for x in l))([x for n in notes() for x in n["archives"]])
+        seconds = until("the first accounts", ends)
+        r = map_settled(dev, "upgrade-packs-stored")
+        time.sleep(20)
+        st["built"] = built()
+        return {"ok": r["ok"], "kills": seen, "seconds": seconds, "built": len(st["built"]), "png": r.get("png")}
+
+    def gone():
+        """The starts after it: the files go but the truncated one, every tile is in the store, and nothing built of the maps is built again."""
+        if st.get("skip"):
+            return skipped()
+        done = lambda: all(x["gone"] or x["stays"] == "damaged" for n in notes() for x in n["archives"])
+        for _ in range(2):
+            open_map(dev, *PARADISE, 13, cold=True)
+            until("the second accounts", done)
+        r = map_settled(dev, "upgrade-packs-after")
+        line, _ = plan_and_keep(dev)
+        texts, png = rows("upgrade-packs-list-after")
+        again = sorted(st["built"] ^ built())
+        dev.shell("am", "force-stop", PACKAGE)
+        p = subprocess.run([dev.exe, "-s", dev.serial, "exec-out", f"su 0 tar -cf - -C {data} {areas_part.BLOCKS}"], capture_output=True, timeout=600)
+        if p.returncode or not p.stdout:
+            return fail(f"reading the block store: exit {p.returncode} {p.stderr.decode('utf-8', 'replace')[:200]}")
+        here = on_phone()
+        bad = moved_packs_problems(st["made"], notes(), stored_file_tiles(p.stdout, areas_part), here, cut)
+        if su(dev, f"sha256sum /data/media/0/Android/data/{PACKAGE}/files/packs/{cut}").split(" ")[0] != st["cut"]:
+            bad.append(f"{cut}: other bytes than before")
+        if not any("is incomplete and cannot be drawn" in t for t in texts):
+            bad.append("the list does not say that the truncated file cannot be drawn")
+        if line != st["route"]:
+            bad.append(f"the route is another one: {line!r}, before {st['route']!r}")
+        if again:
+            bad.append(f"{len(again)} routing pieces or search shards were built again or went: {again[:4]}")
+        if not r["ok"]:
+            bad.append("the map is not drawn")
+        return {"ok": not bad, "tiles": sum(len(t) for t in st["made"].values()), "files": here, "route": line, "rows": sheet_rows(texts)[:40], "png": [r.get("png"), png], **({"error": "; ".join(bad)} if bad else {})}
+
+    def alive():
+        if not st.get("skip"):
+            open_map(dev, *PARADISE, 13, cold=True)
+            time.sleep(5)
+            names.back()
+        return alive_and_clean(dev)
+    return [("packs-previous", previous), ("packs-full", full), ("packs-killed", killed), ("packs-gone", gone), ("packs-alive", alive)]
+
+
+def square_of(src, folder, areas_part):
+    """A small map file of the tiles of [src] under the z11 square of Paradise, z8 to z12, and how many."""
+    want, out = {}, {}
+    n = 1 << 11
+    x, y = int((PARADISE[1] + 180) / 360 * n), int((1 - math.asinh(math.tan(math.radians(PARADISE[0]))) / math.pi) / 2 * n)
+    for k in areas_part.tiles_under(11, x, y, range(8, 13)):
+        want[areas_part.standin.tile_id(*k)] = k
+    for tile, b in raw_tiles(src, set(want)).items():
+        out[want[tile]] = b
+    if not out:
+        raise RuntimeError(f"{src} has no tile around Paradise")
+    north, south = (math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * (y + k) / n)))) for k in (0, 1))
+    path = os.path.join(folder, "inside-dem.pmtiles")
+    areas_part.write_map(path, out, {"name": "inside"}, "png", [x / n * 360 - 180, south, (x + 1) / n * 360 - 180, north])
+    return path, len(out)
+# end T587
 
 
 # --- permissions (c) -----------------------------------------------------------------------------------------------

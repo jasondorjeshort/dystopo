@@ -245,7 +245,24 @@ The copy stays, and `stays` says why, when a tile cannot be read (`damaged`), th
 not the file that was hashed (`changed`), space is short (`space`: tried again), or a write failed (`failed`: five tries). An area
 list that cannot be read whole, or is without the area, deletes and unpacks nothing. A second account that is not complete takes the
 first back. Length and date are looked at first and the bytes hashed when either differs; before the delete they are always hashed.
-One unpacking runs at a time, and no other area waits for it. A removal renames the folder to `new-<id>` before it deletes anything. An archive's `copy` may be a whole path, so the same steps take a map pack's file (T587).
+One unpacking runs at a time, and no other area waits for it. A removal renames the folder to `new-<id>` before it deletes anything.
+
+**A map pack becomes such an area** (T587, ADR 0089 item 12; `app/blocks/PackMigration.kt`, `FileAreas.adopt`). `copy` is then the
+whole path of the pack's file, which is neither moved nor copied, and the area's `name`, `createdAt` and place on the list are the
+pack's. At the first screen of a start, after the areas that are there, each pack in turn:
+
+| Step | What is on the phone | Drawn from | A kill there: the next start |
+|---|---|---|---|
+| Its files hashed, then looked at again with nobody changing packs | the pack | the pack | looks at it again |
+| The note in place: the file is no pack any more (`FileAreas.claims`, by path, length and date) | file, note | the file | puts the area on the list |
+| The list saved, the area in the place of every record and want of the pack, on if the pack was switched off | file, note, record | the file | unpacks, or goes on with that |
+| From here as above: first account, later start, hash and second account, delete | | the store | |
+
+It stays a pack, asked again at each start, while its head cannot be read, a download of it is not over, or it changes meanwhile.
+A file that ends before its header says is an area at once and is left as it is (`damaged`). At a start that could not read the
+want store whole, or made it again from what else there was, no pack is taken, no file unpacked and none deleted. The routing graph and the
+search index beside a pack stay when its file goes, for the pieces and shards made of them, and go with the area. Another file that
+came to a pack's place since is a pack of its own: it is never deleted as the area's. The primary pack's area stays the primary map.
 
 The area's record in the want store is an ordinary one whose `pack` is `<name> (file)`. An app before this one finds no pack of
 that name, asks no source for it and shows it as not on the phone. A list that lost the area gets it back from the note at the next start.
