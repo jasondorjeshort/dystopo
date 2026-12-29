@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-29
 
+- T619: The size and the taps an area is said to need are near what it takes [a bug, the owner on v0.1.61-alpha, 2026-12-28; before the last alpha]
 - T618: Offline maps shows its rows at once [a bug, the owner on v0.1.61-alpha, 2026-12-28; before the last alpha]
 
 ### 2026-12-28

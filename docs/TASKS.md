@@ -558,6 +558,7 @@ skips are run by hand.
 **Interacts with:** T618 (the row not counted yet; the means are kept with its counts, never read on the thread that draws); T583b (`Reconciler.kt`, the refresh).
 **Done when:** a finished area on public ground, flat and steep, widened to about twice its size: what Edit shape says is within 20 % of what then comes, in bytes, and its map tiles are those fetched; an area with nothing held says what it says today; the cause of (2) is in the report with the store's state; the new strings are in the report; `OfflineMapListTest` has a row for a finished record whose resumed download is ending ("Downloading", T618's follow-up); `check` green.
 **Checks:** none beyond `check` and the step.
+**Status:** merged 2026-12-29 (7b1b0867f), judge MERGE WITH NOTES; flat and steep ground within 3 %, flat towards hills 14 % too low (accepted: its own tiles cannot tell). Follow-ups: a raise of detail, a new area in the picker, a trip and the refresh's daily allowance still use the fixed figures; the budget's sentence for a download that stops under way (`docs/ideas/2026-12-29-the-budget-sentence-when-a-download-stops-under-way.md`); Retry's 409 not asserted; `BlockMoveWork`'s use of `sizeOf` untested; the closing sweep is the independent run of `edit-shape` on this code.
 
 ### T620. Routes and search do not wait for a whole unfinished area [a bug, found in T618, 2026-12-29; before the last alpha]
 
