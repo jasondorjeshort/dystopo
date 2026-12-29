@@ -15,7 +15,8 @@ nothing of it. So the steps' server has a cache of its own, pinned to one versio
   version is the set's own if there is one, else the one of which the other caches hold the most of the list, else the host's current
   one; so it is too when the host has given up the version and tiles of it are lacking. Run again, it completes the set.
 - Rendered elevation (`live/`) is copied where the other cache has it. A tile that is not there is no fault: the server renders it.
-- `check` prints `version`, `tiles` (of the list, held), `missing` and `ok`; exit 1 when the set is absent or incomplete.
+- `check` prints `version`, `tiles` (of the list, held), `missing` and `ok`; exit 1 when the set is absent or incomplete, with the command
+  to run in `why` and how many tiles that asks the public host for (`toFetch`).
 - `record` and `list` make the list again: the steps run against `record`'s port, and `list` keeps each map tile that the server's own
   offline maps did not give whole, and each elevation tile they did not give. A new step or circle needs this (`--add` keeps the old ones).
 
@@ -150,22 +151,28 @@ class Host:
         return self.get(json.loads(text)["tiles"][0].replace("{z}", str(z)).replace("{x}", str(x)).replace("{y}", str(y)))
 
 
+def best(folder, sources, tiles):
+    """The version to go on with: the set's own, else the one of which [sources] hold the most of [tiles]; None when they hold none."""
+    held = {}
+    for s in sources:
+        top = os.path.join(s, "openfreemap")
+        for v in os.listdir(top) if os.path.isdir(top) else []:
+            if os.path.isdir(os.path.join(top, v)):
+                held[v] = sum(any(os.path.isfile(map_file(a, v, t)) for a in sources) for t in tiles)
+    return described(folder)[0] or max((v for v in held if held[v]), key=lambda v: (held[v], v), default=None)
+
+
+def nowhere(folder, sources, tiles, version):
+    """The tiles that no cache here has of [version]: what make asks the public host for."""
+    return [t for t in tiles if not version or not any(os.path.isfile(map_file(a, version, t)) for a in [folder, *sources])]
+
+
 def make(folder, sources, tiles, elevation=(), version=None, host=None):
     """Makes or completes the set in [folder]; [host] None: nothing is fetched. What it did."""
     sources = [s for s in sources if os.path.isdir(s) and os.path.realpath(s) != os.path.realpath(folder)]
     own, _ = described(folder)
     text, gone = None, None
-    if not version:
-        held = {}
-        for s in sources:
-            top = os.path.join(s, "openfreemap")
-            for v in os.listdir(top) if os.path.isdir(top) else []:
-                if os.path.isdir(os.path.join(top, v)):
-                    held[v] = sum(any(os.path.isfile(map_file(a, v, t)) for a in sources) for t in tiles)
-        version = own or max((v for v in held if held[v]), key=lambda v: (held[v], v), default=None)
-
-    def lacking(v):
-        return [t for t in tiles if not any(os.path.isfile(map_file(a, v, t)) for a in [folder, *sources])]
+    version = version or best(folder, sources, tiles)
     for cache in [folder, *sources]:  # a description of any version, with the wanted one's name put in: they differ in it alone for the server
         v, said = described(cache)
         if v and version:
@@ -177,7 +184,7 @@ def make(folder, sources, tiles, elevation=(), version=None, host=None):
         version = version or now
     if not version or not text:
         raise RuntimeError("no cache here has a version of the public map, and nothing may be fetched")
-    if host and lacking(version) and not host.tile(text, 0, 0, 0):  # the whole world's tile: every version has one
+    if host and nowhere(folder, sources, tiles, version) and not host.tile(text, 0, 0, 0):  # the whole world's tile: every version has one
         gone = version
         version, text = host.current()
         if version == gone:
@@ -322,6 +329,9 @@ def main(argv=None):
         except (RuntimeError, OSError, ValueError) as e:
             did = {"error": f"{type(e).__name__}: {e}"}
     r = {**did, **state(o.dir, tiles, elevation)}
+    if o.cmd == "check" and not r["ok"]:
+        r["toFetch"] = len(nowhere(o.dir, [shared()], tiles, best(o.dir, [shared()], tiles)))
+        r["why"] += f" (it copies from {shared()} and asks the public map host for {r['toFetch']} tiles, once)"
     print(json.dumps(r))
     return 0 if r["ok"] and "error" not in did else 1
 

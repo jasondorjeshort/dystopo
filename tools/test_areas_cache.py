@@ -12,6 +12,7 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
+from unittest import mock
 
 here = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("areas_cache", os.path.join(here, "areas-cache.py"))
@@ -115,7 +116,7 @@ class Make(Folders):
 class Check(Folders):
     def said(self, *argv):
         out = io.StringIO()
-        with contextlib.redirect_stdout(out):
+        with contextlib.redirect_stdout(out), mock.patch.dict(os.environ, {"DYSTOPO_CACHE": self.shared}):
             code = cache.main([*argv])
         return code, json.loads(out.getvalue())
 
@@ -127,6 +128,9 @@ class Check(Folders):
         self.assertEqual((code, s["ok"], s["version"], s["missing"]), (1, False, None, 3))
         self.assertIn("there is no set", s["why"])
         self.assertIn("python -I tools/areas-cache.py make", s["why"])
+        self.assertIn("asks the public map host for 3 tiles, once", s["why"], "a fresh checkout with no cache")
+        self.fill(self.shared, OLD, TILES[:2], names=NEW)
+        self.assertEqual(self.said("check", "--dir", self.set, "--list", path)[1]["toFetch"], 1)
         self.fill(self.set, OLD, TILES[1:])
         code, s = self.said("check", "--dir", self.set, "--list", path)
         self.assertEqual((code, s["tiles"], s["missing"]), (1, 2, 1))
