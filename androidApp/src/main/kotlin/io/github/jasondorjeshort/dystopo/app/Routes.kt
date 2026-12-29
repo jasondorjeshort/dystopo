@@ -303,7 +303,7 @@ class Routes(private val app: DystopoApp) {
     private fun packJson(p: Pack?): Map<String, Any?>? = p?.let {
         val h = it.header
         mapOf(
-            "file" to it.file.name, "bytes" to it.file.length(), "minZoom" to h.minZoom, "maxZoom" to h.maxZoom,
+            "file" to it.file.name, "bytes" to it.bytes, "minZoom" to h.minZoom, "maxZoom" to h.maxZoom,
             "bounds" to listOf(h.minLon, h.minLat, h.maxLon, h.maxLat), "tileType" to h.tileType.label,
             "attribution" to RequestChecks.htmlToText(it.attribution),
         )
@@ -363,7 +363,7 @@ class Routes(private val app: DystopoApp) {
             ),
             "footprint" to mapOf(
                 "apkBytes" to File(app.applicationInfo.sourceDir).length(),
-                "packBytes" to t.packs.archives.sumOf { it.file.length() },
+                "packBytes" to t.packs.archives.sumOf { it.bytes },
             ),
             "server" to mapOf("requests" to app.server.requests.get(), "pools" to app.server.poolStats()), // T63: queue waits per pool
             "counters" to mapOf("since" to "app start", "uptimeMs" to SystemClock.elapsedRealtime() - app.startedAt, "tileServiceOpens" to app.tileCounters.serviceOpens.get()), // T57

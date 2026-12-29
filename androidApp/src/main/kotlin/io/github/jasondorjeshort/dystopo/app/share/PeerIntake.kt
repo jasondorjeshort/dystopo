@@ -60,7 +60,11 @@ internal class PeerIntake(
 
     class Place(val id: String, val area: AreaOfInterest, val names: PeerNames)
 
-    class Lists(val wanted: BlockSet?, val generation: Long, val own: (areaId: String) -> BlockSet?)
+    /**
+     * [own]: what one area keeps; of an opened file's area ([io.github.jasondorjeshort.dystopo.app.packs.FileAreas]) its blocks, on the list or while another
+     * takes its place, so that nothing that arrives deletes them. [givenUp]: a copy that the area in the file's place is to delete, and nobody else.
+     */
+    class Lists(val wanted: BlockSet?, val generation: Long, val givenUp: (BlockCopy) -> Boolean = { false }, val own: (areaId: String) -> BlockSet?)
 
     enum class Reason { DONE, CUT, CANCELLED, GONE, FULL, DISK, CODE, REFUSED }
 
@@ -274,7 +278,7 @@ internal class PeerIntake(
         val key = item.key
         val lists = host.lists()
         val plan = BlockPlan(
-            lists.wanted, lists.generation, now(), copies = { k -> store.copies(k).map { it.copy } }, offer = { host.offer(it.layer) },
+            lists.wanted, lists.generation, now(), copies = { k -> store.copies(k).map { it.copy }.filterNot(lists.givenUp) }, offer = { host.offer(it.layer) },
             ownWanted = lists.own, asked = asked, builtMs = BlockClock.WRITTEN_MS,
         )
         when (val act = plan.commit(key, BlockCopy("arrived", c.meta.dataset, c.depth, c.rank, c.meta.version, c.fetchedAtMs, BlockOrigin.PEER, p.id))) {
@@ -308,9 +312,15 @@ internal class PeerIntake(
 
     private fun Host.room(): Long = store.root.absoluteFile.let { f -> generateSequence(f) { it.parentFile }.first { it.exists() }.usableSpace }
 
+    /** As the loop judges it: an opened file's block, not given up, will do where this phone's source could bring another once the file goes. */
     private fun isWhole(): Boolean {
         val p = place ?: return false
-        return Blocks.wanted(listOf(AreaAsk.of(p.area))).walk().all { (key, depth) -> store.copies(key).any { p.names.reads(key.layer, it.copyName) && it.copy.completeTo(depth) } }
+        val givenUp = host.lists().givenUp
+        return Blocks.wanted(listOf(AreaAsk.of(p.area))).walk().all { (key, depth) ->
+            store.copies(key).any { h ->
+                h.copy.completeTo(depth) && (p.names.reads(key.layer, h.copyName) || h.meta.origin == BlockOrigin.FILE && !givenUp(h.copy) && host.offer(key.layer) != null)
+            }
+        }
     }
 
     companion object {

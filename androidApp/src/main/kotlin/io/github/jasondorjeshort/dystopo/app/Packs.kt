@@ -17,7 +17,9 @@ import io.github.jasondorjeshort.dystopo.packs.PackPrecedence
 import io.github.jasondorjeshort.dystopo.packs.PackRoleZooms
 import io.github.jasondorjeshort.dystopo.packs.VectorProfile
 import io.github.jasondorjeshort.dystopo.pmtiles.Compression
+import io.github.jasondorjeshort.dystopo.pmtiles.PmtilesHeader
 import io.github.jasondorjeshort.dystopo.pmtiles.PmtilesReader
+import io.github.jasondorjeshort.dystopo.pmtiles.TileIds
 import io.github.jasondorjeshort.dystopo.tiff.ByteRangeSource
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -48,21 +50,58 @@ class FileRangeSource(val file: File) : ByteRangeSource, AutoCloseable {
 
 val gunzip: (ByteArray) -> ByteArray = { bytes -> GZIPInputStream(ByteArrayInputStream(bytes)).use { it.readBytes() } }
 
-/**
- * One opened PMTiles archive. [PmtilesReader] caches leaf directories in a plain HashMap, so every
- * read goes through [lock].
- */
-class Pack(val name: String, val file: File) : AutoCloseable {
-    private val source = FileRangeSource(file)
-    private val reader = PmtilesReader.open(source, mapOf(Compression.GZIP to gunzip))
-    val header get() = reader.header
-    val lock = Any()
+/** T585: where the tiles of a [Pack] are read: its archive's file, or the blocks it was unpacked into. Every call is made under the pack's lock. */
+interface PackTiles : AutoCloseable {
+    val header: PmtilesHeader
 
     /** Tile bytes with the archive's tile compression undone, or null when absent. */
-    fun tile(z: Int, x: Int, y: Int): ByteArray? = synchronized(lock) { reader.tile(z, x, y) }
+    fun tile(z: Int, x: Int, y: Int): ByteArray?
+
+    /** The tile's stored bytes, without reading it where that can be told; null when absent. */
+    fun sizeOf(z: Int, x: Int, y: Int): Long?
+    fun has(z: Int, x: Int, y: Int): Boolean
+    fun metadata(): Map<String, Any?>
+
+    /** The ids of the tiles of zoom [z]. */
+    fun ids(z: Int): Sequence<Long>
+}
+
+/** The tiles of an archive's file. [PmtilesReader] caches leaf directories in a plain HashMap, hence the pack's lock. */
+private class ArchiveTiles(file: File) : PackTiles {
+    private val source = FileRangeSource(file)
+    private val reader = try { PmtilesReader.open(source, mapOf(Compression.GZIP to gunzip)) } catch (e: Exception) { source.close(); throw e }
+    override val header get() = reader.header
+    override fun tile(z: Int, x: Int, y: Int) = reader.tile(z, x, y)
+    override fun sizeOf(z: Int, x: Int, y: Int) = reader.findEntry(z, x, y)?.length?.toLong()
+    override fun has(z: Int, x: Int, y: Int) = reader.findEntry(z, x, y) != null
+    override fun metadata() = reader.metadata()
+    override fun ids(z: Int): Sequence<Long> {
+        val ids = TileIds.zoomStart(z) until TileIds.zoomStart(z + 1)
+        return reader.tileEntries().flatMap { e -> (maxOf(e.tileId, ids.first)..minOf(e.tileId + e.runLength - 1, ids.last)).asSequence() }
+    }
+    override fun close() = source.close()
+}
+
+/**
+ * One opened PMTiles archive; every read goes through [lock]. T585: [file] may be gone, its tiles then come from the blocks it was
+ * unpacked into ([PackTiles]), and its size, date and [identity] are those the file had: whatever is keyed by them stays as it is.
+ */
+class Pack(val name: String, val file: File, private val tiles: PackTiles, val bytes: Long, val modifiedMs: Long, identity: String?) : AutoCloseable {
+    /** [identity] where it is known, though the file was given another date since. */
+    constructor(name: String, file: File, identity: String? = null) : this(name, file, ArchiveTiles(file), file.length(), file.lastModified(), identity)
+
+    /** [packIdentity] of the file. */
+    val identity: String by lazy { identity ?: packIdentity(file) }
+    val header get() = tiles.header
+    val lock = Any()
+
+    fun tile(z: Int, x: Int, y: Int): ByteArray? = synchronized(lock) { tiles.tile(z, x, y) }
 
     /** T600: the tile's stored bytes, without reading it. */
-    fun sizeOf(z: Int, x: Int, y: Int): Long? = synchronized(lock) { reader.findEntry(z, x, y)?.length?.toLong() }
+    fun sizeOf(z: Int, x: Int, y: Int): Long? = synchronized(lock) { tiles.sizeOf(z, x, y) }
+
+    /** T585: the ids of its tiles of zoom [z]. */
+    fun ids(z: Int): List<Long> = synchronized(lock) { tiles.ids(z).toList() }
 
     /**
      * T565b: the tiles of block [key] the archive holds whole: those its directory lists, inside its box ([coverage]). Reads the
@@ -75,13 +114,13 @@ class Pack(val name: String, val file: File) : AutoCloseable {
         var tiles = BlockTiles()
         synchronized(lock) {
             BlockTiles.forEach(key, top) { z, x, y ->
-                if (z >= header.minZoom && (all || PackPrecedence.contains(coverage, z, x, y, role)) && reader.findEntry(z, x, y) != null) tiles = tiles.plus(BlockTiles.index(key, z, x, y))
+                if (z >= header.minZoom && (all || PackPrecedence.contains(coverage, z, x, y, role)) && this.tiles.has(z, x, y)) tiles = tiles.plus(BlockTiles.index(key, z, x, y))
             }
         }
         return tiles
     }
 
-    val metadata: Map<String, Any?> by lazy { synchronized(lock) { runCatching { reader.metadata() }.getOrDefault(emptyMap()) } }
+    val metadata: Map<String, Any?> by lazy { synchronized(lock) { runCatching { tiles.metadata() }.getOrDefault(emptyMap()) } }
 
     /** T602: an elevation map whose tiles at its edge are whole ([PackPrecedence.wholeElevation]); its metadata is read once. */
     val wholeElevation: Boolean by lazy { runCatching { PackPrecedence.wholeElevation(metadata) }.getOrDefault(false) }
@@ -90,7 +129,7 @@ class Pack(val name: String, val file: File) : AutoCloseable {
     val attribution: String
         get() = (metadata["attribution"] as? String).orEmpty().replace(Regex("<[^>]*>"), "").trim()
 
-    override fun close() = source.close()
+    override fun close() = tiles.close()
 }
 
 /**
@@ -122,6 +161,12 @@ class PackSet(val regions: List<Region>, val glyphDir: File?, val name: String? 
         val line: String get() = "map $pack not opened: $archive $file: $reason" + if (dropped) " (the map is left out)" else " (the map opens without it)"
     }
 
+    /** T585: the archives of a file's area ([io.github.jasondorjeshort.dystopo.app.packs.FileAreas]), opened beside the packs under a name no pack can have. */
+    class Mount(val name: String, val dem: Archive?, val vector: Archive?) {
+        /** [open] gives the pack under its label; [file] names it, there or not. */
+        class Archive(val file: File, val open: (String) -> Pack)
+    }
+
     /** One pack's opened archives. */
     class Region(val name: String, val dem: Pack?, val osm: Pack?, val primary: Boolean) {
         val demCoverage: PackCoverage? = dem?.let { coverage(name, it, vector = false) }
@@ -132,12 +177,12 @@ class PackSet(val regions: List<Region>, val glyphDir: File?, val name: String? 
          * came to the phone. An elevation archive names no date of its data, the map data beside it says nothing of the ground, and
          * a downloaded area's elevation is dated the same way (when it was fetched).
          */
-        val dateMs: Long by lazy { dem?.file?.lastModified() ?: 0L }
+        val dateMs: Long by lazy { dem?.modifiedMs ?: 0L }
 
         /** T565b: when its map data was made, else when its file came to the phone. */
-        val osmDateMs: Long by lazy { osm?.let { PackPrecedence.dataMs(it.metadata) ?: it.file.lastModified() } ?: 0L }
-        internal val demId: String by lazy { "map:$name@" + (dem?.let { packIdentity(it.file) } ?: "none") }
-        internal val osmId: String by lazy { "map:$name@" + (osm?.let { packIdentity(it.file) } ?: "none") }
+        val osmDateMs: Long by lazy { osm?.let { PackPrecedence.dataMs(it.metadata) ?: it.modifiedMs } ?: 0L }
+        internal val demId: String by lazy { "map:$name@" + (dem?.let { it.identity } ?: "none") }
+        internal val osmId: String by lazy { "map:$name@" + (osm?.let { it.identity } ?: "none") }
 
         /** T565b: the map as the lookup's holding, its parts of a block by the tiles its archives hold. */
         val holding: Holdings.Holding by lazy {
@@ -152,7 +197,7 @@ class PackSet(val regions: List<Region>, val glyphDir: File?, val name: String? 
                     if (pack == null) emptyList() else {
                         val tiles = pack.blockTiles(key, if (vector) osmCoverage!! else demCoverage!!, role.zooms)
                         val data = if (vector) PackPrecedence.dataMs(pack.metadata) else null
-                        listOf(HeldPart(BlockCopy(if (vector) osmId else demId, "map:$name", tiles.depth(key), h.rank(role), BlockVersion(dataMs = data), if (vector) pack.file.lastModified() else dateMs, BlockOrigin.PACK), tiles, setOf(h.id)))
+                        listOf(HeldPart(BlockCopy(if (vector) osmId else demId, "map:$name", tiles.depth(key), h.rank(role), BlockVersion(dataMs = data), if (vector) pack.modifiedMs else dateMs, BlockOrigin.PACK), tiles, setOf(h.id)))
                     }
                 },
                 demDateMs = dateMs,
@@ -195,7 +240,7 @@ class PackSet(val regions: List<Region>, val glyphDir: File?, val name: String? 
             .map { m -> if (m.holding === worldHolding) world!! else regions.first { it.holding === m.holding }.let { r -> if (role == Holdings.Role.DEM) r.dem!! else r.osm!! } }
     }
 
-    private val worldId: String by lazy { "map:$WORLD_NAME@" + (world?.let { packIdentity(it.file) } ?: "none") }
+    private val worldId: String by lazy { "map:$WORLD_NAME@" + (world?.let { it.identity } ?: "none") }
 
     /** T565b: the name of [h]'s archive of [role] as a copy, `map:<name>@<identity>` ([HeldBlock]); the overview's too, which is in no block. */
     fun copyOf(h: Holdings.Holding, role: Holdings.Role): String =
@@ -261,7 +306,7 @@ class PackSet(val regions: List<Region>, val glyphDir: File?, val name: String? 
             linkedMapOf(
                 "name" to WORLD_NAME, "primary" to false, "demRank" to null, "osmRank" to osmRegions.size,
                 "osmProfile" to worldCoverage?.profile?.label, "dem" to null, "osm" to w.file.name, "builtIn" to true,
-                "minZoom" to w.header.minZoom, "maxZoom" to w.header.maxZoom, "bytes" to w.file.length(),
+                "minZoom" to w.header.minZoom, "maxZoom" to w.header.maxZoom, "bytes" to w.bytes,
             )
         },
     )
@@ -338,24 +383,24 @@ class PackSet(val regions: List<Region>, val glyphDir: File?, val name: String? 
          * left out, the pack's DEM still shows), and (T65) every vector-only pack whose archive opens and is
          * complete. [skip] names packs to leave closed (being deleted); T342: [off] the maps that are off, left closed too.
          */
-        fun open(roots: List<File>, skip: Set<String> = emptySet(), off: Set<String> = offNames(roots)): PackSet {
+        fun open(roots: List<File>, skip: Set<String> = emptySet(), off: Set<String> = offNames(roots), mounts: List<Mount> = emptyList()): PackSet {
             val onPhone = catalog(roots).filter { it.name !in skip }
             val packs = onPhone.filter { it.name !in off } // T342
             val stored = PackNames.chooseActive(packs.map { PackFileSet(it.name, it.dem?.name, it.vector?.name) }, storedActive(roots))
             val glyphs = roots.map { File(it, "glyphs") }.firstOrNull { it.isDirectory }
             val failed = HashMap<File, String>() // T352: why an archive stayed closed
-            fun open(file: File?, label: String): Pack? {
+            fun open(file: File?, label: String, by: (String, File) -> Pack = { l, f -> Pack(l, f) }): Pack? {
                 val f = file ?: return null
                 val p = try {
-                    Pack(label, f)
+                    by(label, f)
                 } catch (e: Exception) {
                     failed[f] = e.javaClass.simpleName + (e.message?.let { ": $it" } ?: "")
                     return null
                 }
                 val expected = PackArchiveInfo.expectedBytes(p.header)
-                if (f.length() < expected) {
+                if (p.bytes < expected) {
                     p.close()
-                    failed[f] = "short: ${f.length()} of $expected bytes"
+                    failed[f] = "short: ${p.bytes} of $expected bytes"
                     return null
                 }
                 return p
@@ -374,12 +419,19 @@ class PackSet(val regions: List<Region>, val glyphDir: File?, val name: String? 
                 }
                 Region(set.name, dem, osm, primary = dem != null && set.name == stored)
             }
-            val primary = stored?.takeIf { s -> regions.any { it.name == s && it.dem != null } } ?: regions.firstOrNull { it.dem != null }?.name
+            val filed = mounts.mapNotNull { m -> // T585
+                val dem = m.dem?.let { a -> open(a.file, "dem") { l, _ -> a.open(l) } }
+                val osm = m.vector?.let { a -> open(a.file, "osm") { l, _ -> a.open(l) } }
+                val none = dem == null && osm == null
+                for ((a, label) in listOf(m.dem to "dem", m.vector to "osm")) a?.let { failed[it.file]?.let { why -> notOpened += NotOpened(m.name, label, a.file.name, why, none) } }
+                if (none) null else Region(m.name, dem, osm, primary = false)
+            }
+            val primary = stored?.takeIf { s -> regions.any { it.name == s && it.dem != null } } ?: (regions + filed).firstOrNull { it.dem != null }?.name
             // T264: the world overview, from the first root only (where the copy puts it); absent until the first start's copy lands.
             val world = roots.firstOrNull()?.let { File(it, WORLD_FILE) }?.takeIf { it.isFile }?.let { open(it, WORLD_NAME) }
             roots.firstOrNull()?.let { File(it, WORLD_FILE) }?.let { f -> failed[f]?.let { notOpened += NotOpened(WORLD_NAME, "osm", f.name, it, dropped = true) } }
             if (notOpened.isNotEmpty()) runCatching { android.util.Log.w("Dystopo", "PackSet.open: " + notOpened.joinToString("; ") { it.line }) } // T352: one logcat line (none in JVM tests)
-            return PackSet(regions, glyphs, primary, world, notOpened, onPhone.map { it.name }.filter { it in off }) // T342: off maps are filtered before opening, so never in notOpened
+            return PackSet(regions + filed, glyphs, primary, world, notOpened, onPhone.map { it.name }.filter { it in off }) // T342: off maps are filtered before opening, so never in notOpened
         }
     }
 }

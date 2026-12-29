@@ -324,7 +324,7 @@ object BeenThereStore {
 
     /** The held vector maps by name and size: when it changes, every track is matched again. */
     private fun packsSignature(p: PackSet): String =
-        p.regions.filter { it.osm != null }.map { "${it.name}:${it.osm!!.file.length()}" }.sorted().joinToString("|")
+        p.regions.filter { it.osm != null }.map { "${it.name}:${it.osm!!.bytes}" }.sorted().joinToString("|")
 
     internal fun sigOf(s: TrackSummary) = "${s.id}:${s.updatedAt}:${s.points}"
 

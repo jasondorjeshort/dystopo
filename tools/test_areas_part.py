@@ -2,6 +2,7 @@
 """T571: offline tests of tools/areas-part.py (the sweep's part areas); no device, no network."""
 import base64
 import copy
+import gzip
 import inspect
 import hashlib
 import importlib.util
@@ -1547,6 +1548,59 @@ class ListStates(unittest.TestCase):
             got = part.list_problems({**self.GOOD, **more})
             self.assertEqual(len(got), 1, (says, got))
             self.assertIn(says, got[0])
+
+
+class ImportArea(unittest.TestCase):
+    """T585: the made map files, and what step import-area finds wrong."""
+    STANDS = {"area": "a1", "copies": 0, "gone": [True, True], "tiles": 101, "trunks": 2, "names": ["t585"], "line": None}
+    GOOD = {"first": {"area": "a1", "accounts": [True, True], "copies": 2, "said": ["Adding the file", "Adding the file: 40%"], "tiles": 101, "trunks": 2, "asked": 101},
+            "again": {"again": True, "area": "a1", "areas": 1}, "other": {"area": "a2", "names": ["t585", "t585 2"], "firstTiles": 101},
+            "cut": {"status": 400, "error": "t585-dem.pmtiles: 9 bytes, but its header needs 1009 (an incomplete copy?)", "kept": True, "areas": 1},
+            "later": STANDS, "lost": {**STANDS, "storeLost": True}, "offline": {"statuses": {"200": 9, "204": 1}, "answers": {"dem": {"200": 4}, "osm": {"200": 5}}, "fetches": 0, "route": {"distanceM": 4000}},
+            "credits": {"row": "T585 survey of the heights, T585 survey of the paths", "map": "T585 survey of the paths, T585 survey of the heights"}, "asked": 0, "original": True,
+            "halfway": {"left": 20, "question": "The map from your file comes back, but some of its map detail was replaced and is gone for good", "back": {**STANDS, "tiles": 20, "trunks": 1, "line": part.IMPORT_PART}, "again": STANDS},
+            "shared": {"before": {"tiles": 101, "files": 4}, "after": {"tiles": 101, "files": 4}},
+            "update": {"left": None, "old": 0, "names": ["t585"], "files": 0, "fetched": 300, "whole": True, "least": 40}}
+
+    def test_what_the_step_finds_wrong(self):
+        self.assertEqual(part.import_area_problems(self.GOOD), [])
+        of = lambda what, **k: {what: {**self.GOOD[what], **k}}
+        for more, says in ((of("first", asked=112), "after the import"), (of("first", accounts=[True, False]), "after the import"), (of("first", said=["Saved"]), "the row said"),
+                           (of("again", areas=2), "twice"), (of("again", again=False), "twice"), (of("other", names=["t585"]), "of the same name"),
+                           (of("other", firstTiles=90), "the first has 90 of 101"), (of("cut", kept=False), "truncated"), (of("cut", status=200), "truncated"),
+                           (of("later", copies=1), "later"), (of("later", tiles=100), "later"), (of("later", trunks=1), "later"), (of("lost", names=["T585 lost"]), "lost"), (of("lost", storeLost=False), "list lost"),
+                           (of("offline", fetches=2), "offline"), (of("offline", answers={"osm": {"200": 5}}), "offline"), (of("offline", statuses={"200": 9, "503": 1}), "offline"),
+                           (of("credits", map="T585 survey of the paths"), "heights"), ({"asked": 3}, "answered 3 tiles"), ({"original": False}, "own file"),
+                           (of("offline", route={"distanceM": None}), "no route"), (of("halfway", left=101, back={**self.GOOD["halfway"]["back"], "tiles": 101}), "halfway"), (of("halfway", question="Frees 1 MB."), "halfway"),
+                           (of("halfway", back={**self.STANDS, "tiles": 20}), "removed halfway"), (of("halfway", again={**self.STANDS, "tiles": 20}), "opened again"),
+                           (of("shared", after={"tiles": 88, "files": 2}), "took of the other"),
+                           (of("update", old=4), "Update from"), (of("update", files=1), "Update from"), (of("update", fetched=0), "Update from"), (of("update", least=0), "no map for a moment")):
+            got = part.import_area_problems({**self.GOOD, **more})
+            self.assertEqual(len(got), 1, (says, got))
+            self.assertIn(says, got[0])
+
+    def test_the_files_hold_the_servers_tiles_over_one_square(self):
+        def fetch(url):
+            return 200, url.encode() * 40, None
+        with tempfile.TemporaryDirectory() as d:
+            files, box = part.import_files("http://10.0.2.2:1", d, fetch)
+            self.assertTrue(box[0] < part.CIRCLES["A"][1] < box[2] and box[1] < part.CIRCLES["A"][0] < box[3])
+            for role, zooms in part.IMPORT_ZOOMS.items():
+                a = part.standin.Archive(files[role])
+                with a.file:
+                    x, y = (331, 721)
+                    want = part.tiles_under(11, x, y, zooms)
+                    self.assertEqual(len(want), 24 if role == "dem" else 88)
+                    for t in want:
+                        body = a.tile(*t)
+                        text = (body if role == "dem" else gzip.decompress(body)).decode()
+                        self.assertIn("/{}/{}/{}.".format(*t), text)
+                    self.assertIsNone(a.tile(14, 0, 0))
+                    self.assertEqual(a.metadata()["attribution"], part.IMPORT_BY[role])
+            read = lambda k: open(files[k], "rb")
+            with read("outdoors") as a, read("other") as b, read("dem") as c, read("cut") as e:
+                self.assertNotEqual(a.read(), b.read())
+                self.assertEqual(c.read()[:-1000], e.read())
 
 
 class CountedTogether(unittest.TestCase):

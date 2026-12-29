@@ -116,6 +116,8 @@ def attach(p, server):
     net = fx.network(p.dev, True)
     if not net["ok"]:
         raise RuntimeError(f"{p.dev.serial}: the network is not up: {net}")
+    # Some boots never get their Wi-Fi (docs/findings/2026-10-10-emulator-share-direct-connect.md): such a phone finds no other.
+    until(f"{p.dev.serial}'s Wi-Fi (without it a phone finds no other: boot it again)", lambda: "inet " in (p.taps.shell("ip", "-4", "addr", "show", "wlan0") or ""), 60, 2)
     p.ask("/firstrun/direct?on=0", "POST")
     p.ask("/settings?server=" + urllib.parse.quote(server, safe=""), "POST")
     p.ask("/share/stop", "POST")
@@ -261,6 +263,59 @@ def using(a, b, link, r):
     return bad
 
 
+def of_files(p):
+    """What the block store has of opened files: {owner layer: files}."""
+    return {f"{g['owner']} {g['layer']}": g.get("files") for g in p.ask("/blocks").get("sets") or [] if g.get("origin") == "file"}
+
+
+def opened(a, b, link, r, files):
+    """T585: both phones open the same map file, whose area is not the other phone's to have; on B it lies where the area arrives again."""
+    out = r["opened"] = {}
+    bad = []
+    for key, p in (("a", a), ("b", b)):
+        folder = f"/sdcard/Android/data/{fx.PACKAGE}/files/two-phones"
+        p.dev.shell(f"mkdir -p {folder}")
+        names = []
+        for f in files:
+            code, said = p.dev.adb("push", f, f"{folder}/{os.path.basename(f)}", timeout=120)
+            if code:
+                raise RuntimeError(f"push: {said.strip()[-300:]}")
+            names.append(f"two-phones/{os.path.basename(f)}")
+        p.ask("/packs/import?" + urllib.parse.urlencode({"dem": names[0], "osm": names[1], "name": "T586 opened"}), "POST", 180)
+
+        def unpacked():
+            l = p.ask("/areas/files").get("areas") or []
+            return l if l and all(x.get("first") for y in l for x in y["archives"]) else None
+        until("the file unpacked", unpacked, 300, 2.0)
+        p.dev.shell(f"rm -r {folder}")
+        out[key] = of_files(p)
+    b.clear()
+    until("the first copy of the area gone", lambda: not any(g.get("origin") == "peer" for g in b.ask("/blocks").get("sets") or []), 120)
+    out["afterRemove"] = of_files(b)
+    code = share(a, link)
+    peer = b.ask(f"/share/peers/add?addr={link.addr}&code={code}", "POST")
+    rows = peer.get("areas") or []
+    out["offered"] = len(rows)
+    b.ask(f"/share/peers/area?peer={urllib.parse.quote(peer['device'])}&id={rows[0]['id']}", "POST")
+    end = until("the second transfer's end", lambda: (lambda t: t if t.get("state") in OVER else None)(transfer(b)), 600)
+    out["end"] = {k: end.get(k) for k in ("state", "whole", "blocks", "written", "held", "bad", "missing", "error")}
+    out["after"] = of_files(b)
+    out["records"] = [{k: x.get(k) for k in ("name", "state", "pack", "source", "error")} for x in b.ask("/areas").get("areas") or []]
+    b.ask("/areas/ui?open=1", "POST")
+    time.sleep(3)
+    r["frames"].append(b.frame("b-beside-a-file"))
+    b.ask("/areas/ui?open=0", "POST")
+    if not out["b"] or not out["a"]:
+        bad.append("an opened file has no blocks")
+    if out["offered"] != 1:
+        bad.append(f"A offers {out['offered']} areas, not the downloaded one alone")
+    if not out["b"] == out["afterRemove"] == out["after"]:
+        bad.append(f"the opened file's blocks on B changed: {out['b']}, {out['afterRemove']}, {out['after']}")
+    if end.get("state") != "done" or not end.get("whole") or not end.get("written") or end.get("bad") or end.get("missing"):
+        bad.append(f"beside an opened file the transfer ended {out['end']}")
+    return bad
+
+
 def older_app(a, b, link, apk):
     """A published app on B beside the debug one, by taps: it asks A, and A asks it."""
     name = re.sub(r"[^a-z0-9.]+", "-", os.path.basename(apk).lower()).removesuffix(".apk")
@@ -354,6 +409,8 @@ def main(argv=None):
     ap.add_argument("--link", type=int, default=0, help="the host port of the way between them (default: A's port + 1)")
     ap.add_argument("--out", default=env.get("VERIFY_OUT") or os.path.join("out", "two-phones"))
     ap.add_argument("--old-apk", action="append", default=[], help="a published app's APK, to ask A and be asked by it; may be given more than once")
+    ap.add_argument("--open-dem", help="an elevation file over Longmire (rainier-dem-small.pmtiles) both phones open, with --open-osm (rainier-outdoors.pmtiles)")
+    ap.add_argument("--open-osm")
     ap.add_argument("--only-older", action="store_true", help="the --old-apk part alone")
     ap.add_argument("--keep-area", action="store_true", help="A's area of an earlier run is used again")
     args = ap.parse_args(argv)
@@ -363,6 +420,8 @@ def main(argv=None):
             raise ValueError("two phones, not one")
         if not re.fullmatch(r"http://10\.0\.2\.2:\d+", args.server):
             raise ValueError(f"--server must be the PC's own, http://10.0.2.2:<port>, not {args.server!r}")
+        if bool(args.open_dem) != bool(args.open_osm) or args.open_dem and not (os.path.isfile(args.open_dem) and os.path.isfile(args.open_osm)):
+            raise ValueError("--open-dem and --open-osm: two files that are there")
         for apk in args.old_apk:
             if not os.path.isfile(apk):
                 raise ValueError(f"--old-apk: no file {apk!r}")
@@ -386,6 +445,8 @@ def main(argv=None):
             r["problems"] += passing(a, b, link, r)
             r["problems"] += older_ask(a, b, link, r)
             r["problems"] += using(a, b, link, r)
+            if args.open_dem:
+                r["problems"] += opened(a, b, link, r, [args.open_dem, args.open_osm])
         for apk in args.old_apk:
             o, bad = older_app(a, b, link, apk)
             r.setdefault("olderApps", []).append(o)

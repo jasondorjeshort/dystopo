@@ -7,6 +7,7 @@ import io.github.jasondorjeshort.dystopo.app.Response
 import io.github.jasondorjeshort.dystopo.app.areas.Areas
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
 import io.github.jasondorjeshort.dystopo.app.online.settled
+import io.github.jasondorjeshort.dystopo.app.packs.MapFiles
 import io.github.jasondorjeshort.dystopo.app.packs.PackManager
 import io.github.jasondorjeshort.dystopo.areas.CellSchemas
 import io.github.jasondorjeshort.dystopo.areas.MapSchema
@@ -66,7 +67,7 @@ class PeerServe(private val app: DystopoApp, private val publisher: () -> Map<St
     val bytesOut = AtomicLong()
 
     /** T586: the areas as they are shared. */
-    private val shelf = PeerShelf({ OnlineService.get(app).blocks }, Areas::all)
+    private val shelf = PeerShelf({ OnlineService.get(app).blocks }, Areas::all, givenUp = { MapFiles.files.isGivenUp(it) })
 
     fun handle(r: Request): Response? {
         requests.incrementAndGet()

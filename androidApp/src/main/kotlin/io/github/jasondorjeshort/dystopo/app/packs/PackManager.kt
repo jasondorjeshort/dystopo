@@ -276,8 +276,8 @@ class PackManager private constructor(private val app: DystopoApp) {
 
     // ---- T79: importing pack files picked on the phone ----
 
-    /** One file to import: its display name (the role and pack name come from it when it follows [PackNames]), size if known, and its bytes. */
-    class ImportSource(val displayName: String, val size: Long?, val open: () -> java.io.InputStream)
+    /** One file to import: its display name (the role and pack name come from it when it follows [PackNames]), size and date if known, and its bytes. */
+    class ImportSource(val displayName: String, val size: Long?, val modified: Long? = null, val open: () -> java.io.InputStream)
 
     /** The import running or last finished (`GET /packs/import`, the first-run card and the pack list show it). */
     @Volatile var importState: Map<String, Any?> = linkedMapOf("state" to "idle")
@@ -307,7 +307,15 @@ class PackManager private constructor(private val app: DystopoApp) {
      * no build; otherwise it is left out with the reason (`graph` in the result) and the phone builds its own, never
      * refusing the pack.
      */
-    fun importFiles(sources: List<ImportSource>, name: String? = null): Map<String, Any?> {
+    fun importFiles(sources: List<ImportSource>, name: String? = null): Map<String, Any?> = receive(sources, name, ::installPack)
+
+    /** The files of one import, copied beside the packs and checked. */
+    private class Received(val packName: String, val dem: Picked, val vector: Picked?, val graphPart: File?, val graphName: String?, val bytes: Long) {
+        val picked get() = listOfNotNull(dem, vector)
+    }
+
+    /** Copies [sources] to part files and checks them, then [install]; the parts it leaves are deleted. One at a time. */
+    private fun receive(sources: List<ImportSource>, name: String?, install: (Received) -> Map<String, Any?>): Map<String, Any?> {
         if (!importing.compareAndSet(false, true)) throw IllegalStateException("an import is already running")
         val started = System.currentTimeMillis()
         val parts = ArrayList<File>()
@@ -352,9 +360,9 @@ class PackManager private constructor(private val app: DystopoApp) {
                 } catch (e: Exception) {
                     throw IllegalArgumentException("${src.displayName}: not a PMTiles archive (${e.message ?: e.javaClass.simpleName})")
                 }
-                require(info.complete) { "${src.displayName}: ${part.length()} bytes, but its header needs ${info.expectedBytes} (an incomplete copy?)" }
+                require(info.complete) { "${src.displayName}: ${part.length()} bytes, but its header needs ${info.expectedBytes} (an incomplete copy?). Nothing was added; the file stays as it is" }
                 val role = importRole(src.displayName, info.tileType)
-                Picked(src.displayName, part, role, PackNames.parse(src.displayName)?.pack, info)
+                Picked(src.displayName, part, role, PackNames.parse(src.displayName)?.pack, info, src.modified)
             }
             val roles = picked.groupBy { it.role }
             roles.forEach { (role, files) -> require(files.size == 1) { "two ${role.label} archives: ${files.joinToString { it.displayName }}" } }
@@ -365,45 +373,9 @@ class PackManager private constructor(private val app: DystopoApp) {
             require(names.size <= 1) { "the files belong to different maps: ${names.joinToString()}" }
             val packName = name?.trim()?.ifEmpty { null } ?: names.firstOrNull() ?: importName(dem.displayName)
             require(PackNames.isValidName(packName)) { "invalid map name '$packName'" }
-            // Same name: close it, then the new files replace its archives (a vector archive it had stays unless replaced).
-            var vectorKept: File? = null
-            synchronized(this) {
-                val open = packName in inUse()
-                if (open) app.reload(skip = setOf(packName))
-                val old = catalog().firstOrNull { it.name == packName }
-                if (vector == null) vectorKept = old?.vector
-                val swaps = listOfNotNull(dem to old?.dem, vector?.let { it to old?.vector }).map { (p, previous) ->
-                    ReplaceFile.Swap(p.part, File(packsDir, PackNames.fileName(packName, p.role)), previous)
-                }
-                val failure = try {
-                    ReplaceFile.replaceAll(swaps)
-                    null
-                } catch (e: java.io.IOException) {
-                    e
-                }
-                val terrainIn = !dem.part.isFile // renamed first: only the map file can have failed after it
-                if (terrainIn) {
-                    swaps.forEach { archiveCache.remove(it.target.path) }
-                    PlaceSearch.forget(packName)
-                    catalogClient.forget(packName) // hashed again in the background like any pack that arrived another way
-                }
-                if (failure != null) {
-                    if (open || terrainIn) app.reload() // the map closed above back on the screen, as its files now stand
-                    if (!terrainIn) throw failure
-                    val map = if (old?.vector != null) "the old map file is kept" else "there is no map file"
-                    throw java.io.IOException("${swaps.last().target.name} could not be saved; the new terrain file is in place and $map", failure)
-                }
-            }
-            // T189: the graph, when it names these archives; beside the vector archive the import just installed.
-            val graph = graphPart?.let { gp -> installImportedGraph(packName, gp, graphName!!) }
-            onDownloaded(packName, show = true)
-            val result = linkedMapOf<String, Any?>(
-                "name" to packName, "dem" to dem.json(), "vector" to vector?.json(), "vectorKept" to vectorKept?.name, "graph" to graph,
-                "active" to activeName(), "inUse" to inUse(), "bytes" to progress.get(),
-                "labels" to (app.tiles.packs.glyphDir != null || io.github.jasondorjeshort.dystopo.app.AppSettings.server.isNotEmpty()), // glyphs on the device or from the server
-            )
+            val result = install(Received(packName, dem, vector, graphPart, graphName, progress.get()))
             state("done", result)
-            Log.i(TAG, "imported pack $packName (${picked.size} files, ${progress.get()} bytes)")
+            Log.i(TAG, "imported $packName (${sources.size} files, ${progress.get()} bytes)")
             return result
         } catch (e: Exception) {
             Log.w(TAG, "pack import failed", e)
@@ -415,6 +387,98 @@ class PackManager private constructor(private val app: DystopoApp) {
         }
     }
 
+    /** The end of [importFiles]: the pack in place of the one of its name. */
+    private fun installPack(r: Received): Map<String, Any?> {
+        val packName = r.packName
+        val dem = r.dem
+        val vector = r.vector
+        // Same name: close it, then the new files replace its archives (a vector archive it had stays unless replaced).
+        var vectorKept: File? = null
+        synchronized(this) {
+            val open = packName in inUse()
+            if (open) app.reload(skip = setOf(packName))
+            val old = catalog().firstOrNull { it.name == packName }
+            if (vector == null) vectorKept = old?.vector
+            val swaps = listOfNotNull(dem to old?.dem, vector?.let { it to old?.vector }).map { (p, previous) ->
+                ReplaceFile.Swap(p.part, File(packsDir, PackNames.fileName(packName, p.role)), previous)
+            }
+            val failure = try {
+                ReplaceFile.replaceAll(swaps)
+                null
+            } catch (e: java.io.IOException) {
+                e
+            }
+            val terrainIn = !dem.part.isFile // renamed first: only the map file can have failed after it
+            if (terrainIn) {
+                swaps.forEach { archiveCache.remove(it.target.path) }
+                PlaceSearch.forget(packName)
+                catalogClient.forget(packName) // hashed again in the background like any pack that arrived another way
+            }
+            if (failure != null) {
+                if (open || terrainIn) app.reload() // the map closed above back on the screen, as its files now stand
+                if (!terrainIn) throw failure
+                val map = if (old?.vector != null) "the old map file is kept" else "there is no map file"
+                throw java.io.IOException("${swaps.last().target.name} could not be saved; the new terrain file is in place and $map", failure)
+            }
+        }
+        // T189: the graph, when it names these archives; beside the vector archive the import just installed.
+        val graph = r.graphPart?.let { gp -> installImportedGraph(packName, gp, r.graphName!!) }
+        onDownloaded(packName, show = true)
+        val result = linkedMapOf<String, Any?>(
+            "name" to packName, "dem" to dem.json(), "vector" to vector?.json(), "vectorKept" to vectorKept?.name, "graph" to graph,
+            "active" to activeName(), "inUse" to inUse(), "bytes" to r.bytes,
+            "labels" to (app.tiles.packs.glyphDir != null || io.github.jasondorjeshort.dystopo.app.AppSettings.server.isNotEmpty()), // glyphs on the device or from the server
+        )
+        return result
+    }
+
+    /**
+     * T585: the files the user opened become an area of its own ([FileAreas]): copied and checked as [importFiles] does, recorded, on the map from the
+     * copy at once, then unpacked by [MapFiles]. No map or area is replaced: the same files again are the same area, others of the same name get a number.
+     */
+    fun importArea(sources: List<ImportSource>, name: String? = null): Map<String, Any?> = receive(sources, name) { r ->
+        val fingerprints = r.vector?.let { PackDownloader.fingerprint(it.part) to PackDownloader.fingerprint(r.dem.part) }
+        val target = r.vector?.let { io.github.jasondorjeshort.dystopo.routing.RoutingGraph.fileNameFor(PackNames.fileName(r.packName, it.role)) }
+        val why = r.graphPart?.let { if (fingerprints == null) "the map has no vector archive" else graphMismatch(it, r.graphName!!, fingerprints.first, fingerprints.second) }
+        val added = MapFiles.files.add(
+            r.picked.map { p ->
+                val i = p.info
+                FileAreas.Incoming(
+                    p.part, if (p === r.dem) io.github.jasondorjeshort.dystopo.areas.BlockLayer.ELEVATION else io.github.jasondorjeshort.dystopo.areas.BlockLayer.MAP,
+                    p.displayName, PackNames.fileName(r.packName, p.role), i.bounds, i.minZoom, i.maxZoom, i.attribution, p.modified,
+                    if (p === r.dem) null else mapDateOf(p.part),
+                )
+            },
+            r.packName, r.graphPart?.takeIf { why == null }?.let { it to target!! },
+            taken = catalog().map { it.name }.toSet() + io.github.jasondorjeshort.dystopo.app.areas.Areas.all().mapNotNull { it.name },
+        )
+        val online = io.github.jasondorjeshort.dystopo.app.online.OnlineService.get(app)
+        online.fetcher?.server?.let { s -> runCatching { online.installAssets(s) } } // the label fonts and marks, as [onDownloaded]
+        jumpTo(added.area.box)
+        MapFiles.wake()
+        linkedMapOf(
+            "name" to added.area.name, "area" to added.area.id, "again" to added.again, "map" to added.area.mount, "dem" to r.dem.json(), "vector" to r.vector?.json(),
+            "graph" to r.graphPart?.let { linkedMapOf("installed" to (why == null), "file" to (if (why == null) target else r.graphName), "reason" to why) },
+            "active" to activeName(), "inUse" to inUse(), "bytes" to r.bytes,
+            "labels" to (app.tiles.packs.glyphDir != null || io.github.jasondorjeshort.dystopo.app.AppSettings.server.isNotEmpty()),
+        )
+    }
+
+    /** When the map in [file] was made, where its metadata says it. */
+    private fun mapDateOf(file: File): Long? = runCatching {
+        FileRangeSource(file).use { s -> io.github.jasondorjeshort.dystopo.packs.PackPrecedence.dataMs(PmtilesReader.open(s, mapOf(Compression.GZIP to gunzip)).metadata()) }
+    }.getOrNull()
+
+    /** Why the routing graph [part] is not of the map file and the terrain file with these fingerprints; null: it is. */
+    private fun graphMismatch(part: File, displayName: String, vector: String, dem: String): String? =
+        try {
+            val a = FileRangeSource(part).use { src -> io.github.jasondorjeshort.dystopo.routing.GraphTileFile.open { o, l -> src.read(o, l) } }
+            val shown = io.github.jasondorjeshort.dystopo.packs.DerivedFile.graph(displayName, displayName, part.length(), "0".repeat(64), a.source.fingerprint, a.source.demFingerprint, tileZoom = a.tileZoom)
+            io.github.jasondorjeshort.dystopo.packs.ShippedGraph.mismatch(shown, vector, dem)
+        } catch (e: Exception) {
+            e.message ?: e.javaClass.simpleName
+        }
+
     /**
      * T189: installs an imported routing graph [part] for pack [packName] when it opens as a graph this build reads and its
      * fingerprints are the installed archives'; else deletes it. Returns what happened (`installed`, `file`, `reason`).
@@ -422,13 +486,7 @@ class PackManager private constructor(private val app: DystopoApp) {
     private fun installImportedGraph(packName: String, part: File, displayName: String): Map<String, Any?> {
         val pack = catalog().firstOrNull { it.name == packName }
         val vector = pack?.vector ?: return linkedMapOf<String, Any?>("installed" to false, "file" to displayName, "reason" to "the map has no vector archive").also { part.delete() }
-        val why = try {
-            val a = FileRangeSource(part).use { src -> io.github.jasondorjeshort.dystopo.routing.GraphTileFile.open { o, l -> src.read(o, l) } }
-            val shown = io.github.jasondorjeshort.dystopo.packs.DerivedFile.graph(displayName, displayName, part.length(), "0".repeat(64), a.source.fingerprint, a.source.demFingerprint, tileZoom = a.tileZoom)
-            io.github.jasondorjeshort.dystopo.packs.ShippedGraph.mismatch(shown, PackDownloader.fingerprint(vector), pack.dem?.let { PackDownloader.fingerprint(it) }.orEmpty())
-        } catch (e: Exception) {
-            e.message ?: e.javaClass.simpleName
-        }
+        val why = graphMismatch(part, displayName, PackDownloader.fingerprint(vector), pack.dem?.let { PackDownloader.fingerprint(it) }.orEmpty())
         if (why != null) {
             part.delete()
             Log.i(TAG, "imported graph $displayName left out: $why")
@@ -445,7 +503,7 @@ class PackManager private constructor(private val app: DystopoApp) {
         return linkedMapOf("installed" to true, "file" to target.name, "bytes" to target.length())
     }
 
-    private class Picked(val displayName: String, val part: File, val role: io.github.jasondorjeshort.dystopo.packs.PackRole, val packName: String?, val info: PackArchiveInfo) {
+    private class Picked(val displayName: String, val part: File, val role: io.github.jasondorjeshort.dystopo.packs.PackRole, val packName: String?, val info: PackArchiveInfo, val modified: Long?) {
         fun json() = linkedMapOf("file" to displayName, "tileType" to info.tileType, "minZoom" to info.minZoom, "maxZoom" to info.maxZoom, "bytes" to info.bytes)
     }
 

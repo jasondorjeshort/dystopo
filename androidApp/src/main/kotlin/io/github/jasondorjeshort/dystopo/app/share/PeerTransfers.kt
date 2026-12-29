@@ -17,9 +17,11 @@ import io.github.jasondorjeshort.dystopo.app.areas.countBytes
 import io.github.jasondorjeshort.dystopo.app.areas.isWhole
 import io.github.jasondorjeshort.dystopo.app.areas.keptAsk
 import io.github.jasondorjeshort.dystopo.app.areas.recordFor
+import io.github.jasondorjeshort.dystopo.app.areas.replacesFile
 import io.github.jasondorjeshort.dystopo.app.blocks.BlockGather
 import io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
+import io.github.jasondorjeshort.dystopo.app.packs.MapFiles
 import io.github.jasondorjeshort.dystopo.app.routing.AreaRouting
 import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.BlockClock
@@ -47,6 +49,8 @@ object PeerTransfers {
     /** The area's own line when a transfer ended before all of it was here. */
     internal const val NOT_FINISHED = "Not finished: the other phone stopped sending. Get it again on the Share screen, or tap Continue for the rest from your map source."
     internal const val NOT_ALL = "The other phone did not have all of it. Tap Continue for the rest from your map source."
+
+    internal const val REPLACING = "This area is still replacing a map from your file. Let that finish, then tap Get."
 
     class Job internal constructor(/** [PeerSources.Peer.id]: the phone keeps it where the network gives it another address. */ val phone: String, val token: String, val number: Int) {
         /** Where the phone was last. */
@@ -137,7 +141,7 @@ object PeerTransfers {
             j.addr = p.addr
             val code = PeerSources.codeFor(j.addr) ?: throw ShareClient.WrongCodeException(PeerSources.CODE_CHANGED)
             PeerSources.request(j.addr, code, "GET", path).let { PeerReply(it.status, it.contentType, it.body) }
-        }, host, cancelled = { j.cancel })
+        }, host, cancelled = { j.cancel || j.area?.let(::isReplacing) == true })
         j.intake = intake
         val end = try {
             intake.run(j.token)
@@ -165,10 +169,17 @@ object PeerTransfers {
         Log.i(TAG, "a map area from ${j.addr}: ${j.state}, ${end.reason}${end.why?.let { ": $it" } ?: ""}, ${intake.written} blocks written, ${intake.held} here before, ${intake.bad} refused, ${intake.missing} missing")
     }
 
+    /**
+     * T585: whether the area [id] takes the place of an opened file's ("Update from ..."). The user agreed to lose the file for the source's map, so that
+     * area is filled from there alone: no transfer into it begins, and one under way ends.
+     */
+    private fun isReplacing(id: String) = replacesFile(id, MapFiles.files.all())
+
     /** As the loop ends an area ([AreaLoop]). */
     private fun over(j: Job, end: PeerIntake.End) {
         val id = end.place?.id ?: return
         service.cells.flush(sync = true)
+        if (isReplacing(id)) return AreaLoop.wake("an area from another phone", Reconciler.Waker.OTHER) // the loop has it
         val r = Areas.get(id) ?: return
         val manifest = AreaDownload.localManifest(r.area, r.source).copy(id = id)
         Areas.saveManifest(ownSource()?.serverKey?.let { r.versions[it] }?.let { manifest.copy(versions = it) } ?: manifest)
@@ -193,6 +204,7 @@ object PeerTransfers {
                 old?.pack != null -> throw PeerRefused("This area is on this phone already, in its map file.")
                 old != null && (old.raise != null || AreaLoop.at == old.id) -> throw PeerRefused("This phone is downloading this area itself now. Let that finish, then tap Get.")
             }
+            if (old != null && isReplacing(old.id)) throw PeerRefused(REPLACING)
             val f = ownSource()
             val key = f?.serverKey
             val current = key?.let { f.currentVersions()[it] }.orEmpty()
@@ -226,7 +238,7 @@ object PeerTransfers {
 
         override fun lists(): PeerIntake.Lists {
             val now = Areas.wantedBlocks.now()
-            return PeerIntake.Lists(now.most, now.generation) { id -> Areas.get(id)?.let { r -> keptAsk(r)?.let { Blocks.wanted(listOf(it), Blocks.ELEVATION_TOP) } } }
+            return PeerIntake.Lists(now.most, now.generation, { MapFiles.files.isGivenUp(it) }) { id -> MapFiles.blocksOf(id) ?: Areas.get(id)?.let { r -> keptAsk(r)?.let { Blocks.wanted(listOf(it), Blocks.ELEVATION_TOP) } } }
         }
 
         override fun offer(layer: BlockLayer): SourceOffer? {

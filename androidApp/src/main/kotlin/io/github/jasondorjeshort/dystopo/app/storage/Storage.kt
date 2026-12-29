@@ -181,6 +181,8 @@ object Storage {
         val packsWalk = walkAll(dirs.getValue(PACKS))
         val pieces = io.github.jasondorjeshort.dystopo.app.routing.RoutePieces.store // T578a
         val searchShards = io.github.jasondorjeshort.dystopo.app.search.PlaceSearch.bytes() // T580: in the maps' row too, as the indexes beside the maps were
+        val ofFiles = io.github.jasondorjeshort.dystopo.app.packs.MapFiles.blockBytes()
+        val imports = walk(java.io.File(app.noBackupFilesDir, io.github.jasondorjeshort.dystopo.app.packs.FileAreas.DIR)).apparentBytes // T585: the copies of opened files
         val sourcesWalk = walkAll(dirs.getValue(SOURCES))
         fun dirsJson(k: String) = dirs.getValue(k).map { d ->
             val m = linkedMapOf<String, Any?>("path" to d.path)
@@ -195,7 +197,8 @@ object Storage {
         val stores = linkedMapOf<String, Map<String, Any?>>(
             PACKS to linkedMapOf(
                 // T578a: and the routing pieces, which the maps' and areas' graph files became (they lay in these folders before)
-                "label" to STORE_OUTSIDE, "bytes" to packsWalk.apparentBytes + pieces.bytes() + searchShards, "budgetMb" to null, "clearable" to false,
+                "label" to STORE_OUTSIDE, "bytes" to packsWalk.apparentBytes + pieces.bytes() + searchShards + ofFiles + imports, "importsBytes" to ofFiles + imports, // T585
+                 "budgetMb" to null, "clearable" to false,
                 "count" to packList.size, "routingPieces" to linkedMapOf("bytes" to pieces.bytes(), "files" to pieces.count()), "searchShardsBytes" to searchShards,
                 "packs" to packList.map { p -> mapOf("name" to p.info.name, "bytes" to p.files.files.sumOf { it.length() }) },
                 "dirs" to dirsJson(PACKS),
@@ -210,8 +213,8 @@ object Storage {
                 "location" to online.moveJson()?.get("location"), "moveState" to online.moveJson()?.get("moveState"), // T267
             ) + budgetFields(CacheKind.ONLINE, onlineFetchedBytes),
             PINNED to linkedMapOf(
-                "label" to STORE_IN_BUDGET, "bytes" to pinned + world + blocks.saved + blocks.staged, "entries" to online.pinnedSize, "worldOverviewBytes" to world,
-                "blocksBytes" to blocks.saved, "stagedBytes" to blocks.staged, // T572a: what stopped downloads left, not shown as saved
+                "label" to STORE_IN_BUDGET, "bytes" to pinned + world + blocks.saved - ofFiles + blocks.staged, "entries" to online.pinnedSize, "worldOverviewBytes" to world,
+                "blocksBytes" to blocks.saved - ofFiles, "stagedBytes" to blocks.staged, // T572a: what stopped downloads left, not shown as saved
                 "budgetMb" to AppSettings.pinnedCacheMb, // T421: the overview counts (ADR 0075)
                 "setting" to "pinnedCacheMb", "clearable" to false, "areas" to areas.count { it.pinned && it.pack == null },
                 "holds" to if (onlineReady) onlineBreakdown(online, pinned = true) else null, // T95

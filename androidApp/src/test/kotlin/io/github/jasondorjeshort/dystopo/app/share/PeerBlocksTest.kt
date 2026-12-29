@@ -15,6 +15,7 @@ import io.github.jasondorjeshort.dystopo.areas.BlockKey
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
 import io.github.jasondorjeshort.dystopo.areas.BlockMeta
 import io.github.jasondorjeshort.dystopo.areas.BlockOrigin
+import io.github.jasondorjeshort.dystopo.areas.BlockSet
 import io.github.jasondorjeshort.dystopo.areas.BlockTile
 import io.github.jasondorjeshort.dystopo.areas.BlockTiles
 import io.github.jasondorjeshort.dystopo.areas.BlockVersion
@@ -100,6 +101,10 @@ class PeerBlocksTest {
     private inner class Phone(val store: BlockStore = store(), val key: String? = "other", val version: String = "v2") : PeerIntake.Host {
         var record: Areas.Record? = null
         var refuse: String? = null
+
+        /** Opened files' areas, and those of them that an area of the source takes the place of. */
+        var files = emptySet<String>()
+        var updating = emptySet<String>()
         var ticks = 0L
         var cancelled = false
         var path: (String) -> Unit = {}
@@ -114,7 +119,7 @@ class PeerBlocksTest {
         }
 
         override fun lists() = (record?.let { listOf(AreaAsk.of(it.area)) } ?: emptyList()).let { a ->
-            PeerIntake.Lists(Blocks.wanted(a, Blocks.ELEVATION_TOP), 1) { id -> if (id == record?.id) Blocks.wanted(a, Blocks.ELEVATION_TOP) else null }
+            PeerIntake.Lists(Blocks.wanted(a, Blocks.ELEVATION_TOP), 1, { it.owner in updating }) { id -> if (id in files) BlockSet.EMPTY else if (id == record?.id) Blocks.wanted(a, Blocks.ELEVATION_TOP) else null }
         }
 
         override fun offer(layer: BlockLayer) = key?.let { SourceOffer("$it/${layer.route}", BlockVersion(version)) }
@@ -341,6 +346,75 @@ class PeerBlocksTest {
         b.intake { p -> if ("/osm/${key.first.z}/${key.first.x}/${key.first.y}?" in p) asked = true; answer(shelf, p) }.run(shelf.token(area.id))
         assertFalse(asked, "a block that is newer here is not even asked for")
         assertEquals("other/osm@v2", b.store.copies(key.first).single().copyName)
+    }
+
+    /** Every block of the area as an opened file brought it: newer than any that comes, or [old]. */
+    private fun ofFile(s: BlockStore, owner: String, old: Boolean = false) {
+        for ((k, depth) in Blocks.wanted(listOf(keptAsk(record())!!), Blocks.ELEVATION_TOP).walk()) {
+            val c = content(k, depth, fetchedAt = if (old) 1_701_000_000_000 else 1_799_000_000_000)
+            s.commit(BlockContent(k, BlockMeta.of("f00d$owner", BlockVersion(null, if (old) 1_700_000_000_000 else 1_798_000_000_000), BlockOrigin.FILE, owner, emptyMap()), c.fetchedAtMs, c.tiles, c.rank.takeIf { k.layer == BlockLayer.ELEVATION }), emptyList()) { true }
+        }
+    }
+
+    /** T585: an area from another phone over an opened file's: nothing of the file goes, whether another takes its place or not. */
+    @Test
+    fun whatAnOpenedFileBroughtOutlivesATransfer() {
+        for (key in listOf(null, "other", server)) for (updating in listOf(false, true)) for (old in listOf(false, true)) {
+            val what = "source $key, updating $updating, old $old"
+            val shelf = shelf()
+            val b = Phone(key = key)
+            ofFile(b.store, "file-area", old)
+            val before = b.store.all().map { it.id }.toSet()
+            b.files = setOf("file-area")
+            if (updating) b.updating = b.files
+            val i = b.intake { answer(shelf, it) }
+            val end = i.run(shelf.token(area.id))
+            assertEquals(PeerIntake.Reason.DONE to true, end.reason to end.whole, what)
+            val now = b.store.all()
+            assertTrue(now.map { it.id }.containsAll(before), what)
+            assertTrue(now.filter { it.id !in before }.all { it.meta.origin == BlockOrigin.PEER && it.meta.owner == area.id }, "$what: what came is the new area's")
+            // The file's blocks do not stand in for the area's where they are to go, nor where no source could bring others.
+            if (updating || old || key != server) for ((k, depth) in b.ask().walk()) assertTrue(b.store.copies(k).any { it.meta.origin == BlockOrigin.PEER && it.copy.completeTo(depth) }, "$what: $k")
+        }
+    }
+
+    /** T585: where the other phone lacks some and only a file has them here. */
+    @Test
+    fun aFileFillsTheRestOnlyWhereASourceCouldToo() {
+        for ((key, updating, whole) in listOf(Triple("other", false, true), Triple("other", true, false), Triple(null, false, false))) {
+            val some = shelf(had = { it.layer == BlockLayer.MAP })
+            val b = Phone(key = key)
+            ofFile(b.store, "file-area")
+            b.files = setOf("file-area")
+            if (updating) b.updating = b.files
+            assertEquals(whole, b.intake { answer(some, it) }.run(some.token(area.id)).whole, "source $key, updating $updating")
+        }
+    }
+
+    /** T585: a file's area has a record that names the file, which stays here; what goes soon is not offered as part of another area. */
+    @Test
+    fun anOpenedFilesAreaIsNotOffered() {
+        val s = store()
+        ofFile(s, "file-area")
+        val file = record().copy(id = "file-area", pack = "Paradise (file)")
+        assertTrue(io.github.jasondorjeshort.dystopo.app.packs.FileAreas.isMount(file.pack))
+        val shelf = PeerShelf({ s }, { listOf(file) })
+        assertEquals(emptyList(), shelf.rows())
+        assertNull(shelf.blocks(shelf.token(file.id)))
+        assertEquals(1, PeerShelf({ s }, { listOf(file, record()) }).rows().size, "a downloaded area over the same ground")
+        assertEquals(0, PeerShelf({ s }, { listOf(file, record()) }, givenUp = { it.owner == "file-area" }).rows().size)
+    }
+
+    /** T585: an area in a file's place is filled from the source alone. This needs the app, so the source says that it is asked first. */
+    @Test
+    fun anAreaThatReplacesAFileTakesNothingFromAPhone() {
+        val text = File("src/main/kotlin/io/github/jasondorjeshort/dystopo/app/share/PeerTransfers.kt").readText()
+        val begin = text.substringAfter("override fun begin(")
+        val asks = begin.indexOf("if (old != null && isReplacing(old.id)) throw PeerRefused(REPLACING)")
+        assertTrue(asks in 0 until minOf(begin.indexOf("Areas.put("), begin.indexOf("Areas.update(")))
+        val over = text.substringAfter("private fun over(")
+        assertTrue(over.indexOf("if (isReplacing(id)) return") in 0 until over.indexOf("Areas.update("))
+        assertTrue("j.cancel || j.area?.let(::isReplacing) == true" in text)
     }
 
     @Test

@@ -12,6 +12,7 @@ import io.github.jasondorjeshort.dystopo.app.areas.Areas
 import io.github.jasondorjeshort.dystopo.app.gunzip
 import io.github.jasondorjeshort.dystopo.app.online.HeapGuard
 import io.github.jasondorjeshort.dystopo.app.online.settled
+import io.github.jasondorjeshort.dystopo.app.packs.FileAreas
 import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.gpx.Gpx
 import io.github.jasondorjeshort.dystopo.gpx.GpxDocument
@@ -29,7 +30,6 @@ import io.github.jasondorjeshort.dystopo.routing.RemoteRouter
 import io.github.jasondorjeshort.dystopo.routing.GraphTileArchive
 import io.github.jasondorjeshort.dystopo.routing.MetGaps
 import io.github.jasondorjeshort.dystopo.routing.PartitionedGraphBuild
-import io.github.jasondorjeshort.dystopo.pmtiles.TileIds
 import io.github.jasondorjeshort.dystopo.routing.GraphTileCache
 import io.github.jasondorjeshort.dystopo.routing.GraphBuildSize
 import io.github.jasondorjeshort.dystopo.routing.GraphTileFile
@@ -159,7 +159,7 @@ object RoutePlanner {
 
         val finished = CountDownLatch(1)
 
-        fun matches(name: String?, f: File?) = name == pack && f != null && f.path == vector.path && f.length() == vectorBytes && f.lastModified() == vectorMtime
+        fun matches(r: PackSet.Region) = r.name == pack && r.osm.let { it != null && it.file.path == vector.path && it.bytes == vectorBytes && it.modifiedMs == vectorMtime } // T585: by the pack, whose file may be gone
 
         /** True when the pack's box comes within [m] metres of the box around [points]. */
         fun near(points: List<Pair<Double, Double>>, m: Double): Boolean {
@@ -320,13 +320,13 @@ object RoutePlanner {
         val retry = cur?.status == "refused" && SystemClock.elapsedRealtime() - cur.refusedAt >= REFUSED_RETRY_MS
         // T578a: looked up again when a tile somewhere changed or a piece was found damaged; one that is current costs no build
         val moved = RoutePieces.again(cur?.status, cur?.seen, RoutePieces.seen(DystopoApp.instance), cur?.failure)
-        if (cur != null && !cur.stopped && cur.matches(region.name, vector) && !retry && !moved && (!rebuild || cur.busy)) return cur // T578a: one told to stop (switched off, now on again) is not waited for
+        if (cur != null && !cur.stopped && cur.matches(region) && !retry && !moved && (!rebuild || cur.busy)) return cur // T578a: one told to stop (switched off, now on again) is not waited for
         val before = cur?.net
         cur?.let { stop(it); close(it) } // T559: a build of the archive that was here before stops
         val dir = vector.absoluteFile.parentFile
         val h = region.osm.header
         val state = State(
-            region.name, vector, region.dem?.file, File(dir, RoutingGraph.fileNameFor(vector.name)), vector.length(), vector.lastModified(),
+            region.name, vector, region.dem?.file, File(dir, RoutingGraph.fileNameFor(vector.name)), region.osm.bytes, region.osm.modifiedMs,
             doubleArrayOf(h.minLon, h.minLat, h.maxLon, h.maxLat), stampOf(region), titleOf(region.name),
         )
         if (moved && !rebuild && cur?.seen?.damaged == RoutePieces.seen(DystopoApp.instance).damaged) state.before = before
@@ -396,7 +396,7 @@ object RoutePlanner {
 
     /** T559: the packs in use whose graph is owed now ([GraphBuilds.packOwes]), the primary first. */
     fun owed(app: DystopoApp): List<GraphBuilds.Owing> = runCatching { regions(app) }.getOrDefault(emptyList()).filter { zoomOf(it) >= PartitionedGraphBuild.ZOOM }.mapNotNull { r ->
-        val now = { states[r.osm!!.file.path]?.takeIf { it.matches(r.name, r.osm.file) } }
+        val now = { states[r.osm!!.file.path]?.takeIf { it.matches(r) } }
         val s = now()
         val held = readMark(graphFile(r.osm!!.file))?.let { it.stamp == stampOf(r) && it.word != AreaRouting.BuildMark.BUILT } == true
         GraphBuilds.packOwes(fileState(r), s?.status, s?.busy == true, s?.rebuildReason != null, held)
@@ -414,7 +414,7 @@ object RoutePlanner {
         states.values.firstOrNull { it.pack == name && it.busy }?.let { s ->
             synchronized(s) {
                 s.cancelled = true
-                if (s.vector.isFile) writeMark(s.file, s.stamp, AreaRouting.BuildMark.CANCELLED)
+                if (archiveThere(s)) writeMark(s.file, s.stamp, AreaRouting.BuildMark.CANCELLED)
             }
             return true
         }
@@ -428,6 +428,9 @@ object RoutePlanner {
 
     /** T559: whether [s]'s archive is still one of the packs in use (not deleted, not switched off). */
     private fun inUse(s: State): Boolean = runCatching { regions(DystopoApp.instance).any { it.osm!!.file.path == s.vector.path } }.getOrDefault(true)
+
+    /** T585: whether [s]'s archive is there: its file, or the blocks that a file's area was unpacked into. */
+    private fun archiveThere(s: State): Boolean = s.vector.isFile || FileAreas.isMount(s.pack) && inUse(s)
 
     /** T559: ends the build here when the user cancelled it or its pack is no longer in use. */
     private fun stopPoint(s: State) {
@@ -558,10 +561,7 @@ object RoutePlanner {
             Log.i(TAG, "routes for ${s.pack}: its tiles end at z$z, no block to route on" + if (old != null) "; the graph from before the pieces answers" else "")
             return RoutePieces.Looked(z, emptyList(), old, emptyList(), SystemClock.elapsedRealtime() - t0).also { s.lookMs = it.ms }
         }
-        val squares = FileRangeSource(s.vector).use { src ->
-            val ids = TileIds.zoomStart(z) until TileIds.zoomStart(z + 1)
-            RoutePieces.squares(z, PmtilesReader.open(src, mapOf(Compression.GZIP to gunzip)).tileEntries().flatMap { e -> (maxOf(e.tileId, ids.first)..minOf(e.tileId + e.runLength - 1, ids.last)).asSequence() })
-        }
+        val squares = RoutePieces.squares(z, region.osm!!.ids(z).asSequence())
         s.total = squares.size
         val old = if (rebuild) null else oldGraph(app, region)
         val lacking = if (rebuild) squares else RoutePieces.lacking(app, squares)
@@ -615,7 +615,7 @@ object RoutePlanner {
             checkpoint(s)
             // T189: a graph shipped with the pack (downloading with it, or offered by the server for these archives) is waited for
             // and taken over instead of a build; none, a mismatch or a stall falls back to building (ADR 0049).
-            if (!rebuild && old == null && !built && RouteSession.shippedGraphs.awaitShipped(s.pack, s.vector, s.dem) { p -> stopPoint(s); s.status = "downloading"; s.download = p }) {
+            if (!rebuild && old == null && !built && !FileAreas.isMount(s.pack) && RouteSession.shippedGraphs.awaitShipped(s.pack, s.vector, s.dem) { p -> stopPoint(s); s.status = "downloading"; s.download = p }) {
                 old = oldGraph(app, regionOf(app, s))
                 if (old == null) s.rebuildReason = "the shipped graph did not match the archives"
                 answer()
@@ -641,7 +641,7 @@ object RoutePlanner {
             throw RoutePieces.Broken(out, faults.keys, squares.size)
         }
         synchronized(s) {
-            if (!keepsBuild(s.cancelled, inUse(s), s.vector.isFile)) { if (!s.cancelled) s.stopped = true; throw Cancelled() }
+            if (!keepsBuild(s.cancelled, inUse(s), archiveThere(s))) { if (!s.cancelled) s.stopped = true; throw Cancelled() }
             writeMark(s.file, s.stamp, AreaRouting.BuildMark.BUILT)
         }
         s.done = squares.size
@@ -1104,7 +1104,7 @@ object RoutePlanner {
         // T432: with no pack, the areas kept as tiles route (their graphs, end discs and the last route's layers).
         if (regions.isEmpty()) return linkedMapOf("status" to "no-pack", "packs" to emptyList<Any>(), "tileCache" to tileCache.json(), "lastRoute" to lastRoute, "areaRouting" to AreaRouting.json(), "guardNow" to guardJson(app), "longRoutes" to LongRoutes.json(), "settleLimit" to lastSettleLimit, "planSteps" to planSteps) // T448; T472; T578c
         val each = regions.map { r ->
-            states[r.osm!!.file.path]?.takeIf { it.matches(r.name, r.osm.file) }?.json() ?: run {
+            states[r.osm!!.file.path]?.takeIf { it.matches(r) }?.json() ?: run {
                 val f = File(r.osm.file.absoluteFile.parentFile, RoutingGraph.fileNameFor(r.osm.file.name))
                 linkedMapOf("pack" to r.name, "status" to "idle", "file" to f.path, "bytes" to f.takeIf { it.isFile }?.length(), "decoder" to TileService.decoderName) + sourceJson(r.name, f) // T57; T189
             }

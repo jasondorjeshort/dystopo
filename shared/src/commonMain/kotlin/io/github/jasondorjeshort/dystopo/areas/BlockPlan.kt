@@ -102,9 +102,9 @@ object FileArea {
  * that a refresh loses no level.
  *
  * [builtMs] is the app's build ([BlockClock]). What was fetched at [sinceMs] or later (a tap's time, an opening's) is not fetched
- * again for a newer version: a source that changes in the middle of a run costs each block one fetch. [givenUp] names the datasets the
- * user gave up for a block ("Update from ..."): their copies are not looked at, so the block reads as missing, and go in the commit of
- * the one that takes their place; what the source cannot give keeps them.
+ * again for a newer version: a source that changes in the middle of a run costs each block one fetch. [givenUp] says of a copy whether the
+ * user gave it up ("Update from ..."), by its owner where a file brought it: two areas may share a file, and only one of them is
+ * updated. Such copies are not looked at, so the block reads as missing, and go in the commit of the one that takes their place; what the source cannot give keeps them.
  */
 class BlockPlan(
     val wanted: BlockSet?,
@@ -117,7 +117,7 @@ class BlockPlan(
     val asked: BlockSet? = wanted,
     val builtMs: Long = 0L,
     val sinceMs: Long? = null,
-    val givenUp: (BlockKey) -> Set<String> = { emptySet() },
+    val givenUp: (BlockCopy) -> Boolean = { false },
 ) {
     private val clock = BlockClock(nowMs, builtMs)
 
@@ -160,9 +160,11 @@ class BlockPlan(
         val offer = offer(key)
         val all = copies(key)
         val to = if (offer == null) depth else depthOf(key, depth, offer.dataset, all)
-        val out = givenUp(key) - offer?.dataset.orEmpty()
-        return BlockNeed(key, to, stateOf(key, to, offer, all.filter { it.dataset !in out }.map(clock::of)))
+        return BlockNeed(key, to, stateOf(key, to, offer, all.filterNot { goes(it, offer?.dataset) }.map(clock::of)))
     }
+
+    /** Whether [copy] was given up for one of [dataset], which is never given up for itself. */
+    private fun goes(copy: BlockCopy, dataset: String?) = copy.dataset != dataset && givenUp(copy)
 
     private fun stateOf(key: BlockKey, to: Int, offer: SourceOffer?, held: List<BlockCopy>): BlockState {
         // A mounted map is the user's own choice for its ground, whatever it is worth and whether its tiles are marked or not.
@@ -252,7 +254,7 @@ class BlockPlan(
      * What to do with [arrived], just fetched, unpacked or received (not among [copies] yet). It is written when it would be
      * the pick, or when it is itself protected; then the copies that lose to it and are not protected go. What a file brings is
      * always written, wanted or not, whole or not (ADR 0089 items 7 and 8: no commit drops it). [replacing] are the ids of copies the
-     * user agreed to lose, with those of the datasets [givenUp]: they do not compete and go once this is written.
+     * user agreed to lose, as those [givenUp] are: they do not compete and go once this is written.
      *
      * T573a: complete enough is what is [asked]; what it has beyond that is kept as far as it is [wanted].
      */
@@ -265,8 +267,7 @@ class BlockPlan(
         val had = arrived.depth
         if (!file && depth != null && (had == null || had < depthOf(key, minOf(asked?.depth(key) ?: depth, depth), arrived.dataset, all))) return CommitAct.Incomplete
         val kept = clock.of(if (file || had == null || depth == null) arrived else arrived.copy(depth = minOf(had, depth)))
-        val out = givenUp(key) - arrived.dataset
-        val (replaced, rivals) = all.map(clock::of).partition { it.id in replacing || it.dataset in out }
+        val (replaced, rivals) = all.map(clock::of).partition { it.id in replacing || goes(it, arrived.dataset) }
         val wins = wins(key, kept, rivals, depth)
         if (!wins && !file && !isProtected(key, kept)) {
             return CommitAct.Worse(offer(key)?.takeIf { it.dataset == arrived.dataset }?.let { WorseNote(it.dataset, it.version, nowMs) })

@@ -31,13 +31,15 @@ class BlockPlanTest {
         var built = 0L
         var since: Long? = null
         var givenUp = emptySet<String>()
+        var updating: String? = null
+        fun gaveUp(c: BlockCopy) = c.dataset in givenUp || c.owner != null && c.owner == updating
         private var n = 0
 
         fun wantedNow() = RandomAreas.wanted(areas.values.toList())
         fun plan(wanted: BlockSet? = if (readable) wantedNow() else null) = BlockPlan(
             wanted, generation, now, { held[it].orEmpty() }, { SourceOffer(source, version, knownRank) }, { notes[it] },
             { id -> areas[id]?.let { RandomAreas.wanted(listOf(it)) } },
-            asked = askedNow.let { if (it == null) wanted else it() }, builtMs = built, sinceMs = since, givenUp = { givenUp },
+            asked = askedNow.let { if (it == null) wanted else it() }, builtMs = built, sinceMs = since, givenUp = ::gaveUp,
         )
 
         fun arrived(key: BlockKey, depth: Int) = BlockCopy("b${n++}", source, depth, gives(key), version, now)
@@ -58,7 +60,7 @@ class BlockPlanTest {
             when (act) {
                 is CommitAct.Commit -> {
                     val freed = act.frees.map { it.id }.toSet()
-                    for (c in act.frees) assertTrue(c.id in replacing || c.dataset in givenUp || !plan.isProtected(key, c), "$c is protected")
+                    for (c in act.frees) assertTrue(c.id in replacing || gaveUp(c) || !plan.isProtected(key, c), "$c is protected")
                     held[key] = held[key].orEmpty().filter { it.id !in freed } + copy.copy(depth = act.depth ?: copy.depth)
                 }
                 is CommitAct.Worse -> act.note?.let { notes[key] = it }
@@ -600,6 +602,22 @@ class BlockPlanTest {
         // The source's own blocks are never given up for itself.
         p.givenUp = setOf("server")
         assertEquals(BlockState.MET, p.state(k))
+    }
+
+    /** T585: two areas of one file: what one of them gave up is not the other's, though both name the same dataset. */
+    @Test
+    fun aFileThatTwoAreasShareGoesFromTheOneAlone() {
+        for (updated in listOf("x", "y")) {
+            val p = phone()
+            val k = p.block()
+            p.areas = p.areas + ("x" to p.areas.getValue("a")) + ("y" to p.areas.getValue("a")) - updated
+            val both = listOf("x", "y").map { BlockCopy(it, "hash", 13, BlockPick.RANK_OUTDOORS, BlockVersion(), p.now, BlockOrigin.FILE, it) }
+            p.hold(k, both[0], both[1])
+            p.updating = updated
+            assertEquals(BlockState.MISSING, p.state(k))
+            assertEquals(listOf(updated), (p.commit(p.plan(), k, p.arrived(k, 14)) as CommitAct.Commit).frees.map { it.id })
+            assertEquals(setOf("server", "hash"), p.held.getValue(k).map { it.dataset }.toSet())
+        }
     }
 
     /** Invariant 5 again, for the copies that a release must treat apart: protected, deeper than it names, written since it was. */

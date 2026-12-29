@@ -6,6 +6,8 @@ import io.github.jasondorjeshort.dystopo.app.areas.Areas.Record
 import io.github.jasondorjeshort.dystopo.app.areas.Areas.Removal
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
 import io.github.jasondorjeshort.dystopo.app.online.TileCache
+import io.github.jasondorjeshort.dystopo.app.packs.FileAreas
+import io.github.jasondorjeshort.dystopo.app.packs.MapFiles
 import io.github.jasondorjeshort.dystopo.app.packs.PackManager
 import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
@@ -75,12 +77,17 @@ fun Areas.remove(id: String, chunkDelayMs: Long = 0, ended: Set<String>? = null)
     var letGo: ReleaseLog.Entry? = null
     var kept = false
     try {
-        val entry = letGo(if (ended == null) ReleaseLog.Kind.REMOVE else ReleaseLog.Kind.TRIP, r.id) { all ->
+        fun act(files: io.github.jasondorjeshort.dystopo.areas.BlockSet?) = letGo(if (ended == null) ReleaseLog.Kind.REMOVE else ReleaseLog.Kind.TRIP, r.id, owner = r.id.takeIf { files != null }, files = files) { all ->
             val left = if (ended == null) all.filter { it.id != r.id } else withoutTrips(all, r.id, ended)
             kept = left.any { it.id == r.id }
             if (!kept) removals = removals + Removal(r, t0) // before the record leaves [list], so the row never blinks
             left
         }
+        // T585: a file's area goes with all that its files brought, and their copies.
+        val entry = if (FileAreas.isMount(r.pack)) {
+            MapFiles.files.get(r.id)?.let { mapGoes(it.box) }
+            MapFiles.files.remove(r.id) { blocks -> act(blocks).let { it to (it != null) } }
+        } else act(null)
         letGo = entry
         if (kept) return linkedMapOf("kept" to r.id, "ended" to ended?.toList(), "ms" to System.currentTimeMillis() - t0)
         AreaLoop.removed(r.id) // T573a: its download ends, and its tap goes with it
@@ -124,6 +131,7 @@ fun Areas.remove(id: String, chunkDelayMs: Long = 0, ended: Set<String>? = null)
         if (r.pack == null && r.area.osmZooms()?.contains(io.github.jasondorjeshort.dystopo.routing.RoadsLayer.ZOOM) == true) {
             runCatching { io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.Roads.changed(app) }
         }
+        MapFiles.files.all().firstOrNull { it.updating == r.id }?.let { MapFiles.wake() } // T585: it took a file's place
         runCatching { RoadsRows.afterAreaRemoved(r) } // T434: a row its tap brought, not yet on the phone, goes with the last area
         return linkedMapOf("removed" to r.id, "tilesDeleted" to tilesDeleted + unheld + blockTiles, "blockTiles" to blockTiles, "pack" to pack, "ms" to System.currentTimeMillis() - t0)
     } finally {

@@ -13,6 +13,7 @@ import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.BlockClock
 import io.github.jasondorjeshort.dystopo.areas.BlockContent
+import io.github.jasondorjeshort.dystopo.areas.BlockCopy
 import io.github.jasondorjeshort.dystopo.areas.BlockFile
 import io.github.jasondorjeshort.dystopo.areas.BlockKey
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
@@ -162,13 +163,15 @@ internal class PeerListing(val sources: List<Source>, val items: List<Item>) {
 
 /**
  * T586, the sharing side: the finished areas of this phone as [PeerBlocks] has it. An area is shared as far as its blocks are here; one that lies in a
- * mounted map's file alone, peak names and the roads for long routes are not. Of a block goes what the area asks for and no deeper level, under a
+ * mounted map's file alone, an opened file's own area (its record names the file, which stays here), peak names and the roads for long routes are not. Of a block goes what the area asks for and no deeper level, under a
  * record made for the way: neither the source's address nor whose area it was.
  */
 internal class PeerShelf(
     private val store: () -> BlockStore,
     private val records: () -> List<Areas.Record>,
     private val salt: String = PeerBlocks.hash(ShareGate.randomBytes(16).joinToString(",")),
+    /** A copy that goes soon, its file's area being updated from the source: not offered. */
+    private val givenUp: (BlockCopy) -> Boolean = { false },
 ) {
     /** One block to send: [held] down to [depth]. */
     private class Piece(val item: PeerListing.Item, val held: BlockStore.Held)
@@ -207,7 +210,7 @@ internal class PeerShelf(
         val pieces = LinkedHashMap<BlockKey, Piece>()
         var whole = true
         for ((key, depth) in Blocks.wanted(listOf(ask), Blocks.ELEVATION_TOP).walk()) {
-            val held = s.copies(key).filter { it.meta.origin != BlockOrigin.PACK && it.meta.origin != BlockOrigin.UNKNOWN }
+            val held = s.copies(key).filter { it.meta.origin != BlockOrigin.PACK && it.meta.origin != BlockOrigin.UNKNOWN && !givenUp(it.copy) }
             val pick = BlockPick.pick(held.map { it.copy }, depth)?.copy?.takeIf { it.completeTo(depth) }
             val h = pick?.let { p -> held.firstOrNull { it.id == p.id } }
             if (h == null) {
