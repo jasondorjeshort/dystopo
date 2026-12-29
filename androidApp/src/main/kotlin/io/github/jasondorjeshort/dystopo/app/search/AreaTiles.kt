@@ -30,6 +30,15 @@ object AreaTiles {
     /** The areas kept as tiles (finished, no pack, readable): [Areas.lookupHoldings]' `Kind.AREA` set, as records. T573b: and those not finished that have a block whole ([whole]). */
     fun areas(): List<Areas.Record> = Areas.all().filter { isMap(it) && (keptAsTiles(it) || it.pack == null && it.opaque == null && whole.of(it).squares.isNotEmpty()) }
 
+    /**
+     * T620: [areas] for who cannot wait for a count: an unfinished one by its last count, and one that was never counted when [uncounted] (what a place in
+     * it has is told by [holds]).
+     */
+    fun counted(uncounted: Boolean = true): List<Areas.Record> = tiled().filter { keptAsTiles(it) || (whole.known(it)?.squares?.isNotEmpty() ?: uncounted) }
+
+    /** T620: every area of tiles, finished or not: for who asks of a place in it next ([holds]). */
+    fun tiled(): List<Areas.Record> = Areas.all().filter { isMap(it) && (keptAsTiles(it) || isUnfinished(it)) }
+
     /** T618: the finished ones of [areas] alone, whose blocks nobody looks at for it ([WholeBlocks.of] took a minute over an unfinished area of 28,000 blocks). */
     fun finished(): List<Areas.Record> = Areas.all().filter { isMap(it) && keptAsTiles(it) }
 
@@ -50,11 +59,11 @@ object AreaTiles {
     /** T573b: the blocks that an unfinished area has whole: there it counts as a finished one does. */
     val whole: WholeBlocks by lazy {
         val app = io.github.jasondorjeshort.dystopo.app.DystopoApp.instance
-        WholeBlocks({ app.tiles.picks.block(it) }, { app.tiles.picks.generation }, ::unfinished, behind = { Thread(it, "dystopo-whole-blocks").apply { isDaemon = true }.start() })
+        WholeBlocks({ app.tiles.picks.block(it) }, { app.tiles.picks.generation }, ::unfinished, behind = { Thread(it, "dystopo-whole-blocks").apply { isDaemon = true }.start() }, ground = { app.tiles.picks.groundOf(it.x, it.y) })
     }
 
-    /** Whether area [r] has all it asks of the map block [s]: a finished one does. */
-    fun holds(r: Areas.Record, s: io.github.jasondorjeshort.dystopo.app.routing.Square): Boolean = keptAsTiles(r) || s in whole.of(r).squares
+    /** Whether area [r] has all it asks of the map block [s]: a finished one does. T620: looks at that block alone; null on the UI's thread while it is not known. */
+    fun holds(r: Areas.Record, s: io.github.jasondorjeshort.dystopo.app.routing.Square): Boolean? = if (keptAsTiles(r)) true else whole.has(r, s)
 
     /** What of [r]'s tiles is held, for the names of what is made from them: another when they are others. Of an unfinished one its whole blocks. */
     fun heldKey(r: Areas.Record): String = if (keptAsTiles(r)) "${r.tiles}:${r.bytes}:${r.downloadMs}" else "${whole.of(r).name}::"
