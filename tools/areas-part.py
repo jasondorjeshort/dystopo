@@ -5388,9 +5388,12 @@ def percent_problems(run):
         bad.append(f"running: the percent stood still for {still:.0f} s: {run['figures']}")
     if run["countMs"] >= OPENS_SHARE * run["openMs"]:
         bad.append(f"running: counts took {run['countMs']} of {run['openMs']} ms")
-    after = [s for s in run["said"] if s != OPENS_BUILDING]
-    if run["state"] != "done" or not run["held"] or after[-1:] != ["Saved"] or not after[-2:-1] or not after[-2].startswith("Downloading"):
-        bad.append(f"running: ended {run['state']} (counts held: {run['held']}), and the row said {after[-4:]}")
+    # From the first percent on: Downloading, then only Saved and Building. It is saved for a moment before its routes are begun: the run that builds them looks now and then.
+    loads = [s.startswith("Downloading") for s in run["said"]]
+    said = run["said"][loads.index(True):] if any(loads) else []
+    after = said[next((i for i, s in enumerate(said) if not s.startswith("Downloading")), len(said)):]
+    if run["state"] != "done" or not run["held"] or after[-1:] != ["Saved"] or set(after) - {"Saved", OPENS_BUILDING}:
+        bad.append(f"running: ended {run['state']} (counts held: {run['held']}), and after its percents the row said {after}")
     return bad
 
 

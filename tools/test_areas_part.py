@@ -1583,10 +1583,23 @@ class ListOpens(unittest.TestCase):
     def test_a_percent_that_stands_still_or_falls_back(self):
         for run, says in (({"figures": [[2, 0], [9, 4], [16, 9], [23, 15], [30, 14]]}, "fell back"), ({"end": 90}, "stood still for 60 s"), ({"figures": [[2, 0], [9, 4], [24, 9], [29, 15], [30, 40]]}, "stood still for 15 s"),
                           ({"figures": [[30, 40]]}, "said only [40]"), ({"countMs": 6000}, "counts took 6000 of 60000 ms"),
-                          ({"said": ["Downloading: 40%", self.WAIT, "Saved"]}, "the row said"), ({"said": ["Downloading: 40%", self.WAIT]}, "the row said"), ({"state": "partial"}, "ended partial"), ({"held": False}, "counts held: False")):
+                          ({"state": "partial"}, "ended partial"), ({"held": False}, "counts held: False")):
             got = part.opens_problems({**self.good(), "running": {**self.RUN, **run}})
             self.assertEqual(len(got), 1, got)
             self.assertIn(says, got[0])
+
+    def test_what_a_row_says_as_its_download_ends(self):
+        def problems(*said):
+            return part.opens_problems({**self.good(), "running": {**self.RUN, "said": list(said)}})
+        load, last = "Downloading: 94%", "Downloading: 97%"
+        for after in (["Saved"], ["Building", "Saved"], ["Saved", "Building", "Saved"]):
+            self.assertEqual(problems(self.WAIT, "Paused at 0%", "Waiting", load, last, *after), [], after)
+        for after in ([self.WAIT, "Saved"], ["Saved", self.WAIT, "Saved"], ["Updating: 97%", "Saved"], ["Saved", "Updating: 97%", "Saved"], ["Paused at 97%", "Saved"], ["Building", "Paused at 97%", "Saved"],
+                      ["Saved", last, "Saved"], ["Building", last, "Saved"], ["Saved", "Building"], [self.WAIT], []):
+            got = problems(load, last, *after)
+            self.assertEqual(len(got), 1, (after, got))
+            self.assertIn("after its percents the row said", got[0])
+        self.assertEqual(len(problems("Waiting", "Saved")), 1, "it never said that it downloads")
 
 
 class ImportArea(unittest.TestCase):
