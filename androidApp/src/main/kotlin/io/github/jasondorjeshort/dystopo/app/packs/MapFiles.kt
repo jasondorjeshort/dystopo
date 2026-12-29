@@ -10,6 +10,7 @@ import io.github.jasondorjeshort.dystopo.app.areas.AreaPicker
 import io.github.jasondorjeshort.dystopo.app.areas.Areas
 import io.github.jasondorjeshort.dystopo.app.areas.Asks
 import io.github.jasondorjeshort.dystopo.app.areas.ReleaseLog
+import io.github.jasondorjeshort.dystopo.app.areas.WantFiles
 import io.github.jasondorjeshort.dystopo.app.areas.isWhole
 import io.github.jasondorjeshort.dystopo.app.blocks.BlockStore
 import io.github.jasondorjeshort.dystopo.app.blocks.PackMigration
