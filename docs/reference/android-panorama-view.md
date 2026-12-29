@@ -62,7 +62,7 @@ Debug routes: `android-debug-routes.md` (Panorama view). The choices it is built
   "Back to here" (at a chosen point only; at the fix the lens shows no place line, the plot's spoken label still starts
   with it), a picked peak's line with "View from here" and the weak-compass line, beside the upper right buttons while
   280 dp is left there, else under them across the width (a plate that would run into a lower one goes under the upper
-  right buttons when it fits there); at the lower right the zoom buttons, "1x" at Zoom in's left (T500), and "Follow phone" above them (lifted above
+  right buttons when it fits there, else wraps left of the lower right column, T622); at the lower right the zoom buttons, "1x" at Zoom in's left (T500), and "Follow phone" above them (lifted above
   the switch when the switch reaches under them, as on a 360 dp phone at font 2.0); at the lower left the compass
   correction's line and then the flights' credit, in the band beside the switch while each fits there whole, else
   stacked above it; the edge arrow at its edge point, else the nearest place clear of every box (a move along its edge

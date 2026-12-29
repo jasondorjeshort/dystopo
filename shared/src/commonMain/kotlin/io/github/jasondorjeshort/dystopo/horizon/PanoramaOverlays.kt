@@ -18,7 +18,7 @@ import kotlin.math.min
  * - at the **upper left**, under the tape, a column of the place line with "Back to here" (at a chosen point), a picked
  *   peak's line, the weak-compass line and (T497) the camera's line, in that order, as wide as the room beside the upper right buttons, or the
  *   whole width under them when that room is under [MIN_COLUMN_DP]; a plate that would run into a lower overlay goes
- *   under the upper right buttons instead when it fits there;
+ *   under the upper right buttons instead when it fits there, else (T622) wraps to stay left of the lower right column;
  * - at the **lower right**, the zoom buttons ([BUTTON_DP] square, [BUTTON_MARGIN_DP] from the edges and apart) and
  *   "Follow phone" above them, lifted above the switch when the switch reaches under them; T497: the Camera switch under
  *   Follow phone while following, and while the camera is on the zoom buttons leave the column (ADR 0083 items 5 and 6);
@@ -195,12 +195,14 @@ object PanoramaOverlays {
         }
 
         // The upper left column: beside the buttons while there is room, else the whole width under them. A plate that would
-        // run into a lower one goes under the upper right buttons instead, where the lower right column leaves room.
+        // run into a lower one goes under the upper right buttons instead, where the lower right column leaves room; T622:
+        // else it stays and wraps clear of that column (the room beside Layers and the gear reaches over "Follow phone").
         val beside = clusterLeft - g - m
         val (colWidth, colTop) = if (beside >= MIN_COLUMN_DP * i.dp) beside to tapeTop else inner to clusterBottom + g
         var y = colTop
         var yRight = clusterBottom + g
         val rightWidth = w - m - clusterLeft
+        val clearWidth = min(colWidth, lowerRightLeft - g - m)
         for ((item, plate) in listOf(Item.PLACE to i.place, Item.PICKED to i.picked, Item.HINT to i.hint, Item.CAMERA_LINE to i.cameraLine)) { // T497: the camera's line
             if (plate == null) continue
             val s = plate.size(colWidth)
@@ -216,8 +218,11 @@ object PanoramaOverlays {
                 boxes[item] = rb
                 yRight += r.height + g
             } else {
-                boxes[item] = b // no room anywhere: the test of the rule says so
-                y += s.height + g
+                val c = plate.size(max(0.0, clearWidth))
+                val cb = RimBox(m, y, m + min(c.width, clearWidth), y + c.height)
+                val placed = if (clearWidth > 0 && boxes.values.none { it.overlaps(cb) }) cb else b // b: no room anywhere: the test of the rule says so
+                boxes[item] = placed
+                y = placed.bottom + g
             }
         }
 
