@@ -11,6 +11,8 @@ import os
 import re
 import shutil
 import struct
+import urllib.error
+import urllib.request
 import subprocess
 import sys
 import tempfile
@@ -2327,6 +2329,9 @@ with tempfile.TemporaryDirectory() as _d:
     _ap.write_map(os.path.join(_d, "m.pmtiles"), _tiles, {"name": "m"}, "mvt", [-122, 46, -121, 47])
     _made = ui.map_file_tiles(os.path.join(_d, "m.pmtiles"))
     assert _made == {_ap.standin.tile_id(*k): ui.tile_hash(v) for k, v in _tiles.items()} and len(_made) == 3
+    _heads = ui.map_file_head(os.path.join(_d, "m.pmtiles"))
+    assert _heads[1]["name"] == "m"
+    _head = {"header": _heads[0], "metadata": json.dumps(_heads[1]), "attribution": ""}
     assert set(ui.raw_tiles(os.path.join(_d, "m.pmtiles"), {_ap.standin.tile_id(8, 41, 90)}).values()) == {_tiles[8, 41, 90]}
 
 
@@ -2349,15 +2354,35 @@ with _tarfile.open(fileobj=_out, mode="w") as _t:
     _t.addfile(_m, _io.BytesIO(_b))
 _stored = ui.stored_file_tiles(_out.getvalue(), _ap)
 assert _stored == {("a1", "osm"): _made}, _stored
-_note = lambda copy, **k: {"id": "a1", "archives": [{"copy": f"/x/packs/{copy}", "layer": "osm", "gone": True, "stays": None, **k}]}
+_note = lambda copy, **k: {"id": "a1", "box": [-122, 46, -121, 47], "archives": [{"copy": f"/x/packs/{copy}", "layer": "osm", "gone": True, "stays": None, "first": {"start": "s1"},
+                                                                                  "second": {"start": "s2"}, **_head, **k}]}
 _cut = {**_note("cut-outdoors.pmtiles", gone=False, stays="damaged"), "id": "a2"}
-_good = ({"m-outdoors.pmtiles": _made}, [_note("m-outdoors.pmtiles"), _cut], _stored, {"cut-outdoors.pmtiles": 1}, "cut-outdoors.pmtiles")
+_good = ({"m-outdoors.pmtiles": _made}, [_note("m-outdoors.pmtiles"), _cut], _stored, {"cut-outdoors.pmtiles": 1}, "cut-outdoors.pmtiles", {"m-outdoors.pmtiles": _heads})
 assert ui.moved_packs_problems(*_good) == []
 _one = next(iter(_made))
 for _i, _v, _says in ((1, [_cut], "no area"), (2, {}, "3 of 3 tiles gone"), (2, {("a1", "osm"): {**_made, _one: "x"}}, "0 of 3 tiles gone, 1 other"), (3, {}, "the truncated file is gone"),
-                      (3, {"cut-outdoors.pmtiles": 1, "m-outdoors.pmtiles": 1}, "still there"), (1, [_note("m-outdoors.pmtiles")], "does not know")):
+                      (3, {"cut-outdoors.pmtiles": 1, "m-outdoors.pmtiles": 1}, "still there"), (1, [_note("m-outdoors.pmtiles")], "does not know"),
+                      (1, [_note("m-outdoors.pmtiles", second={"start": "s1"}), _cut], "of one start"), (1, [_note("m-outdoors.pmtiles", attribution="another"), _cut], "attribution"),
+                      (1, [{**_note("m-outdoors.pmtiles"), "box": [-122, 46, -121.5, 47]}, _cut], "bounds")):
     _got = ui.moved_packs_problems(*[_v if _k == _i else _w for _k, _w in enumerate(_good)])
     assert len(_got) == 1 and _says in _got[0], (_says, _got)
+_status = [("GET", "/packs"), ("GET", "/dem/11/331/722.png")]
+assert ui.asked_problems(_status, _status * 9) == []
+assert ui.asked_problems(_status, [("GET", f"/dem/12/{_i}/722.png") for _i in range(ui.PACK_ASKS)]) == []
+for _more, _says in (([("GET", f"/dem@u1/12/{_i}/722.png") for _i in range(ui.PACK_ASKS + 1)], "101 tiles"), ([("POST", "/build")], "to make"), ([("GET", "/out/x-dem.pmtiles")], "map files")):
+    _got = ui.asked_problems(_status, _status + _more)
+    assert len(_got) == 1 and _says in _got[0], _got
+_front = ui.AskCount("http://10.0.2.2:1/", lambda front, method, path, body, headers: (200, f"{front}{path}".encode(), {"Content-Type": "text/plain"}))
+_at = _front.url.replace("10.0.2.2", "127.0.0.1")
+assert urllib.request.urlopen(_at + "/packs?x=1").read() == b"http://127.0.0.1:1/packs?x=1"
+for _k in ({"url": _at + "/osm/12/1/2.mvt"}, {"url": _at + "/build", "data": b"x"}):
+    try:
+        raise AssertionError(urllib.request.urlopen(urllib.request.Request(**_k)).read())
+    except urllib.error.HTTPError as _e:
+        assert _e.code == 404
+assert _front.take() == [("GET", "/packs"), ("GET", "/osm/12/1/2.mvt"), ("POST", "/build")] and _front.take() == []
+_front.server.shutdown()
+_front.server.server_close()
 print("test_android_ui (T587): ok")
 # end T587
 # end T573b

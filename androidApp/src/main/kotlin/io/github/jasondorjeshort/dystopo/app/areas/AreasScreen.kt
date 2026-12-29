@@ -275,7 +275,7 @@ internal fun MapRow(row: OfflineMapList.Row, open: Boolean, help: Boolean = fals
         row.off?.let { off -> UseOnPhone(row.id, off, help) { onAction(USE_ON_PHONE) } }
         // T576: Remove's question in place of the row's lines and actions while it is asked
         val asks = row.recordId?.takeIf { open && it == Areas.removeAsk && OfflineMapList.asksBeforeRemove(row) }
-        if (asks != null) RemoveAsk(asks, row.name) { onAction(OfflineMapList.REMOVE) }
+        if (asks != null) RemoveAsk(asks, row.name, row.removeWarns) { onAction(OfflineMapList.REMOVE) }
         val updates = row.recordId?.takeIf { asks == null && open && it == Areas.updateAsk } // T585
         val update = row.actions.firstOrNull { it.startsWith(OfflineMapList.UPDATE_FROM) }
         if (updates != null && update != null) UpdateAsk(updates, row.name, update.removePrefix(OfflineMapList.UPDATE_FROM)) { onAction(update) }
@@ -312,7 +312,7 @@ internal fun MapRow(row: OfflineMapList.Row, open: Boolean, help: Boolean = fals
  */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun RemoveAsk(id: String, name: String, onRemove: () -> Unit) {
+private fun RemoveAsk(id: String, name: String, warns: String?, onRemove: () -> Unit) {
     var line by remember(id) { mutableStateOf(RemoveFigure.WORKING) }
     var told by remember(id) { mutableStateOf(0) }
     val all = Areas.list
@@ -326,6 +326,7 @@ private fun RemoveAsk(id: String, name: String, onRemove: () -> Unit) {
     }
     Column(Modifier.fillMaxWidth().testTag("removeAsk:$id"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         BasicText(RemoveFigure.question(name), style = TextStyle(color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold))
+        warns?.let { BasicText(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = TextStyle(color = Ink, fontSize = 13.sp)) } // T587
         BasicText(line, Modifier.semantics { if (told <= 1) liveRegion = LiveRegionMode.Polite }, style = TextStyle(color = Muted, fontSize = 13.sp))
         androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Action(OfflineMapList.REMOVE, Color(0xFFD73027)) { Areas.removeAsk = null; onRemove() }
@@ -474,6 +475,7 @@ internal fun offlineMapInputs(app: DystopoApp = DystopoApp.instance, t: SheetTim
         uncounted = known.filterValues { it?.failed == true }.keys, // T618
         ofTrips = t.of("trips") { records.filter(Areas::isTrips).associate { it.id to Areas.tripsFor(it) } }, // T573c
         files = MapFiles.progress().let { p -> MapFiles.files.all().associate { it.id to OfflineMapList.FileRow(it, p?.takeIf { (id, _) -> id == it.id }?.second) } }, updateFrom = MapFiles.sourceName(), // T585
+        unreadableFiles = MapFiles.files.unreadable.toSet(), // T587
         public = service.fetcher?.server == io.github.jasondorjeshort.dystopo.app.online.DirectSources.SERVER, // T573b
     )
 }

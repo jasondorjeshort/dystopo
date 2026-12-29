@@ -230,7 +230,10 @@ came along and `area.json`, the one place that knows how far each copy is: JSON,
 hash and the app start it was made in), `gone`, `stays`, `unread`, `need`, `tries`, and, each of them optional, `metadata` (the archive's
 JSON where it is under 256 KB, so that a launch opens the map without listing the store), `pieces` (files its blocks take) and `lost`
 (how many of those are gone for good). The area's id is made of the hashes, so the
-same files are the same area.
+same files are the same area. The note is written twice, `area.json` and then `area.json.spare`: once the copy is gone it alone says
+which blocks are the map. One that cannot be read is taken from the other, and both are written again at the start's work. Where
+neither can be read (`unreadable`), the row says "This map cannot be read now", its blocks stay until the user removes it, and a
+pack's file that is still there is a pack again and becomes another area.
 
 | Step | What is on the phone | Drawn from |
 |---|---|---|
@@ -239,12 +242,14 @@ same files are the same area.
 | Unpacked, the area as its owner | copies and blocks | the copy |
 | First account complete, its hash noted | the same | the store |
 | At a **later start**: the copy hashed again, the same hash; a second account, complete; noted | the same | the store |
+| Every folder that names a block, the trunk file or the note synced, up to the store's (`Unpacker.secured`) | the same | the store |
 | Copy deleted | blocks and note | the store |
 
 The copy stays, and `stays` says why, when a tile cannot be read (`damaged`), the archive cannot be cut (`refused`), the copy is
 not the file that was hashed (`changed`), space is short (`space`: tried again), or a write failed (`failed`: five tries). An area
 list that cannot be read whole, or is without the area, deletes and unpacks nothing. A second account that is not complete takes the
-first back. Length and date are looked at first and the bytes hashed when either differs; before the delete they are always hashed.
+first back. The accounts read what the system knows of the folders, which after a failed sync may be more than the disk has: while a
+folder cannot be synced the copy stays, and each later start makes the account and syncs again. Length and date are looked at first and the bytes hashed when either differs; before the delete they are always hashed.
 One unpacking runs at a time, and no other area waits for it. A removal renames the folder to `new-<id>` before it deletes anything.
 
 **A map pack becomes such an area** (T587, ADR 0089 item 12; `app/blocks/PackMigration.kt`, `FileAreas.adopt`). `copy` is then the

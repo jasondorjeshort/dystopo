@@ -41,7 +41,8 @@ class UnpackBusyException : IOException("one is under way")
  *
  * **The account** ([account], and the end of [unpack]) is made by a second [BlockStore] on the folder: it lists the folder anew
  * and opens every file again, and is asked tile by tile, as a reader would. Only [UnpackAccount.complete] says that the archive
- * holds nothing the store does not. The caller deletes it, at a later start and after another [account] (ADR 0089 item 8).
+ * holds nothing the store does not. The caller deletes it, at a later start, after another [account] and once [secured]
+ * says that the files' names are on the disk (ADR 0089 item 8).
  *
  * **The owner** is the area the file was saved as, recorded before the first block is written: a copy that names none could
  * never be let go ([io.github.jasondorjeshort.dystopo.areas.BlockPlan.isProtected]).
@@ -132,7 +133,7 @@ class Unpacker(private val store: BlockStore, private val free: () -> Long = { f
      * file, the tiles a block or trunk tile can name; the file goes only as a whole, with its area.
      */
     fun wanted(layer: BlockLayer, dataset: String, owner: String): BlockSet {
-        val files = store.all().filter { it.layer == layer && !it.staged && it.meta.origin == BlockOrigin.FILE && it.meta.dataset == dataset && it.meta.owner == owner }
+        val files = filesOf(layer, dataset, owner)
         val keys = ArrayList<BlockKey>()
         for (h in files) {
             if (!h.isTrunkFile) keys += h.key
@@ -143,8 +144,17 @@ class Unpacker(private val store: BlockStore, private val free: () -> Long = { f
 
     /** T585: how many blocks [owner] has of [dataset], its trunk file as one more. Two files of a block count once. */
     fun pieces(layer: BlockLayer, dataset: String, owner: String): Long =
-        store.all().filter { it.layer == layer && !it.staged && it.meta.origin == BlockOrigin.FILE && it.meta.dataset == dataset && it.meta.owner == owner }
+        filesOf(layer, dataset, owner)
             .mapTo(HashSet()) { if (it.isTrunkFile) null else it.key }.size.toLong()
+
+    /**
+     * T587: whether the names of all that [owner] has of [dataset], its trunk file too, are on the disk now, so that a power cut takes none back. The
+     * folders are synced again at each call: a sync that failed when a file came, in this process or an earlier one, is made up for here or answers false.
+     */
+    fun secured(layer: BlockLayer, dataset: String, owner: String): Boolean = store.secured(filesOf(layer, dataset, owner))
+
+    private fun filesOf(layer: BlockLayer, dataset: String, owner: String): List<BlockStore.Held> =
+        store.all().filter { it.layer == layer && !it.staged && it.meta.origin == BlockOrigin.FILE && it.meta.dataset == dataset && it.meta.owner == owner }
 
     /** The record of the files this archive already has here, so that a later app that words it otherwise still goes on with them. */
     private fun metaOf(a: UnpackArchive, source: FileRangeSource, owner: String, dataset: String?, step: () -> Unit): BlockMeta {

@@ -793,6 +793,13 @@ class BlockStore internal constructor(
     /** T572a: whether the name of [held] is on the disk now, so that a power cut cannot take it back: its folders are synced again. */
     fun secured(held: Held): Boolean = !held.write.gone && generateSequence(File(root, held.path).parentFile) { d -> d.parentFile.takeIf { d != root.parentFile } }.all { sync(it) }
 
+    /** T587: [secured] of every one of [held], each folder synced once. False too for none at all: then there is nothing to rely on. */
+    fun secured(held: Collection<Held>): Boolean = held.isNotEmpty() && held.none { it.write.gone } &&
+        held.flatMapTo(LinkedHashSet()) { h -> generateSequence(File(root, h.path).parentFile) { d -> d.parentFile.takeIf { d != root.parentFile } }.toList() }.all { sync(it) }
+
+    /** T587: whether the names in the folder [dir], which need not be the store's, are on the disk now. */
+    fun securedNames(dir: File): Boolean = sync(dir)
+
     private fun sync(dir: File): Boolean = try {
         syncFolder(dir)
         true

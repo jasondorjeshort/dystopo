@@ -160,6 +160,7 @@ contents beyond the counts PrivacyCheck prints.
 """
 import argparse
 import hashlib
+import html
 import importlib.util
 import io
 import json
@@ -4509,6 +4510,77 @@ def upgraded_area(dev, args, new_apk, names):
 # out of its block store as root. The phone finds no host by its name all along, so whatever is there after it was not fetched.
 PACK_KILLS = (1, 2, 4, 7, 11)  # seconds after a start at which the app is killed, before it is left alone
 PACK_CUT = 1000  # bytes the truncated file lacks
+PACK_ASKS = 100  # tiles the map may ask for itself after the upgrade that it did not ask for before; a map file brought anew is thousands
+PACK_TILE = re.compile(r"/[\w@.-]+/\d+/\d+/\d+(\.\w+)?")
+
+
+def map_file_head(path):
+    """(the header of a map file as hex, its metadata) as this PC reads them."""
+    import gzip
+    with open(path, "rb") as fh:
+        head = fh.read(127)
+        at, n = struct.unpack("<QQ", head[24:40])
+        fh.seek(at)
+        meta = fh.read(n)
+    return head.hex(), json.loads(gzip.decompress(meta) if head[97] == 2 else meta)
+
+
+class AskCount:
+    """A tile server for the phone that writes down what it is asked: it passes on what the server [front] says of itself and has no tile, so that nothing
+    the app asks for can take the place of what it lost."""
+
+    def __init__(self, front, passed_on):
+        import http.server
+        import threading
+        self.asked, lock = [], threading.Lock()  # (method, path)
+        here = re.sub(r"//10\.0\.2\.2\b", "//127.0.0.1", front.rstrip("/"))  # as this PC finds what the emulator is told
+        outer = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *a):
+                pass
+
+            def any(self):
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                path = self.path.split("?")[0]
+                with lock:
+                    outer.asked.append((self.command, path))
+                status, got, headers = (404, b"", {}) if self.command != "GET" or PACK_TILE.fullmatch(path) else passed_on(here, "GET", self.path, body, self.headers)
+                self.send_response(status)
+                for k, v in headers.items():
+                    self.send_header(k, v)
+                self.send_header("Content-Length", str(len(got)))
+                self.end_headers()
+                try:
+                    self.wfile.write(got)
+                except OSError:
+                    pass  # the phone went away
+            do_GET = do_POST = do_DELETE = any
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://10.0.2.2:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def take(self):
+        """What was asked since the last call."""
+        out, self.asked = self.asked, []
+        return out
+
+
+def asked_problems(before, after):
+    """What the app asked its map source for while the map files became areas, that it did not before the upgrade, as problems ([(method, path)] each)."""
+    out = []
+    other = sorted({f"{m} {p}" for m, p in after if m != "GET"})
+    if other:
+        out.append(f"the source was asked to make or drop something: {other[:3]}")
+    tiles = {p for _, p in after if PACK_TILE.fullmatch(p)} - {p for _, p in before}
+    if len(tiles) > PACK_ASKS:
+        out.append(f"the source was asked for {len(tiles)} tiles that it was not asked for before: {sorted(tiles)[:3]}")
+    files = sorted({p for _, p in after if p.endswith(".pmtiles")})
+    if files:
+        out.append(f"the source was asked for map files: {files[:3]}")
+    return out
 
 
 def raw_tiles(path, only=None):
@@ -4599,9 +4671,12 @@ def stored_file_tiles(tar, areas_part):
     return out
 
 
-def moved_packs_problems(made, notes, stored, files, cut):
+def moved_packs_problems(made, notes, stored, files, cut, heads=None):
     """What the way of the map files did wrong (tools/test_android_ui.py). [made]: {file name: its tiles} of map_file_tiles, without the truncated one. [notes]:
-    the areas' notes as the phone has them. [stored]: stored_file_tiles. [files]: the map files still on the phone. [cut]: the truncated file's name."""
+    the areas' notes as the phone has them. [stored]: stored_file_tiles. [files]: the map files still on the phone. [cut]: the truncated file's name.
+    [heads]: {file name: map_file_head}."""
+    def letters(credit):  # the app keeps it as plain text
+        return re.sub(r"\W", "", html.unescape(re.sub(r"<[^>]*>", "", credit)))
     out = []
     by_file = {}
     for n in notes:
@@ -4619,6 +4694,16 @@ def moved_packs_problems(made, notes, stored, files, cut):
             out.append(f"{name}: {len(lost)} of {len(tiles)} tiles gone, {len(other)} other ones")
         if not x["gone"] or name in files:
             out.append(f"{name}: the file is still there ({x['stays']})")
+        if x["first"] and x["second"] and x["first"]["start"] == x["second"]["start"]:
+            out.append(f"{name}: both accounts are of one start")
+        if heads:
+            head, meta = heads[name]
+            if x["header"] != head or x["metadata"] and json.loads(x["metadata"]) != meta or letters(x["attribution"]) != letters(meta.get("attribution") or ""):
+                out.append(f"{name}: its header, metadata or attribution is not the file's ({x['attribution']!r})")
+            box = [v / 1e7 for v in struct.unpack("<4i", bytes.fromhex(head)[102:118])]
+            held = next(n["box"] for n in notes if n["id"] == area)
+            if not (held[0] <= box[0] + 1e-6 and held[1] <= box[1] + 1e-6 and held[2] >= box[2] - 1e-6 and held[3] >= box[3] - 1e-6):
+                out.append(f"{name}: its area does not cover the file's bounds")
     if cut not in files:
         out.append(f"{cut}: the truncated file is gone")
     elif by_file.get(cut, (None, {"stays": None}))[1]["stays"] != "damaged":
@@ -4665,6 +4750,40 @@ def upgraded_packs(dev, args, new_apk, names):
             time.sleep(3)
         raise RuntimeError(f"{what}: not within {timeout} s; {[(n['name'], [(x['stays'], bool(x['first']), x['gone']) for x in n['archives']]) for n in notes()]}")
 
+    def all_built(quiet=45, timeout=1800):
+        """[built] once it has not changed for [quiet] seconds, and whether it came to that: how long the building takes is no fault."""
+        t0, was, since = time.time(), built(), time.time()
+        while time.time() - t0 < timeout:
+            if was and time.time() - since >= quiet:
+                return was, True
+            time.sleep(5)
+            now = built()
+            if now != was:
+                was, since = now, time.time()
+        return was, False
+
+    def pause_at(step):
+        """The files' work waits at [step] from the next start on (MapFiles.pauseAt); None: nowhere."""
+        at = f"{data}/no_backup/files-pause"
+        su(dev, f"echo {step} > {at} && chown $(stat -c %u:%g {data}/files) {at} && chcon $(stat -c %C {data}/files) {at} && chmod 600 {at}" if step else f"rm -f {at}")
+
+    def killed_at(step, there):
+        """Starts the app with the work waiting at [step], kills it there, and gives what went wrong; [there]: what is so by then."""
+        here = on_phone()
+        pause_at(step)
+        dev.adb("logcat", "-c", "-b", "main", check_ok=False)  # the crashes stay for the last step
+        open_map(dev, *PARADISE, 13, cold=True)
+        until(f"the step {step}", lambda: f"waits at the step {step}" in dev.shell("logcat", "-d", "-s", "DystopoFiles:I", timeout=60) and there())
+        dev.shell("am", "force-stop", PACKAGE)
+        pause_at(None)
+        lost = sorted(set(here) - set(on_phone()))
+        return [f"killed at the step {step}: {lost} went"] if lost else []
+
+    def aimed():
+        """Once, as soon as a file has its first account (it stays until a later start): a start killed before a second account, and one before a delete."""
+        if "aimed" not in st and any(x["first"] and not x["second"] and not x["gone"] for n in notes() for x in n["archives"]):
+            st["aimed"] = killed_at("second", lambda: True) + killed_at("delete", lambda: any(x["second"] and not x["gone"] for n in notes() for x in n["archives"]))
+
     def rows(frame):
         dev.tap_text(PACKS_CHIP, timeout=15)
         time.sleep(2.5)
@@ -4705,8 +4824,24 @@ def upgraded_packs(dev, args, new_apk, names):
         st["route"], _ = plan_and_keep(dev)
         st["rows"], png = rows("upgrade-packs-list-before")
         st["listed"] = on_phone()
+        st["heads"] = {**{n: map_file_head(src) for n, src in files.items()}, "inside-dem.pmtiles": map_file_head(boxed)}
+        # What the old build made of the maps, before anything is an area: whatever is made anew after the upgrade shows against it.
+        st["built"], steady = all_built()
+        if not st["built"]:
+            return fail("the previous release built no routing piece and no search shard: nothing to hold the upgrade to")
+        st["steady"], line = steady, None
+        if args.server:
+            st["asks"] = AskCount(args.server, areas_part.standin.passed_on)
+            line = set_server(dev, st["asks"].url)
+            if not line or not line.startswith("Connected"):
+                return fail(f"Settings > Sources: {line}")
+            open_map(dev, *PARADISE, 13, cold=True)
+            time.sleep(20)
+            dev.shell("am", "force-stop", PACKAGE)
+            st["asked"] = st["asks"].take()
         ok = r["ok"] and len(st["listed"]) == len(files) + 2 and bool(re.search(r"\b(km|mi)\b", st["route"]))
-        return {"ok": ok, "files": st["listed"], "tiles": {n: len(t) for n, t in st["made"].items()}, "route": st["route"], "rows": sheet_rows(st["rows"])[:40], "png": [r.get("png"), png]}
+        return {"ok": ok, "files": st["listed"], "tiles": {n: len(t) for n, t in st["made"].items()}, "route": st["route"], "built": len(st["built"]), "steady": steady,
+                "server": line, "asked": len(st.get("asked", [])), "rows": sheet_rows(st["rows"])[:40], "png": [r.get("png"), png]}
 
     def full():
         """The new build on a phone without room: every map stays a file and is drawn, and the list says how much it needs."""
@@ -4743,19 +4878,22 @@ def upgraded_packs(dev, args, new_apk, names):
             gone = {x["copy"].rsplit("/", 1)[-1] for n in notes() for x in n["archives"] if x["second"]}
             if set(st["listed"]) - set(here) - gone:
                 return fail(f"killed after {s} s: {sorted(set(st['listed']) - set(here) - gone)} went before its second account")
+            aimed()
         open_map(dev, *PARADISE, 13, cold=True)
         want = len(st["made"]) + 1
         ends = lambda: (lambda l: len(l) >= want and all(x["first"] or x["stays"] == "damaged" for x in l))([x for n in notes() for x in n["archives"]])
         seconds = until("the first accounts", ends)
         r = map_settled(dev, "upgrade-packs-stored")
-        time.sleep(20)
-        st["built"] = built()
-        return {"ok": r["ok"], "kills": seen, "seconds": seconds, "built": len(st["built"]), "png": r.get("png")}
+        return {"ok": r["ok"], "kills": seen, "seconds": seconds, "png": r.get("png")}
 
     def gone():
-        """The starts after it: the files go but the truncated one, every tile is in the store, and nothing built of the maps is built again."""
+        """The starts after it, one killed before the second account and one before a delete: the files go but the truncated one, every tile is in the store,
+        nothing built of the maps is built again, and the source is asked for no map."""
         if st.get("skip"):
             return skipped()
+        dev.shell("am", "force-stop", PACKAGE)
+        aimed()
+        bad = list(st.get("aimed", ["no start was killed at a second account and at a delete"]))
         done = lambda: all(x["gone"] or x["stays"] == "damaged" for n in notes() for x in n["archives"])
         for _ in range(2):
             open_map(dev, *PARADISE, 13, cold=True)
@@ -4763,13 +4901,23 @@ def upgraded_packs(dev, args, new_apk, names):
         r = map_settled(dev, "upgrade-packs-after")
         line, _ = plan_and_keep(dev)
         texts, png = rows("upgrade-packs-list-after")
-        again = sorted(st["built"] ^ built())
+        now, _ = all_built(timeout=600)
+        again = sorted(st["built"] - now) + (sorted(now - st["built"]) if st["steady"] else [])
+        off = su(dev, f"cat {inside}/off /data/media/0/Android/data/{PACKAGE}/files/packs/off 2>/dev/null").split()
+        wants = json.loads(su(dev, f"cat {data}/files/areas/wants.json"))["wants"]
         dev.shell("am", "force-stop", PACKAGE)
         p = subprocess.run([dev.exe, "-s", dev.serial, "exec-out", f"su 0 tar -cf - -C {data} {areas_part.BLOCKS}"], capture_output=True, timeout=600)
         if p.returncode or not p.stdout:
             return fail(f"reading the block store: exit {p.returncode} {p.stderr.decode('utf-8', 'replace')[:200]}")
         here = on_phone()
-        bad = moved_packs_problems(st["made"], notes(), stored_file_tiles(p.stdout, areas_part), here, cut)
+        bad += moved_packs_problems(st["made"], notes(), stored_file_tiles(p.stdout, areas_part), here, cut, st["heads"])
+        mount = next((n["mount"] for n in notes() for x in n["archives"] if x["copy"].endswith("/off-outdoors.pmtiles")), None)
+        its = [w for w in wants if w.get("pack") == mount]
+        if "off" in off or len(its) != 1 or (its[0].get("flags") or {}).get("off") or any(w.get("pack") == "off" for w in wants):
+            bad.append(f"the map that was switched off is not one area that is on: {off}, {its}")
+        asked = st["asks"].take() if st.get("asks") else None
+        if asked is not None:
+            bad += asked_problems(st["asked"], asked)
         if su(dev, f"sha256sum /data/media/0/Android/data/{PACKAGE}/files/packs/{cut}").split(" ")[0] != st["cut"]:
             bad.append(f"{cut}: other bytes than before")
         if not any("is incomplete and cannot be drawn" in t for t in texts):
@@ -4780,13 +4928,16 @@ def upgraded_packs(dev, args, new_apk, names):
             bad.append(f"{len(again)} routing pieces or search shards were built again or went: {again[:4]}")
         if not r["ok"]:
             bad.append("the map is not drawn")
-        return {"ok": not bad, "tiles": sum(len(t) for t in st["made"].values()), "files": here, "route": line, "rows": sheet_rows(texts)[:40], "png": [r.get("png"), png], **({"error": "; ".join(bad)} if bad else {})}
+        return {"ok": not bad, "tiles": sum(len(t) for t in st["made"].values()), "files": here, "route": line,
+                "asked": None if asked is None else {"all": len(asked), "tiles": sum(bool(PACK_TILE.fullmatch(p)) for _, p in asked), "others": sorted({p for _, p in asked if not PACK_TILE.fullmatch(p)})[:20]}, "rows": sheet_rows(texts)[:40], "png": [r.get("png"), png], **({"error": "; ".join(bad)} if bad else {})}
 
     def alive():
         if not st.get("skip"):
             open_map(dev, *PARADISE, 13, cold=True)
             time.sleep(5)
             names.back()
+        if st.get("asks"):
+            st["asks"].server.shutdown()
         return alive_and_clean(dev)
     return [("packs-previous", previous), ("packs-full", full), ("packs-killed", killed), ("packs-gone", gone), ("packs-alive", alive)]
 

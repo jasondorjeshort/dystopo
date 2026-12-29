@@ -5304,7 +5304,7 @@ IMPORT_ZOOMS = {"dem": range(8, 14), "outdoors": range(8, 15)}  # elevation to z
 IMPORT_TRUNK = {"dem": 12, "outdoors": 10}  # down to these a file's tiles lie in its trunk file, which `/blocks?tiles=1` does not list
 IMPORT_DATE = "2026-11-05T00:00:00Z"
 IMPORT_HIKE = ((46.8890, -121.6990), (46.8985, -121.6600))  # the Glacier Basin trail, both ends inside the files' square
-IMPORT_PART = "Part of this map is gone. Open the files again to have it back."  # its area is made of two
+IMPORT_PART = "Some of its map detail is missing. The rest still works. Open the files again to have it back."  # its area is made of two
 IMPORT_ADDING = re.compile(r"Adding the file(: \d+%)?")
 
 

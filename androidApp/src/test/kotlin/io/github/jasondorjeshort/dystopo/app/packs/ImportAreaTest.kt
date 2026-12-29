@@ -128,6 +128,7 @@ class ImportAreaTest {
         var at: (FileAreas.Step, File) -> Unit = { _, _ -> }
         var pace: () -> Unit = {}
         var rename: (File, File) -> Unit = ReplaceFile::atomicRename
+        var sync: (File) -> Unit = {}
         lateinit var store: BlockStore
         lateinit var files: FileAreas
 
@@ -135,7 +136,7 @@ class ImportAreaTest {
 
         fun start() {
             if (starts++ > 0) store.close()
-            store = BlockStore(File(root, "blocks"), 4, { a, b -> rename(a, b) }, {}).also { stores += it }
+            store = BlockStore(File(root, "blocks"), 4, { a, b -> rename(a, b) }, { sync(it) }).also { stores += it }
             files = FileAreas(imports, store, this, start = "start$starts", free = { free }, pace = { pace() }, at = { s, f -> at(s, f) })
             releases = ReleaseLog(File(root, "releases"), saves0)
         }
@@ -215,6 +216,26 @@ class ImportAreaTest {
         assertEquals(DATE, file.lastModified())
     }
 
+    /** T587: the store's folders cannot be synced, in the start that wrote the blocks or a later one: the copy stays until one can. */
+    @Test
+    fun theCopyStaysWhileAFolderCannotBeSynced() {
+        val (file, tiles) = write("rainier-outdoors.pmtiles")
+        val p = Phone("sync")
+        p.sync = { throw IOException("Input/output error") }
+        val a = p.open(file).area
+        repeat(4) {
+            p.files.begin()
+            assertNotNull(p.x(a.id).first)
+            assertTrue(p.copy(a).isFile && !p.x(a.id).gone, "$it")
+            p.openMap().use { assertDraws(it, tiles) }
+            p.start()
+        }
+        p.sync = {}
+        p.files.begin()
+        assertTrue(p.x(a.id).gone && !p.copy(a).exists())
+        p.openMap().use { assertDraws(it, tiles) }
+    }
+
     /** At every write, rename and delete in turn: the app dies there. Never is there a moment when neither the copy nor the store has all of it. */
     @Test
     fun killedAnywhereNothingIsLost() {
@@ -243,7 +264,7 @@ class ImportAreaTest {
             assertTrue(p.x(a.id).gone, "$kill: ${p.x(a.id)}")
             p.openMap().use { assertDraws(it, tiles) }
             assertEquals(listOf(a.id), p.imports.list()!!.toList())
-            assertEquals(listOf("area.json"), File(p.imports, a.id).list()!!.toList())
+            assertEquals(listOf("area.json", "area.json.spare"), File(p.imports, a.id).list()!!.sorted())
             kill++
         }
         assertTrue(kill >= 20, "$kill")
@@ -538,7 +559,7 @@ class ImportAreaTest {
             assertTrue(p.blocks(a.id).containsAll(left), said)
             val part = gone && come > 0
             assertEquals(if (part) come.toLong() else 0L, p.x(a.id).lost, said)
-            assertEquals(if (part) OfflineMapList.FILE_PART else null, OfflineMapList.fileLine(OfflineMapList.FileRow(p.files.get(a.id)!!))?.first, said)
+            assertEquals(if (part) OfflineMapList.filePartLine(p.files.get(a.id)!!) else null, OfflineMapList.fileLine(OfflineMapList.FileRow(p.files.get(a.id)!!))?.first, said)
             if (part) p.openMap().use { m -> // what is left of it is drawn
                 val held = tiles.filter { (id, b) -> TileIds.toZxy(id).let { t -> m.tile(t.z, t.x, t.y)?.contentEquals(b) == true } }
                 assertTrue(held.size in 1 until tiles.size, said)
@@ -712,7 +733,7 @@ class ImportAreaTest {
     @Test
     fun aNoteThatCannotBeReadIsLeftAlone() {
         val (p, a) = unpacked("a").let { it.first to it.second }
-        File(p.imports, "${a.id}/area.json").writeText("{")
+        for (n in listOf("area.json", "area.json.spare")) File(p.imports, "${a.id}/$n").writeText("{")
         p.start(); p.files.begin()
         assertEquals(listOf(a.id), p.files.unreadable)
         assertTrue(p.copy(a).isFile && p.store.all().isNotEmpty())
@@ -748,16 +769,18 @@ class ImportAreaTest {
         assertEquals("Adding the file: 40%", row(a, 40).stateLine)
         assertEquals("Adding the file", row(with { it.copy(first = null) }).stateLine)
         assertEquals("Needs 1.0 GB free to finish. The map works meanwhile.", row(with { it.copy(first = null, stays = FileAreas.Stays.SPACE, need = 1L shl 30) }).stateLine)
-        assertEquals(OfflineMapList.FILE_PART, row(with { it.copy(lost = 2) }).stateLine)
-        assertEquals("Part of this map is gone. Open the file again to have it back.", OfflineMapList.FILE_PART)
+        assertEquals("Some of its map detail is missing. The rest still works. Open the file again to have it back.", row(with { it.copy(pieces = 9, lost = 2) }).stateLine)
+        assertEquals("It cannot be brought back from this phone, unless you open the file again.", r.removeWarns) // T587
+        for (s in FileAreas.Stays.entries) assertFalse("Remove" in row(with { it.copy(first = null, stays = s) }).stateLine!!, "$s")
         assertEquals("The map from your file comes back whole.", OfflineMapList.fileComesBack(a, emptySet()))
         assertEquals(
             "The map from your file comes back, but not whole: some of its map detail was replaced and is gone for good, unless you open the file again.",
             OfflineMapList.fileComesBack(a, setOf(BlockLayer.MAP)),
         )
         // Of two files: only both together are this area again.
-        val two = a.copy(archives = a.archives + a.archives.single().copy(layer = BlockLayer.ELEVATION, lost = 2))
-        assertEquals("Part of this map is gone. Open the files again to have it back.", row(two).stateLine)
+        val two = a.copy(archives = a.archives + a.archives.single().copy(layer = BlockLayer.ELEVATION, pieces = 9, lost = 2))
+        assertEquals("Some of its elevation is missing. The rest still works. Open the files again to have it back.", row(two).stateLine)
+        assertEquals("It cannot be brought back from this phone, unless you open the files again.", row(two).removeWarns)
         assertEquals(
             "The map from your file comes back, but not whole: some of its map detail and some of its elevation were replaced and are gone for good, unless you open the files again.",
             OfflineMapList.fileComesBack(two, setOf(BlockLayer.ELEVATION, BlockLayer.MAP)),

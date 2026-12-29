@@ -38,7 +38,16 @@ internal object MapFiles : FileAreas.Host {
 
     /** Reads the notes alone, so the packs' stage of a launch may ask. */
     val files: FileAreas by lazy {
-        FileAreas(File(app.noBackupFilesDir, FileAreas.DIR), BlockStore.of(File(app.noBackupFilesDir, BlockStore.DIR)), this, pace = Foreground::blockForWork)
+        FileAreas(File(app.noBackupFilesDir, FileAreas.DIR), BlockStore.of(File(app.noBackupFilesDir, BlockStore.DIR)), this, pace = Foreground::blockForWork, at = { s, _ -> pauseAt(s) })
+    }
+
+    /** T587: for the upgrade's test on a device, which kills the app here: at the step this file names (`delete`), the work waits while the file is there. */
+    private fun pauseAt(s: FileAreas.Step) {
+        val f = File(app.noBackupFilesDir, PAUSE)
+        fun named() = runCatching { f.isFile && f.readText().trim() == s.name.lowercase() }.getOrDefault(false)
+        if (!named()) return
+        told("waits at the step ${s.name.lowercase()}, as $PAUSE says")
+        while (named()) Thread.sleep(200)
     }
 
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "map-files").apply { isDaemon = true } }
@@ -126,14 +135,14 @@ internal object MapFiles : FileAreas.Host {
 
     /** The blocks that the area [id] holds of its files, on the list or while another takes its place; null: it is no file's, or was removed. */
     fun blocksOf(id: String): BlockSet? {
-        if (files.get(id)?.removed != false) return null
+        if (files.get(id)?.removed ?: !files.isUnread(id)) return null
         val at = OnlineService.get(app).blocks.changes // before the look
         synchronized(this) { held?.takeIf { it.first == id && it.second == at }?.let { return it.third } }
         return files.blocksOf(id).also { synchronized(this) { held = Triple(id, at, it) } }
     }
 
     /** Of the store's [totals] the bytes of the files' blocks, which are outside the budget: they cannot be fetched again. Never waits, as the budget must not. */
-    fun blockBytes(totals: BlockStore.Bytes = OnlineService.get(app).blocks.totals): Long = if (totals.files.isEmpty()) 0L else files.all().sumOf { totals.files[it.id] ?: 0L }
+    fun blockBytes(totals: BlockStore.Bytes = OnlineService.get(app).blocks.totals): Long = if (totals.files.isEmpty()) 0L else (files.all().map { it.id } + files.unreadable).sumOf { totals.files[it] ?: 0L }
 
     // ---- "Update from ..." ----
 
@@ -171,6 +180,7 @@ internal object MapFiles : FileAreas.Host {
 
     fun json(): Map<String, Any?> = files.json() + mapOf("source" to sourceName(), "working" to working, "listWhole" to listWhole(), "packs" to migration.json())
 
+    private const val PAUSE = "files-pause"
     private const val PUBLIC_SOURCE = "the public map source"
     private const val OWN_SOURCE = "your server"
 }

@@ -6,6 +6,8 @@ import io.github.jasondorjeshort.dystopo.app.areas.OfflineMapList
 import io.github.jasondorjeshort.dystopo.app.areas.ReleaseList
 import io.github.jasondorjeshort.dystopo.app.areas.ReleaseLog
 import io.github.jasondorjeshort.dystopo.app.areas.WantBook
+import io.github.jasondorjeshort.dystopo.app.areas.WantFiles
+import io.github.jasondorjeshort.dystopo.app.areas.WantSaves
 import io.github.jasondorjeshort.dystopo.app.areas.freeNamed
 import io.github.jasondorjeshort.dystopo.app.areas.withPackAs
 import io.github.jasondorjeshort.dystopo.app.packs.FileAreas
@@ -64,8 +66,8 @@ class PackMigrationTest {
 
     private class Killed : Error()
 
-    /** A phone with two packs folders, the app's own and one of the external storage, and the app's starts over it. A pack's record on the list is `pack:<name>`. */
-    private inner class Phone(name: String) : FileAreas.Host, PackMigration.Host {
+    /** A phone with two packs folders, the app's own and one of the external storage, and the app's starts over it. A pack's record on the list is `pack:<name>`. [real]: the list is the app's own, with its files. */
+    private inner class Phone(name: String, val real: Boolean = false) : FileAreas.Host, PackMigration.Host {
         val root = File(dir, "$name/app")
         val external = File(dir, "$name/external")
         val roots = listOf(root, external)
@@ -95,7 +97,7 @@ class PackMigrationTest {
 
         private fun plan() = BlockPlan(
             saves0.wanted(list!!), saved, DATE + 1000, { k -> store.copies(k).map { it.copy } }, { null },
-            ownWanted = { id -> files.get(id)?.takeIf { !it.removed }?.let { files.blocksOf(id) } ?: asks[id]?.takeIf { _ -> id in list!! } }, givenUp = { files.isGivenUp(it) },
+            ownWanted = { id -> if (files.get(id)?.removed?.not() ?: files.isUnread(id)) files.blocksOf(id) else asks[id]?.takeIf { _ -> id in list!! } }, givenUp = { files.isGivenUp(it) },
         )
 
         private fun freed() = releases.work { freeNamed(store, it, { plan() }, saves0.lock) }
@@ -108,6 +110,10 @@ class PackMigrationTest {
 
         var free = Long.MAX_VALUE
         var step: (String) -> Unit = {}
+        var sync: (File) -> Unit = {}
+        var wants = WantBook(Random(7))
+        private lateinit var wantSaves: WantSaves
+        private var records: List<Areas.Record> = emptyList()
         var pace: () -> Unit = {}
         val busy = HashSet<String>()
         var starts = 0
@@ -119,11 +125,35 @@ class PackMigrationTest {
 
         fun start() {
             if (starts++ > 0) store.close()
-            store = BlockStore(File(root, "blocks"), 4, { a, b -> step("rename ${b.name}"); ReplaceFile.atomicRename(a, b) }, {}).also { stores += it }
+            store = BlockStore(File(root, "blocks"), 4, { a, b -> step("rename ${b.name}"); ReplaceFile.atomicRename(a, b) }, { sync(it) }).also { stores += it }
             files = FileAreas(imports, store, this, start = "start$starts", free = { free }, pace = { pace() }, at = { s, f -> step("$s ${f.name}") })
             releases = ReleaseLog(File(root, "releases"), saves0)
             migration = PackMigration(files, this)
             PackSet.claimed = files::claims
+            if (real) readList()
+        }
+
+        /** As [Areas] reads its list, with the packs that are switched off. */
+        private fun readList() {
+            wants = WantBook(Random(7))
+            val f = WantFiles(File(root, "areas"), { DATE }) { step("list $it") }
+            val l = f.load(WantFiles.packFilesIn(roots), PackSet.storedOff(roots), Random(starts))
+            for (n in WantBook.offPacksOf(l.store)) PackSet.storeOff(roots, n, true)
+            whole = !l.counters.storeLost
+            records = wants.adopt(l.store)
+            wantSaves = WantSaves(wants) { f.save(it) }.also { it.isSaved() }
+            list = records.associateTo(LinkedHashMap()) { it.id to it.name }
+        }
+
+        /** As [MapFiles] has it: the switch, and then [Areas.packBecomes]. */
+        private fun become(a: FileAreas.Area) {
+            val r = MapFiles.recordOf(a)
+            PackSet.storeOff(roots, a.pack!!, false)
+            step("between the switch and the list")
+            records = withPackAs(records, a.pack!!, r)
+            wants.packBecomes(a.pack!!, r.id, r.pack!!)
+            wantSaves.write(records)
+            list = records.associateTo(LinkedHashMap()) { it.id to it.name }
         }
 
         /** As the app's first screen has it. */
@@ -134,7 +164,7 @@ class PackMigrationTest {
         override fun record(a: FileAreas.Area): Boolean {
             step("record")
             if (!saves) return false
-            a.pack?.let { PackSet.storeOff(roots, it, false); list?.remove("pack:$it") }
+            if (real) become(a) else a.pack?.let { PackSet.storeOff(roots, it, false); list?.remove("pack:$it") }
             list?.put(a.id, a.name)
             step("recorded")
             return true
@@ -501,6 +531,249 @@ class PackMigrationTest {
         p.assertReads()
     }
 
+    /**
+     * A folder of the store, or of the notes, whose names cannot be put on the disk: a power cut could take back what the accounts have read. The file
+     * stays over as many starts as that lasts, also where the app that wrote the blocks is gone since.
+     */
+    @Test
+    fun aFolderThatCannotBeSyncedKeepsTheFile() {
+        for (which in listOf("all", "folder", "notes")) {
+            val p = Phone("sync-$which")
+            val f = listOf(p.put("rainier-dem.pmtiles", 1), p.put("rainier-outdoors.pmtiles", 2))
+            fun fails(d: File): Boolean = when (which) {
+                "all" -> true
+                "notes" -> d == p.imports
+                else -> d.parentFile?.parentFile == p.store.root // that of the map's blocks and its trunk file
+            }
+            p.sync = { if (fails(it)) throw IOException("Input/output error") }
+            p.begin()
+            assertTrue(p.area("rainier").archives.all { it.first != null }, which)
+            p.start()
+            repeat(3) {
+                p.begin()
+                assertTrue(f.all { it.isFile }, which)
+                assertTrue(p.area("rainier").archives.none { it.gone }, which)
+                p.assertReads(why = which)
+                p.start()
+            }
+            var synced = 0
+            p.sync = { synced++ }
+            p.begin()
+            assertTrue(f.none { it.exists() } && synced > 0, which)
+            p.start()
+            p.begin()
+            p.assertReads(why = which)
+        }
+    }
+
+    /** The app's own list, with the map switched off: killed at each of its writes and between the switch and them, the area is on it once, on, asked for by the user. */
+    @Test
+    fun killedInTheSaveOfTheListItIsOnItOnce() {
+        var kill = 0
+        var hit = true
+        val at = ArrayList<String>()
+        while (hit) {
+            val p = Phone("list$kill", real = true)
+            val f = p.put("rainier-outdoors.pmtiles")
+            PackSet.storeOff(p.roots, "rainier", true)
+            p.start()
+            assertTrue(p.wants.store.wants.single { it.pack == "rainier" }.flags.off)
+            hit = false
+            var n = 0
+            p.step = { s -> if ((s.startsWith("list") || s.startsWith("between")) && !hit && n++ == kill) { hit = true; at += s; throw Killed() } }
+            repeat(4) {
+                try { p.begin() } catch (e: Killed) { }
+                try { p.start() } catch (e: Killed) { p.start() }
+                p.assertReads(why = "$kill, $at")
+            }
+            p.begin()
+            val a = p.files.all().single()
+            assertEquals(listOf(a.id), p.list!!.keys.toList(), "$kill, $at")
+            p.start()
+            val w = p.wants.store.wants.single()
+            assertEquals(Triple(a.mount, false, true), Triple(w.pack, w.flags.off, Ask.USER in w.asks), "$kill, $at")
+            assertEquals(emptySet(), PackSet.storedOff(p.roots), "$kill, $at")
+            assertFalse(f.exists(), "$kill, $at")
+            p.assertReads(why = "$kill, $at")
+            kill++
+        }
+        assertTrue(listOf("between the switch and the list", "list store", "list stubs").all { it in at }, "$at")
+        println("T587: killed at $kill steps of the list: $at")
+    }
+
+    /** A note that cannot be written, the first one or a later one, or its second copy: nothing goes, and the next start does it. */
+    @Test
+    fun aNoteThatCannotBeWrittenKeepsTheFile() {
+        for (name in listOf("NOTE new-", "NOTE area.json", "NOTE area.json.spare")) for (from in 1..2) {
+            val p = Phone("note$from${name.takeLast(4)}${name.length}")
+            val f = p.put("rainier-outdoors.pmtiles")
+            if (from == 2) { p.begin(); p.start() }
+            var failed = 0
+            p.step = { s -> if (if (name.endsWith("-")) s.startsWith(name) else s == name) { failed++; throw IOException("No space left on device") } }
+            p.begin()
+            assertEquals(!name.endsWith("-") || from == 1, failed > 0, "$name $from")
+            if (failed > 0) assertTrue(f.isFile, "$name $from")
+            p.assertReads(why = "$name $from")
+            p.step = {}
+            repeat(3) { p.start(); p.begin(); p.assertReads(why = "$name $from") }
+            assertFalse(f.exists(), "$name $from")
+            assertEquals(1, p.files.all().size, "$name $from")
+            assertEquals(listOf(p.area("rainier").id), p.imports.list()!!.toList(), "$name $from")
+        }
+    }
+
+    /** One of the two notes damaged: the map is as it was, and the note is written again. Both: the file, if it is there, is a pack and becomes an area again. */
+    @Test
+    fun aDamagedNoteLosesNothing() {
+        for (gone in listOf(false, true)) for (which in listOf(FileAreas.NOTE, FileAreas.SPARE)) {
+            val p = Phone("mended-$gone-$which")
+            val f = p.put("rainier-outdoors.pmtiles")
+            p.begin()
+            if (gone) { p.start(); p.begin() }
+            assertEquals(!gone, f.isFile)
+            val a = p.area("rainier")
+            val note = File(p.imports, "${a.id}/$which").also { it.writeText("{") }
+            p.start()
+            assertEquals(emptyList(), p.files.unreadable)
+            assertEquals(a, p.area("rainier"))
+            p.assertReads()
+            p.begin()
+            assertEquals(a.id, FileAreas.parse(note.readText()).id)
+            assertFalse(f.exists())
+            p.assertReads()
+        }
+        val p = Phone("both")
+        val f = p.put("rainier-outdoors.pmtiles")
+        p.begin()
+        val a = p.area("rainier")
+        for (n in listOf(FileAreas.NOTE, FileAreas.SPARE)) File(p.imports, "${a.id}/$n").writeText("{")
+        repeat(3) { p.start(); p.begin(); p.assertReads() }
+        assertFalse(f.exists())
+        val b = p.area("rainier")
+        assertTrue(b.id != a.id && b.mount != a.mount)
+        assertEquals(setOf(a.id, b.id), p.list!!.keys)
+        assertEquals(listOf(a.id), p.files.unreadable)
+        p.remove(a.id) // the row that cannot be read
+        assertEquals(emptyList(), p.files.unreadable)
+        assertEquals(setOf(b.id), p.store.all().map { it.meta.owner }.toSet())
+        assertEquals(listOf(b.id), p.imports.list()!!.toList())
+        p.start(); p.begin()
+        p.assertReads()
+    }
+
+    /** The file is gone and neither note can be read: the row says so and warns before Remove; what is left stays until then, whatever else goes. */
+    @Test
+    fun aMapThatCannotBeReadStaysUntilItIsRemoved() {
+        val p = Phone("unread")
+        p.put("rainier-outdoors.pmtiles")
+        repeat(2) { p.begin(); p.start() }
+        val a = p.area("rainier")
+        val r = MapFiles.recordOf(a)
+        for (n in listOf(FileAreas.NOTE, FileAreas.SPARE)) File(p.imports, "${a.id}/$n").writeText("{")
+        val held = p.store.all().map { it.path }.toSet()
+        p.list!!["circle"] = "circle"
+        p.asks["circle"] = under(p.store.all().first { !it.isTrunkFile && !it.key.isTrunk }.key)
+        p.start(); p.begin()
+        p.remove("circle")
+        repeat(2) { p.start(); p.begin() }
+        assertEquals(held, p.store.all().map { it.path }.toSet())
+        val row = OfflineMapList.rows(OfflineMapList.Inputs(records = listOf(r), unreadableFiles = p.files.unreadable.toSet())).single()
+        assertEquals("This map cannot be read now", row.stateLine)
+        assertEquals("It cannot be brought back from this phone.", row.removeWarns)
+        assertTrue(OfflineMapList.asksBeforeRemove(row))
+        assertNull(OfflineMapList.rows(OfflineMapList.Inputs(records = listOf(r))).single().removeWarns) // another phone's list: it was never here
+        p.remove(a.id)
+        assertTrue(p.store.all().isEmpty() && p.imports.list()!!.isEmpty())
+    }
+
+    /** The storage with the file is taken out and put in again, at each stage: nothing is lost, and nothing tells the user to remove the map. */
+    @Test
+    fun aStorageThatIsAwayAndComesBack() {
+        for (stage in 0..2) {
+            val p = Phone("away$stage")
+            val f = p.put("rainier-outdoors.pmtiles", at = p.external)
+            if (stage == 0) p.free = 0
+            p.begin()
+            if (stage == 2) { // the second account made, the file kept
+                p.start()
+                p.sync = { throw IOException("Input/output error") }
+                p.begin()
+                p.sync = {}
+                assertNotNull(p.area("rainier").archives.single().second)
+            }
+            p.free = Long.MAX_VALUE
+            assertTrue(f.isFile, "$stage")
+            val aside = File(p.external.parentFile, "aside")
+            ReplaceFile.atomicRename(p.external, aside)
+            repeat(2) { p.start(); p.begin() }
+            val a = p.area("rainier")
+            assertEquals(if (stage == 0) "The file of this map cannot be found. It may be on storage that is not connected." else null, p.line(a), "$stage")
+            if (stage > 0) p.assertReads(why = "$stage")
+            p.external.deleteRecursively()
+            ReplaceFile.atomicRename(aside, p.external)
+            p.assertReads(why = "$stage")
+            repeat(3) { p.start(); p.begin(); p.assertReads(why = "$stage") }
+            assertFalse(f.exists(), "$stage")
+            assertEquals(listOf(a.id), p.files.all().map { it.id }, "$stage")
+            assertNull(p.line(a), "$stage")
+        }
+    }
+
+    /** Each file of the store in turn goes after the first account: the second one finds it, the file stays, and the map is unpacked anew. */
+    @Test
+    fun aBlockLostBetweenTheAccountsKeepsTheFile() {
+        val names = Phone("names").let { p -> p.put("rainier-outdoors.pmtiles"); p.begin(); p.store.all().size }
+        assertTrue(names >= 2, "$names")
+        for (i in 0 until names) {
+            val p = Phone("lost$i")
+            val f = p.put("rainier-outdoors.pmtiles")
+            p.begin()
+            val h = p.store.all().sortedBy { it.path }[i]
+            assertTrue(File(p.store.root, h.path).delete())
+            p.start()
+            p.begin()
+            assertTrue(f.isFile, h.path)
+            assertNull(p.area("rainier").archives.single().second)
+            p.assertReads(why = h.path)
+            p.start()
+            p.begin()
+            assertFalse(f.exists(), h.path)
+            p.assertReads(why = h.path)
+        }
+    }
+
+    /**
+     * Every connection of a JVM asks the proxy selector first, `URL.openConnection` and `Socket` alike, and the app has no other way out: none is opened by
+     * the whole of it, over the app's own list. What hears of a changed list in the app ([Areas]) is read here, and counted on a device by `packs-*`.
+     */
+    @Test
+    fun nothingIsAskedOfTheNetwork() {
+        val asked = ArrayList<String>()
+        val was = java.net.ProxySelector.getDefault()
+        java.net.ProxySelector.setDefault(object : java.net.ProxySelector() {
+            override fun select(uri: java.net.URI): List<java.net.Proxy> { synchronized(asked) { asked += "$uri" }; throw IllegalStateException("a request: $uri") }
+            override fun connectFailed(uri: java.net.URI, sa: java.net.SocketAddress, e: IOException) = Unit
+        })
+        try {
+            runCatching { java.net.URI("http://127.0.0.1:9/").toURL().openConnection().connect() }
+            val first = asked.size
+            assertTrue(first > 0, "the trap: $asked")
+            runCatching { java.net.Socket().use { it.connect(java.net.InetSocketAddress("127.0.0.1", 9), 100) } }
+            assertTrue(asked.size > first, "the trap: $asked")
+            asked.clear()
+            val p = Phone("offline", real = true)
+            p.put("rainier-dem.pmtiles", 1)
+            p.put("rainier-outdoors.pmtiles", 2)
+            repeat(3) { p.start(); p.begin(); p.assertReads() }
+            assertNull(io.github.jasondorjeshort.dystopo.app.areas.keptAsk(MapFiles.recordOf(p.area("rainier")))) // so the loop that fetches has nothing to do for it
+            assertEquals(emptyList(), asked)
+        } finally { java.net.ProxySelector.setDefault(was) }
+        val areas = File("src/main/kotlin/io/github/jasondorjeshort/dystopo/app/areas/Areas.kt").readText()
+        assertEquals(listOf("service.cache.recountPinned()"), Regex("onPinsChanged = \\{ (.*) \\}").findAll(areas).map { it.groupValues[1] }.toList())
+        val becomes = areas.substringAfter("internal fun packBecomes(").substringBefore("\n    }")
+        assertEquals(listOf("load", "withPackAs", "clear", "packBecomes", "changed"), Regex("(\\w+)\\(").findAll(becomes).map { it.groupValues[1] }.filter { it !in setOf("toList", "if", "for") }.toList())
+    }
+
     @Test
     fun theRowsOfAMapFileNeverAskToOpenIt() {
         val p = Phone("rows")
@@ -513,7 +786,14 @@ class PackMigrationTest {
         assertEquals("Tidying this map", line(with { it.copy(first = null) }))
         assertNull(line(with { it.copy(stays = FileAreas.Stays.CHANGED) })) // the store has it all
         for (s in FileAreas.Stays.entries) assertFalse(line(with { it.copy(first = null, stays = s) })!!.contains("Open", ignoreCase = true), "$s")
-        assertEquals(OfflineMapList.MAP_FILE_PART, line(with { it.copy(lost = 1) }))
+        for (s in FileAreas.Stays.entries) assertFalse(line(with { it.copy(first = null, stays = s) })!!.contains("Remove"), "$s")
+        assertEquals("Some of its map detail is missing. The rest still works.", line(with { it.copy(pieces = 9, lost = 1) }))
+        assertEquals("All of its map detail is missing.", line(with { it.copy(pieces = 9, lost = 9) }))
+        val two = a.copy(archives = a.archives.map { it.copy(pieces = 9, lost = 1) }.let { it + it.single().copy(layer = BlockLayer.ELEVATION) })
+        assertEquals("Some of its map detail and elevation is missing. The rest still works.", line(two))
+        assertEquals("Some of its map detail and all of its elevation is missing. The rest still works.", line(two.copy(archives = two.archives.map { if (it.layer == BlockLayer.MAP) it else it.copy(lost = 9) })))
+        assertEquals("It cannot be brought back from this phone.", row(a).removeWarns)
+        assertTrue(OfflineMapList.asksBeforeRemove(row(a)))
         assertFalse("again" in OfflineMapList.fileComesBack(a, setOf(BlockLayer.MAP)))
         assertFalse("open" in OfflineMapList.updateLoses(a, MapFiles.successorOf(a)))
         assertEquals("Rainier, 45%. Nothing is downloaded.", filesText("Rainier", 45))

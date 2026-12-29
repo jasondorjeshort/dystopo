@@ -11,6 +11,7 @@ import io.github.jasondorjeshort.dystopo.app.packIdentity
 import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.areas.BlockCopy
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
+import io.github.jasondorjeshort.dystopo.areas.BlockOrigin
 import io.github.jasondorjeshort.dystopo.areas.BlockSet
 import io.github.jasondorjeshort.dystopo.areas.UnpackAccount
 import io.github.jasondorjeshort.dystopo.areas.UnpackRefusedException
@@ -34,7 +35,10 @@ import java.util.UUID
  * then the copy deleted ([step]). The user's own file is never touched.
  *
  * **The copy stays** whenever anything is not as it should be: the area list not read whole or without the area, another hash, a tile that cannot be
- * read, no space, a write that failed. [Archive.stays] says why. A kill anywhere leaves a state from which [work] goes on.
+ * read, no space, a write that failed, a folder whose names could not be put on the disk ([secured]). [Archive.stays] says why. A kill anywhere leaves a state from which [work] goes on.
+ *
+ * **The note is there twice** ([NOTE], then [SPARE]): once a copy went, it alone says which blocks are the map. One that cannot be read is taken from the
+ * other and written again at [begin]; where neither can be, the area is [unreadable] and its row says so.
  *
  * **"Update from ..."** ([replace]): the file's area leaves the list, and goes only once the area in its place is on the list and whole. Should that one
  * leave the list before, the file's area comes back ([back]), with what is left of it.
@@ -172,19 +176,29 @@ class FileAreas(
     /** Those that [remove] waits to take: the work on them ends. */
     private val leaving: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
-    /** Folders whose note could not be read: neither used nor deleted. */
+    /** Folders neither of whose notes could be read: not used, and deleted by the user's Remove alone. */
     @Volatile var unreadable: List<String> = emptyList()
         private set
+
+    /** T587: whether [id] has blocks here, though nobody knows which files they came of: they stay as long as it is not removed. */
+    fun isUnread(id: String): Boolean = id in unreadable && id !in leaving
 
     /** The area worked on, with its percent. */
     @Volatile var progress: Pair<String, Int>? = null
         private set
 
+    /** T587: the areas whose two notes are not the same: written again by [begin], and no copy goes before they are. */
+    private val mending: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
     init {
+        fun text(f: File) = try { f.readText() } catch (e: IOException) { null }
+        fun read(f: File, text: String?) = try { text?.let(::parse)?.takeIf { it.id == f.name } } catch (e: RuntimeException) { null }
         val bad = ArrayList<String>()
         for (f in dir.listFiles().orEmpty().filter { it.isDirectory && !it.name.startsWith(NEW) }.sortedBy { it.name }) {
-            val a = try { parse(File(f, NOTE).readText()).takeIf { it.id == f.name } } catch (e: IOException) { null } catch (e: RuntimeException) { null }
+            val (note, spare) = NOTES.map { text(File(f, it)) }
+            val a = read(f, note) ?: read(f, spare)
             if (a == null) bad += f.name else areas[a.id] = a
+            if (a != null && note != spare) mending += a.id // damaged, or killed between the two
         }
         unreadable = bad
         changed()
@@ -290,7 +304,8 @@ class FileAreas(
         fresh.deleteRecursively()
         if (!fresh.mkdirs()) throw IOException("the folder for the file could not be made")
         val shown = pack?.shown ?: nameOf(name, taken)
-        val mount = generateSequence(1) { it + 1 }.map { if (it == 1) "$name (file)" else "$name (file $it)" }.first { n -> known().none { it.mount == n } }
+        // T587: the names of the maps whose notes cannot be read are on the list alone: the new one passes them by.
+        val mount = generateSequence(1 + unreadable.size) { it + 1 }.map { if (it == 1) "$name (file)" else "$name (file $it)" }.first { n -> known().none { it.mount == n } }
         val archives = files.zip(hashes) { f, hash ->
             if (pack != null) return@zip archiveOf(f, f.part, hash).copy(copy = f.part.path)
             at(Step.MOVE, f.part)
@@ -307,11 +322,11 @@ class FileAreas(
             archives, dataMs = files.firstNotNullOfOrNull { it.dataMs },
         )
         at(Step.NOTE, fresh)
-        ReplaceFile.write(File(fresh, NOTE), MiniJson.encode(a.json()))
+        for (n in NOTES) ReplaceFile.write(File(fresh, n), MiniJson.encode(a.json()))
         at(Step.MOVE, fresh)
         ReplaceFile.atomicRename(fresh, folder(id))
-        BlockStore.syncFolder(dir)
-        synchronized(areas) { areas[id] = a; changed() }
+        synchronized(areas) { areas[id] = a; changed() } // before the sync: the folder is there, whatever that says
+        store.securedNames(dir) // asked again before a copy goes ([secured])
         return a
     }
 
@@ -352,6 +367,10 @@ class FileAreas(
         for (id in known().map { it.id }) locked(id) {
             val a = get(id)
             val listed = host.areas()
+            if (a != null && id in mending) try {
+                host.told("${a.name}: its two notes are not the same and are written again")
+                note(a)
+            } catch (e: IOException) { host.told("$id: ${e.message}") } // the next start
             when {
                 a == null || listed == null || a.removed && !host.listWhole() -> {} // T587: a list made again does not say whether it was saved without [a]
                 a.removed && a.id in listed -> { note(a.copy(removed = false)); host.reopen() } // the list was not saved without it
@@ -445,7 +464,8 @@ class FileAreas(
     private fun unread(a: UnpackAccount) = a.missing.values.sum()
 
     /**
-     * The account of a later start, and then the delete: the one place where a copy goes. False: the store does not have it all any more, so the first
+     * The account of a later start, and then the delete: the one place where a copy goes, and only once the names of all that takes its place are on
+     * the disk ([secured]); until then it stays, and each later start makes the account and asks again. False: the store does not have it all any more, so the first
      * account is taken back and the copy is read again.
      */
     private fun second(id: String, l: BlockLayer, copy: File): Boolean {
@@ -464,6 +484,7 @@ class FileAreas(
             return false
         }
         set(id, l) { it.copy(second = Account(x.dataset, start, now()), stays = null, pieces = pieces(id, it)) }
+        if (!secured(id, x)) { host.told("$id, ${l.route}: a folder could not be synced, or the note not written; its copy stays"); return true }
         if (stamp(copy) != was || !listed() || id in leaving) return true
         at(Step.DELETE, copy)
         if (!copy.delete()) { host.told("$id: ${copy.name} could not be deleted"); return true }
@@ -471,6 +492,13 @@ class FileAreas(
         host.told("$id, ${l.route}: its copy went, ${account.stored} tiles are in the store")
         return true
     }
+
+    /**
+     * T587: whether a power cut now would leave the blocks and the trunk file of [x], and the note that says whose they are with its second account.
+     * It syncs the folders itself: an account reads what the system knows of them, which may be more than the disk has.
+     */
+    private fun secured(id: String, x: Archive): Boolean =
+        (id !in mending || get(id)?.let(::spare) == true) && unpacker.secured(x.layer, x.dataset, id) && listOfNotNull(folder(id), dir, dir.absoluteFile.parentFile).all(store::securedNames)
 
     private fun onStep(id: String) {
         if (id in leaving) throw Gone()
@@ -503,8 +531,12 @@ class FileAreas(
         ofPack(x).filter { it.exists() }.all { f -> at(Step.DROP, f); f.delete() || !f.exists() }
     }
 
-    /** What the store has of area [id]: the blocks its files made. */
-    fun blocksOf(id: String): BlockSet = get(id)?.archives.orEmpty().fold(BlockSet.EMPTY) { all, x -> all.plus(unpacker.wanted(x.layer, x.dataset, id)) }
+    /** What the store has of area [id]: the blocks its files made. T587: without a note, all that is its own. */
+    fun blocksOf(id: String): BlockSet {
+        val maps = get(id)?.archives?.map { it.layer to it.dataset }
+            ?: if (id in unreadable) store.all().filter { it.meta.owner == id && it.meta.origin == BlockOrigin.FILE }.map { it.layer to it.meta.dataset }.distinct() else emptyList()
+        return maps.fold(BlockSet.EMPTY) { all, (l, dataset) -> all.plus(unpacker.wanted(l, dataset, id)) }
+    }
 
     /**
      * [id] is about to leave the list: its work ends, and it is written down that it goes. [act] takes it off the list with the blocks it is given and
@@ -524,6 +556,9 @@ class FileAreas(
             if (was != null) {
                 host.reopen()
                 if (released) drop(id)
+            } else if (released && id in unreadable) {
+                drop(id) // T587: a pack's file is a pack without it, so it is not touched
+                if (!folder(id).exists()) unreadable = unreadable - id
             }
             out
         }
@@ -546,7 +581,7 @@ class FileAreas(
         at(Step.DROP, folder(id))
         if (folder(id).exists()) try { ReplaceFile.atomicRename(folder(id), going) } catch (e: IOException) { return host.told("$id: its folder could not go: ${e.message}") } // the next start
         synchronized(areas) { areas.remove(id); changed() }
-        BlockStore.syncFolder(dir)
+        store.securedNames(dir)
         for (f in going.walkBottomUp()) { at(Step.DROP, f); f.delete() }
     }
 
@@ -622,6 +657,20 @@ class FileAreas(
         at(Step.NOTE, f)
         ReplaceFile.write(f, MiniJson.encode(a.json()))
         synchronized(areas) { areas[a.id] = a; changed() }
+        spare(a)
+    }
+
+    /** Writes the note once more; false: it could not be, which is no reason to give up what it says, but one to keep a copy ([secured]). */
+    private fun spare(a: Area): Boolean = try {
+        val f = File(folder(a.id), SPARE)
+        at(Step.NOTE, f)
+        ReplaceFile.write(f, MiniJson.encode(a.json()))
+        mending -= a.id
+        true
+    } catch (e: IOException) {
+        mending += a.id
+        host.told("${a.name}: ${e.message}")
+        false
     }
 
     private fun set(id: String, l: BlockLayer, f: (Archive) -> Archive) {
@@ -638,6 +687,10 @@ class FileAreas(
     companion object {
         const val DIR = "imports"
         const val NOTE = "area.json"
+
+        /** T587: the note once more, written after it. */
+        const val SPARE = "area.json.spare"
+        private val NOTES = listOf(NOTE, SPARE)
         const val VERSION = 1
 
         /** A folder an import has not finished. */
