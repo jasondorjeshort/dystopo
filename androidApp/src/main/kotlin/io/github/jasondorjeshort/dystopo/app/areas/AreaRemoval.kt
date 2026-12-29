@@ -255,11 +255,20 @@ internal fun Areas.pinnedByOthers(id: String): AreaPins {
  */
 fun Areas.countBytes(r: Record): Long? = runCatching {
     val m = manifest(r.id) ?: return null
-    OnlineService.get(app).cache.bytesWhere(pinned = null, matches = removalMatcher(byPrefixOf(m.items.filterIsInstance<TilesItem>(), r)) { false }) +
+    val phones = OnlineService.get(app).fetcher?.sourceList.orEmpty().filter { it.peer }.map { it.key }.toSet()
+    val byPrefix = countedPrefixes(byPrefixOf(m.items.filterIsInstance<TilesItem>(), r), phones, r.blocksOnly)
+    OnlineService.get(app).cache.bytesWhere(pinned = null, matches = removalMatcher(byPrefix) { false }) +
         blockBytes(OnlineService.get(app).blocks, wantedBlocks.of(r), itsCopies(r)) // T572a
 }.onFailure { Log.w(TAG, "counting ${r.name} failed", it) }.getOrNull()
 
 // end T386
+
+/**
+ * T586: the prefixes (`<source>/<route>`) an area's loose tiles are counted under. One whose tiles are all in blocks ([blocksOnly]) has none under a
+ * phone in use as a source ([phones], their keys): the map fetched those to show them. An older area may have been downloaded through one. Pure.
+ */
+internal fun countedPrefixes(byPrefix: Map<String, TilesItem>, phones: Set<String>, blocksOnly: Boolean): Map<String, TilesItem> =
+    if (!blocksOnly || phones.isEmpty()) byPrefix else byPrefix.filterKeys { it.substringBefore('/') !in phones }
 
 /**
  * T615: the estimate beside [countBytes], of the same ground: all that a download of [r] asks [server] for, and what the blocks hold for it beyond that
