@@ -52,8 +52,8 @@ class SkyListTest {
 
     @Test
     fun thePanoramaKeepsItsPlaceLineHeadingAndPickAndLosesTheList() {
-        for (p in listOf("PlaceRow(", "SkyViewHeading(", "PickedPeak(", "FlightCardHost(", "ListButton(")) assertTrue(p in panorama, "the Panorama lost $p")
-        for (p in listOf("LayerToggles(", "TerrainLine(", "FlightsSection(", "PeaksSection(", "SunSection(", "SatellitesSection(", "verticalScroll(")) {
+        for (p in listOf("PlaceRow(", "SkyViewHeading(", "PickedPeak(", "FlightCardHost(")) assertTrue(p in panorama, "the Panorama lost $p")
+        for (p in listOf("LayerToggles(", "TerrainLine(", "FlightsSection(", "PeaksSection(", "SunSection(", "SatellitesSection(", "verticalScroll(", "ListButton(")) { // T622: no list button, the switch's "List" is the way in
             assertFalse(p in panorama, "the Panorama still hosts $p")
         }
     }

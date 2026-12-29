@@ -57,8 +57,8 @@ Debug routes: `android-debug-routes.md` (Panorama view). The choices it is built
 - **The overlays** (T351; `shared/.../horizon/PanoramaOverlays.kt`, the pure rule, and `PanoramaOverlaysTest`; hosted by
   `app/panorama/PanoramaLens.kt`'s `LensOverlays`): each overlay is a box placed by one rule; the towns' and the
   flights' names keep off every box (the edge arrow's included: T331's follow-up), the peaks' names no longer do (T514,
-  The names below: they pass under the overlays). The tape along the top; at the upper right "Layers" and
-  "List view" side by side (one above the other when they do not fit); at the upper left a column of the place line with
+  The names below: they pass under the overlays). The tape along the top; at the upper right "Layers"
+  and the Settings gear at its right (the gear alone above it when the two do not fit in one row); at the upper left a column of the place line with
   "Back to here" (at a chosen point only; at the fix the lens shows no place line, the plot's spoken label still starts
   with it), a picked peak's line with "View from here" and the weak-compass line, beside the upper right buttons while
   280 dp is left there, else under them across the width (a plate that would run into a lower one goes under the upper
@@ -79,10 +79,10 @@ Debug routes: `android-debug-routes.md` (Panorama view). The choices it is built
   closes it; the lens does not turn while it is open. `POST /panorama?layers=1|0`; `GET /panorama` `layersOpen`,
   `layersPx`. **What the lens no longer shows without a tap:** the heading "Panorama view" and its help, the layer
   toggles (behind Layers) and, at the fix, the "Your location" line.
-- **The list button** "List view" (T344; the List's second way in; its place is flagged for the owner, ADR 0031) stands
-  at the upper right beside "Layers". No Close button.
+- **No list button** (T622, the owner; T344 had put a "List view" button beside "Layers"): the switch's "List" is the
+  way into the List. No Close button.
 - **The List view** (T344; `app/skylist/`, the owner's Answer of 2026-11-22, step one's first half): the switch's fourth
-  segment, "List", and the Panorama's "List view" button open one page for the same place and moment: the place line and
+  segment, "List", opens one page for the same place and moment: the place line and
   "List view" with its help (they stay), a picked peak's line, then a list that scrolls: "Show:" with the Horizon view's
   toggles (Satellites, Peaks, Sun, and Flights while Flight tracking is on: the same synced settings; at a chosen point
   Satellites and Flights disabled with the Horizon view's sentence), the terrain line, then the Flights, Peaks (its count

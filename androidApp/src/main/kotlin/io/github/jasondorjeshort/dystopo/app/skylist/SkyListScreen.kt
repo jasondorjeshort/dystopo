@@ -71,9 +71,6 @@ import io.github.jasondorjeshort.dystopo.render.UnitFormat
 object SkyListStrings {
     /** The heading over the list. */
     const val TITLE = "List view"
-
-    /** The Panorama's small button that opens the List (its second way in, besides the switch's fourth segment). */
-    const val OPEN = "List view"
 }
 
 /**
@@ -84,11 +81,11 @@ object SkyListStrings {
  * were laid out, for `GET /skylist`.
  */
 object SkyList {
-    /** The view the List was last opened from (the switch's segment, the Panorama's button), or null. */
+    /** The view the List was last opened from (by the switch's segment), or null. */
     @Volatile var from: SkyView? = null
         private set
 
-    /** Main thread: the List opens from [v] (the switch's [ViewSwitch.select] and the Panorama's button). */
+    /** Main thread: the List opens from [v] (the switch's [ViewSwitch.select]). */
     fun entered(v: SkyView) {
         from = v
     }
@@ -98,11 +95,6 @@ object SkyList {
      * set. Otherwise the Panorama opens as the switch opens it (the aim at opening, choice (c) of wave 45).
      */
     fun keepsAim(): Boolean = from == SkyView.PANORAMA && PanoramaUi.aim != null
-
-    /** The Panorama's list button: the List opens over the same place (main thread). */
-    fun openFromPanorama() {
-        ViewSwitch.select(SkyView.LIST)
-    }
 
     /**
      * A row's tap (main thread): the Panorama shows, turned to the row's thing (T327's behaviour; the target's rule is
