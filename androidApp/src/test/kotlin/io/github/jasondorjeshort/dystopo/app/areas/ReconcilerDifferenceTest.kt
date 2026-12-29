@@ -231,10 +231,16 @@ class ReconcilerDifferenceTest {
         /** Called at each step of the store. */
         var hook: (String) -> Unit = {}
         val store = BlockStore(File(at, "blocks"), step = { s, _ -> hook(s.name) }, clock = { BlockClock(clock, BlockClock.WRITTEN_MS) }).also { open += it }
+        private val marks = object : SchemaMarks {
+            private val of = java.util.concurrent.ConcurrentHashMap<String, MapSchema>()
+            override fun mark(tileKey: String, schema: MapSchema) { of[tileKey] = schema }
+            override fun schemaOf(tileKey: String): MapSchema? = of[tileKey]
+        }
         private val cache = TileCache(File(at, "tiles"), 1L shl 28) { clock }
-        private val held = BothStores(store, LooseTiles(cache, { CachedRows().also { r -> cache.forEachKey { r.add(it) } } }) { SchemaMarks.None })
+        private val held = BothStores(store, LooseTiles(cache, { CachedRows().also { r -> cache.forEachKey { r.add(it) } } }) { marks })
         val fetcher = OnlineFetcher(server.url, cache, clock = { clock }).also { f ->
             f.pins = VersionPins.None
+            f.schemas = marks
             f.held = held
             f.blocksAsk = UrlConnectionBlocksAsk(2_000, 1_000)
         }
