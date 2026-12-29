@@ -15,7 +15,7 @@ Every task is done only when: (1) `./gradlew check` passes (existing tests plus 
 ## Wave 62: the rest of one kind of map download (ADR 0089; split from wave 61 on 2026-12-29)
 
 **Why a wave of its own** (the owner, 2026-12-29: "Is this alpha 62 with wave 61? We need to keep those in sync." and "we'd want to just count this as a new wave even though it's an excension of the last?"): a wave has its alpha's number, so what is left of wave 61 after v0.1.61-alpha ships as v0.1.62-alpha and is wave 62. The plan, its critics, the files in series and the figures are wave 61's (`docs/tasks/wave-61.md`) and hold for these tasks; where a task or its text says "the last alpha", it is v0.1.62-alpha. The short wave of fixes that was called wave 62 is wave 63.
-**Order:** T621, T586, T620, T583b, T587, T589, T590, T591 and T578e (T583b and T578e may be dropped if late), then the closing sweep, whole, and v0.1.62-alpha. T585, T618 and T619 are merged. Two heavy lanes at most.
+**Order:** T621, T586, T620, T622 (small, whenever a lane is free), T583b, T587, T589, T590, T591 and T578e (T583b and T578e may be dropped if late), then the closing sweep, whole, and v0.1.62-alpha. T585, T618 and T619 are merged. Two heavy lanes at most.
 **Not merged before the sweep of this wave:** nothing of T608 (another session's).
 
 ### T621. The areas steps do not depend on the week's public map [a tool's bug, found in T619, 2026-12-29; before the closing sweep and any run of an areas step]
@@ -113,6 +113,15 @@ Every task is done only when: (1) `./gradlew check` passes (existing tests plus 
 **Done when:** a finished area on public ground, flat and steep, widened to about twice its size: what Edit shape says is within 20 % of what then comes, in bytes, and its map tiles are those fetched; an area with nothing held says what it says today; the cause of (2) is in the report with the store's state; the new strings are in the report; `OfflineMapListTest` has a row for a finished record whose resumed download is ending ("Downloading", T618's follow-up); `check` green.
 **Checks:** none beyond `check` and the step.
 **Status:** merged 2026-12-29 (7b1b0867f), judge MERGE WITH NOTES; flat and steep ground within 3 %, flat towards hills 14 % too low (accepted: its own tiles cannot tell). Follow-ups: a raise of detail, a new area in the picker, a trip and the refresh's daily allowance still use the fixed figures; the budget's sentence for a download that stops under way (`docs/ideas/2026-12-29-the-budget-sentence-when-a-download-stops-under-way.md`); Retry's 409 not asserted; `BlockMoveWork`'s use of `sizeOf` untested; the closing sweep is the independent run of `edit-shape` on this code.
+
+### T622. The Panorama's "List view" button goes [the owner, 2026-12-29; small, before v0.1.62-alpha]
+
+**Goal:** the owner: "Panorama view's "list view" button is useless. The list view is in the selector down below. Quick bugfix for soon." The button at the upper right of the Panorama (`ListButton`, `panorama/PanoramaScreen.kt`) opens the same List view as "List" in the switch at the bottom (`controls/ViewSwitch.kt`). The button goes; Layers and the Settings gear stay and close the gap.
+**Read on 2026-12-29:** `SkyList.openFromPanorama` only calls `ViewSwitch.select(SkyView.LIST)`, the switch's own action, so nothing moves to the switch.
+**Owns:** `app/panorama/PanoramaScreen.kt` (`ListButton`, its row, the KDoc); `app/skylist/` (`openFromPanorama`, `SkyListStrings.OPEN`, the KDoc of `POST /skylist?open=1`, which then opens the List as the switch does); their tests; `tools/android-ui.py` (the steps that tap `LIST_BUTTON` tap the switch's "List"), `tools/android-a11y.py` (its text only); `docs/reference/android-horizon-view.md`.
+**Interacts with:** none of this wave's.
+**Done when:** the Panorama shows no "List view" button, upright, on its side and at text size 2.0, with nothing overlapping where it was (frames viewed); from the Panorama at a chosen place the switch's "List" opens the List at that same place and Back leads where it leads from the switch today; the `features` steps that used the button are green by the switch; `check` green.
+**Checks:** none beyond `check` and the steps.
 
 ## Beside the waves: the home site
 
