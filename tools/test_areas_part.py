@@ -421,9 +421,36 @@ class EditShape(unittest.TestCase):
             bad = part.sizes_problems("flat", {**self.WIDE, **more})
             self.assertTrue(any(says in b for b in bad), (more, bad))
         self.assertTrue(part.sizes_problems("flat", {**plain, "wants": 348}), "the newer map was not noticed")
-        far = {**self.WIDE, "cameBytes": 21_500_000}
-        self.assertEqual((len(part.sizes_problems("flat", far)), part.sizes_problems("hills beside", far)), (1, []), "30 % too low")
+        far = {**self.WIDE, "cameBytes": 19_300_000}
+        self.assertEqual((len(part.sizes_problems("flat", far)), part.sizes_problems("hills beside", far)), (1, []), "22 % too low")
+        self.assertEqual(len(part.sizes_problems("hills beside", {**self.WIDE, "cameBytes": 21_000_000})), 1, "29 % too low, as it was without the floor")
         self.assertEqual(len(part.edit_shape_problems({**self.GOOD, "sizes": {"flat": {**self.WIDE, "cameMap": 1}}})), 1)
+
+    SAYS = "This area is about 46 MB; 0.1 MB of your 40 MB offline budget is in use. Make the area smaller, choose less detail, or raise the budget in Settings \u203a Storage."
+    REST = {"state": "partial", "error": SAYS, "came": 0, "lost": 0, "asked": 3}
+    GUARD = {"before": 25_000_000, "shown": 12_800_000, "shownFits": True, "budget": 39_000_000, "stopped": {**REST, "came": 90, "asked": 95, "fetched": 90, "over": 2_500_000},
+             "waited": REST, "restarted": REST, "retried": REST, "whole": {"state": "done", "error": None, "came": 200, "lost": 0, "asked": 112, "bytes": 60_000_000}}
+
+    def test_the_budget_ends_a_pass(self):
+        """T619"""
+        self.assertEqual(part.guard_problems(self.GUARD), [])
+        for of, more, says in (("budget", 60_000_000, "lie between"), ("shown", 14_500_000, "lie between"), ("shownFits", False, "lie between"), ("stopped", {"state": "done", "error": None}, "ended as done"),
+                               ("stopped", {"error": "Stopped: the phone is full"}, "ended as partial"), ("stopped", {"over": 0}, "0 bytes past"), ("stopped", {"over": 30_000_000}, "30000000 bytes past"),
+                               ("stopped", {"came": 80}, "90 tiles fetched"), ("stopped", {"came": 200}, "200 kept of 200"), ("waited", {"came": 4}, "waited"), ("restarted", {"asked": 400}, "restarted"),
+                               ("retried", {"error": None}, "retried"), ("retried", {"lost": 1}, "retried"), ("whole", {"state": "partial"}, "larger budget"), ("whole", {"asked": 500}, "larger budget")):
+            bad = part.guard_problems({**self.GUARD, of: {**self.GUARD[of], **more} if isinstance(more, dict) else more})
+            self.assertTrue(any(says in b for b in bad), (of, more, bad))
+        self.assertEqual(len(part.edit_shape_problems({**self.GOOD, "guard": {**self.GUARD, "waited": {**self.REST, "came": 4}}})), 1)
+
+    def test_a_larger_tile_is_the_same_picture(self):
+        """T619"""
+        end = b"\0\0\0\0IEND\xaeB`\x82"
+        a, b = (part.padded(b"\x89PNG\r\n\x1a\n" + b"x" * 40 + end, name, 1000) for name in ("/dem/13/1/2.png", "/dem/13/1/3.png"))
+        self.assertEqual((len(a), a[-12:], a[:48]), (60 + 1000, end, b"\x89PNG\r\n\x1a\n" + b"x" * 40))
+        n = int.from_bytes(a[48:52], "big")
+        self.assertEqual((a[52:56], 48 + 12 + n), (b"tEXt", len(a) - 12))
+        self.assertEqual(part.zlib.crc32(a[52:56 + n]), int.from_bytes(a[56 + n:60 + n], "big"))
+        self.assertNotEqual(a, b)
 
     def test_each_wrong_is_named(self):
         self.assertEqual(part.edit_shape_problems(self.GOOD), [])
