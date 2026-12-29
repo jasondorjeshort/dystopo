@@ -224,6 +224,7 @@ def using(a, b, link, r):
     if not net["ok"]:
         raise RuntimeError(f"B's network is not off: {net}")
     b.dev.restart()  # nothing kept in memory from A
+    bad = []
     try:
         rec = next((x for x in b.areas() if x.get("name") == NAME), None)
         r["record"] = rec and {k: rec.get(k) for k in ("name", "state", "error", "bytes", "source")}
@@ -251,7 +252,6 @@ def using(a, b, link, r):
         b.ask("/areas/ui?open=0", "POST")
     finally:
         fx.network(b.dev, True)
-    bad = []
     if not rec or rec.get("state") != "done":
         bad.append(f"the area's record on B: {r['record']}")
     if not r.get("hikeM") or not 1500 < r["hikeM"] < 8000:
