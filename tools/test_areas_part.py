@@ -1797,17 +1797,25 @@ class ImportArea(unittest.TestCase):
 
 class RefreshDifference(unittest.TestCase):  # T583b
     HASH = "01" + "0a" * 15
-    ONE = {"listings": 1, "blocks": ["/blocks/osm/11/331/721"], "tiles": ["14/2648/5768"], "changed": "14/2648/5768", "servedAt": part.DIFFERENCE_VERSIONS[0], "asked": 1, "wants": 340, "lost": 0, "newer": 0}
-    OLDER = {**ONE, "blocks": [], "tiles": ["8/41/90"] * 340, "asked": 340}
+    ONE = {"listings": 1, "blocks": ["/blocks/osm/11/331/721"], "tiles": ["14/2648/5768"], "changed": "14/2648/5768", "servedAt": part.DIFFERENCE_VERSIONS[0], "asked": 1, "wants": 340, "lost": 0, "newer": 0,
+           "pending": 0, "dem": [], "low": [], "fetched": 1, "grown": 11, "marked": True}
+    OLDER = {**ONE, "blocks": [], "tiles": ["8/41/90"] * 340, "asked": 340, "low": ["osm/7/20/45"] * 2, "fetched": 341}
 
     def test_what_is_wrong(self):
         self.assertEqual(part.difference_problems({"one": self.ONE, "older": self.OLDER}), [])
-        for of, more, says in (("one", {"tiles": []}, "0 were asked for"), ("one", {"tiles": ["14/2648/5768", "14/2648/5769"]}, "2 were asked for"), ("one", {"listings": 5}, "5 times"), ("one", {"blocks": []}, "of 0 blocks"),
+        for of, more, says in (("one", {"tiles": []}, "0 were asked for"), ("one", {"tiles": ["14/2648/5768", "14/2648/5769"]}, "2 were asked for"), ("one", {"listings": 2}, "2 times"), ("one", {"listings": 1, "pending": 1}, "1 answers with"), ("one", {"fetched": 2}, "counts 2 fetched"),
+                               ("one", {"grown": 0}, "grown by 0"), ("one", {"marked": False}, "is not in what"), ("one", {"low": ["osm/7/20/45"]}, "1 tiles under z8"), ("one", {"dem": ["13/1/1"]}, "1 elevation"),
+                               ("older", {"dem": ["13/1/1"]}, "1 elevation"), ("older", {"fetched": 340}, "340 and 1 under z8"), ("one", {"blocks": ["a", "b"]}, "of 2 blocks"), ("one", {"blocks": []}, "of 0 blocks"),
                                ("one", {"servedAt": "20261220"}, "is read at"), ("one", {"lost": 1}, "1 tiles lost"), ("older", {"newer": 2}, "2 blocks still older"),
-                               ("older", {"asked": 339}, "339 map tiles"), ("older", {"listings": 0}, "0 times")):
+                               ("older", {"asked": 339, "fetched": 340}, "339 map tiles"), ("older", {"listings": 0}, "0 times")):
             bad = part.difference_problems({"one": self.ONE, "older": self.OLDER, of: {**(self.ONE if of == "one" else self.OLDER), **more}})
             self.assertEqual(len(bad), 1, bad)
             self.assertIn(says, bad[0])
+        self.assertEqual(part.difference_problems({"one": {**self.ONE, "listings": 3, "pending": 2}, "older": self.OLDER}), [], "what the server was working out is asked for again")
+
+    def test_the_bytes_of_a_tile_in_the_store(self):
+        names = {"no_backup/tiles/k/osm@a/14/2648/5768.pbf": (100, 0), "no_backup/tiles/k/osm@b/14/2648/5768.pbf": (111, 0), "no_backup/tiles/k/dem@b/14/2648/5768.png": (9, 0)}
+        self.assertEqual([part.stored_size(names, "14/2648/5768", v) for v in ("a", "b", "c")], [100, 111, None])
 
     def test_one_block_and_one_tile_of_it_are_said_to_be_others(self):
         groups = [{"version": "a", "hashes": {"9/82/180": self.HASH}}, {"version": "b", "hashes": {"11/332/721": self.HASH, "11/331/721": self.HASH}, "unknown": ["11/330/721"]}]
@@ -1848,8 +1856,13 @@ class RefreshDifference(unittest.TestCase):  # T583b
             ask("/blocks/osm/11/331/721?depth=14")
             self.assertEqual(at.tile, "14/2648/5768")
             self.assertEqual([ask(f"/osm/14/2648/{y}.pbf") for y in (5768, 5769)], [(part.tile_with(b"", False), "new"), (b"", "new")])
-            ask("/osm/14/3008/5662.pbf")  # the view's
-            self.assertEqual((at.listings, len(at.blocks), at.tiles), (1, 1, ["14/2648/5768", "14/2648/5769"]))
+            for path in ("/osm/14/3008/5662.pbf", "/dem/14/3008/5662.png", "/dem/14/2648/5768.png", "/dem/7/20/45.png", "/osm/3/7/2.pbf"):  # the view's, and what no refresh should ask for
+                ask(path)
+            self.assertEqual((at.listings, at.pending, len(at.blocks), at.tiles, at.dem, at.low), (1, 0, 1, ["14/2648/5768", "14/2648/5769"], ["14/2648/5768"], ["dem/7/20/45", "osm/3/7/2"]))
+            hashes.clear()
+            behind["/blocks"]["groups"][0]["pending"] = ["11/331/721"]
+            ask("/blocks", b"{}")
+            self.assertEqual((at.listings, at.pending), (2, 1))
             at.older = True
             with self.assertRaises(urllib.error.HTTPError) as e:
                 ask("/blocks", b"{}")

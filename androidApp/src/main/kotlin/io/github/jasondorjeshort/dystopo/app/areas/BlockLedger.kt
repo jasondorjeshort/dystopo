@@ -26,9 +26,10 @@ internal class BlockLedger(private val file: File, private val step: (Step, File
 
     /**
      * [failedRuns] passes in a row in which the source gave other tiles and not this block's, at its version [failedAt]; [worse] the
-     * version that was refused, and when.
+     * version that was refused, and when; [kept] (T583b) the version at which the source was asked and had nothing newer for this block: older data,
+     * or data it could not name. The block is asked for again all the same; its area's row promises no update meanwhile.
      */
-    data class Facts(val failedRuns: Int = 0, val failedAt: BlockVersion? = null, val worse: Pair<BlockVersion, Long>? = null)
+    data class Facts(val failedRuns: Int = 0, val failedAt: BlockVersion? = null, val worse: Pair<BlockVersion, Long>? = null, val kept: BlockVersion? = null)
 
     private val facts = LinkedHashMap<Pair<BlockKey, String>, Facts>()
 
@@ -74,6 +75,11 @@ internal class BlockLedger(private val file: File, private val step: (Step, File
     fun failed(key: BlockKey, dataset: String, version: BlockVersion) = change(key, dataset) { it.copy(failedRuns = if (it.failedAt == version) it.failedRuns + 1 else 1, failedAt = version) }
 
     fun refused(key: BlockKey, note: WorseNote) = change(key, note.dataset) { it.copy(failedRuns = 0, failedAt = null, worse = note.version to note.atMs) }
+
+    /** T583b: [Facts.kept] at [version]; null: it is so no longer. */
+    fun kept(key: BlockKey, dataset: String, version: BlockVersion?) = change(key, dataset) { it.copy(kept = version) }
+
+    fun isKept(key: BlockKey, dataset: String, version: BlockVersion): Boolean = of(key, dataset).kept == version
 
     /** The block is written: its file says the rest. */
     fun committed(key: BlockKey, dataset: String) = change(key, dataset) { Facts() }
@@ -159,7 +165,7 @@ internal class BlockLedger(private val file: File, private val step: (Step, File
     }
 
     private fun line(at: Pair<BlockKey, String>, f: Facts): String = at.first.let { k ->
-        MiniJson.encode(listOf(k.layer.route, k.z, k.x, k.y, at.second, f.failedRuns, f.failedAt?.let(::list), f.worse?.let { list(it.first) + it.second }))
+        MiniJson.encode(listOf(k.layer.route, k.z, k.x, k.y, at.second, f.failedRuns, f.failedAt?.let(::list), f.worse?.let { list(it.first) + it.second }) + listOfNotNull(f.kept?.let(::list)))
     }
 
     private fun line(at: Pair<String, String>, r: Pair<Int, BlockVersion>): String = MiniJson.encode(listOf(AREA, at.first, at.second, r.first, list(r.second)))
@@ -179,7 +185,7 @@ internal class BlockLedger(private val file: File, private val step: (Step, File
         val l = MiniJson.parse(line) as List<*>
         fun int(i: Int) = (l[i] as Number).toInt()
         val key = BlockKey(BlockLayer.entries.first { it.route == l[0] }, int(1), int(2), int(3))
-        (key to l[4] as String) to Facts(int(5), version(l[6]), version(l[7])?.let { it to ((l[7] as List<*>)[2] as Number).toLong() })
+        (key to l[4] as String) to Facts(int(5), version(l[6]), version(l[7])?.let { it to ((l[7] as List<*>)[2] as Number).toLong() }, version(l.getOrNull(8)))
     } catch (e: RuntimeException) {
         null
     }

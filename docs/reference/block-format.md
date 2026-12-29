@@ -110,7 +110,7 @@ sorted, at every level, so the same facts are the same bytes and one set, in wha
 **`group`** is what the server's listing said the block's tiles come from when they were fetched: `{"version": "20261220_080001_pt", "dataMs": 1797753601000}`,
 the `version` and `dataMs` of its group in `POST /blocks` (`docs/SERVER.md` › What changed), `dataMs` left out where no date is known. It is compared with a later listing
 of the same server only, never with the record's own `version`, which is the route's. A block without it (from before T583b, from a server that has no listing or could not name the
-version, or with tiles the phone already held) is refreshed once and has it then. An app that does not know it keeps it unread. So blocks of one route version may lie in several folders,
+version) is refreshed once and has it then. One made of tiles that lay on the phone already has the listed group only where its hash is the listed one, else the group of the block before it. An app that does not know it keeps it unread. So blocks of one route version may lie in several folders,
 one a group.
 
 ## The trunk file

@@ -2,6 +2,7 @@ package io.github.jasondorjeshort.dystopo.app.areas
 
 import io.github.jasondorjeshort.dystopo.app.blocks.BlockStore
 import io.github.jasondorjeshort.dystopo.app.online.BothStores
+import io.github.jasondorjeshort.dystopo.app.online.Fetch
 import io.github.jasondorjeshort.dystopo.app.online.LooseTiles
 import io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher
 import io.github.jasondorjeshort.dystopo.app.online.SchemaMarks
@@ -82,6 +83,9 @@ class ReconcilerDifferenceTest {
 
         /** Those of [denied] are answered with no bytes, not with a 404. */
         @Volatile var deniedAsEmpty = false
+
+        /** Blocks, as `z/x/y`, that are listed as of an older date. */
+        val older: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
         /** So many asks more say "pending" of every deep block. */
         @Volatile var pending = 0
@@ -190,12 +194,14 @@ class ReconcilerDifferenceTest {
                 if (wait && !key.isTrunk) later += name else if (all.any { it in unknown }) not += name else hashes[name] = hex(TileHash.block(all.map { hash(layer, it) }))
             }
             // The trunk's own group is always known.
-            val trunk = hashes.filterKeys { !keyOf(layer, it).isTrunk }
+            val old = hashes.filterKeys { it in older }
+            val trunk = hashes.filterKeys { !keyOf(layer, it).isTrunk } - old.keys
             return linkedMapOf(
                 "layer" to layer.route, "depth" to depth,
                 "groups" to listOf(
                     linkedMapOf("version" to group, "dataMs" to dataMs, "hashes" to trunk, "unknown" to not, "pending" to later),
-                    linkedMapOf("version" to "trunk", "dataMs" to null, "hashes" to hashes - trunk.keys, "unknown" to emptyList<String>(), "pending" to emptyList<String>()),
+                    linkedMapOf("version" to "trunk", "dataMs" to null, "hashes" to hashes - trunk.keys - old.keys, "unknown" to emptyList<String>(), "pending" to emptyList<String>()),
+                    linkedMapOf("version" to "g0", "dataMs" to 1L, "hashes" to old, "unknown" to emptyList<String>(), "pending" to emptyList<String>()),
                 ),
             ) + if (later.isEmpty()) emptyMap() else mapOf("retryAfterS" to 5)
         }
@@ -215,10 +221,11 @@ class ReconcilerDifferenceTest {
         }
     }
 
-    /** A phone with one finished area, all of it as [server] has it at version 1; [dem]: of elevation instead of the map, at z13 to z15. */
-    private inner class Phone(val server: Server, val dem: Boolean = false, val at: File = File(dir, "p${open.size}").also { it.mkdirs() }, fill: Boolean = true) : LoopAreas {
+    /** A phone with one finished area, all of it as [server] has it at version 1; [dem]: of elevation instead of the map, at z13 to z15; [wide]: in two blocks beside each other. */
+    private inner class Phone(val server: Server, val dem: Boolean = false, val wide: Boolean = false, val at: File = File(dir, "p${open.size}").also { it.mkdirs() }, fill: Boolean = true) : LoopAreas {
         var clock = BlockClock.WRITTEN_MS + 1_000_000_000L
         var waited = 0L
+        var waiting: () -> Unit = {}
 
         /** Called at each step of the store. */
         var hook: (String) -> Unit = {}
@@ -229,7 +236,6 @@ class ReconcilerDifferenceTest {
             f.pins = VersionPins.None
             f.held = held
             f.blocksAsk = UrlConnectionBlocksAsk(2_000, 1_000)
-            f.blocksWait = { waited += it }
         }
         val ledger = BlockLedger(File(at, "blocks.ledger"))
         val asks = Asks(File(at, "asks.json"), now = { clock })
@@ -239,8 +245,8 @@ class ReconcilerDifferenceTest {
         private val ask: AreaAsk = run {
             // In the middle of a z11 square, or of a z13 one: no margin reaches beyond it.
             val z = if (dem) 13 else 11
-            val (x, y) = if (dem) 1326.4 to 2888.4 else 331.4 to 722.4
-            val shape = AreaShape.Box(WebMercator.xToLon(x, z), WebMercator.yToLat(y + 0.02, z), WebMercator.xToLon(x + 0.02, z), WebMercator.yToLat(y, z))
+            val (x, y) = if (dem) 1326.4 to 2888.4 else (if (wide) 331.9 else 331.4) to 722.4
+            val shape = AreaShape.Box(WebMercator.xToLon(x, z), WebMercator.yToLat(y + 0.02, z), WebMercator.xToLon(if (wide) x + 0.2 else x + 0.02, z), WebMercator.yToLat(y, z))
             if (dem) AreaAsk(AreaOfInterest(shape, 7, 7), 7, 15) else AreaAsk(AreaOfInterest(shape, 8, 14), 14, null)
         }
         private val area = LoopArea(Want("a", "a", 1L, listOf(Ask.USER), ask.area.shape, ZoomTriple.of(ask.area), flags = WantFlags(keep = true)), ask, done = true)
@@ -269,12 +275,12 @@ class ReconcilerDifferenceTest {
                 override fun reached() = false
                 override fun count(bytes: Long) = Unit
             },
-            now = { clock }, parallel = 1, wait = { waited += it }, execute = { queued = it },
+            now = { clock }, parallel = 1, wait = { waited += it; waiting() }, execute = { queued = it },
         )
         val wanted = Blocks.wanted(listOf(ask), Blocks.ELEVATION_TOP)
 
-        /** The one block that is no trunk tile, of the layer the test is about. */
-        val key: BlockKey = wanted.walk().map { it.first }.single { !it.isTrunk && it.layer == if (dem) BlockLayer.ELEVATION else BlockLayer.MAP }
+        /** The one block that is no trunk tile, of the layer the test is about; the western one of two. */
+        val key: BlockKey = wanted.walk().map { it.first }.filter { !it.isTrunk && it.layer == if (dem) BlockLayer.ELEVATION else BlockLayer.MAP }.minBy { it.x }
         val route = key.layer.route
         val deep = BlockTiles.whole(key, key.deepest).count
 
@@ -301,8 +307,20 @@ class ReconcilerDifferenceTest {
             return ends.first { it.tap != null }
         }
 
+        /** The map's own view asks for the block's tile [i], once the phone knows the server's version: it lies loose then. */
+        fun view(i: Int) {
+            clock += 3_600_000L
+            fetcher.checkVersions()
+            assertTrue(fetcher.get(route, names()[i].substringAfter('/') + "." + key.layer.ext, fresh = true) is Fetch.Hit)
+        }
+
+        fun cancel() = loop.cancel("a")
+
+        /** What the area's row goes by. */
+        fun standing() = assertNotNull(loop.standing("a"))
+
         fun block() = store.files(key).single { !it.staged }
-        fun names() = ArrayList<String>().also { l -> BlockTiles.forEach(key) { z, x, y -> l += "$route/$z/$x/$y" } }
+        fun names(of: BlockKey = key) = ArrayList<String>().also { l -> BlockTiles.forEach(of) { z, x, y -> l += "$route/$z/$x/$y" } }
 
         /** The block is whole, of the server's route-wide [version], and has the very bytes of the server; [but]: the tiles that have others. */
         fun assertHolds(version: String, but: Set<String> = emptySet()) {
@@ -428,9 +446,90 @@ class ReconcilerDifferenceTest {
                 p.assertAsked(emptyList(), 1, 0)
                 assertEquals(listOf(Reconciler.Reason.DONE, 0), listOf(end.reason, end.left), "no tap waits for it")
                 p.assertHolds("1", but = setOf(p.names()[3]))
+                assertEquals(0, p.standing().newer, "the row promises nothing that this server has not got")
+                assertTrue(BlockLedger(File(p.at, "blocks.ledger")).isKept(p.key, "${p.fetcher.sourceList.first().key}/osm", BlockVersion("2")), "nor after a restart")
             }
             p.assertNoFailedRun()
+            // Another version of the server: nobody knows yet.
+            s.moves(p)
+            s.group = "g3"
+            s.dataMs = 3_000L
+            p.clock += 3_600_000L
+            p.fetcher.checkVersions()
+            assertEquals(4, p.standing().newer, "the block and the trunk's three")
+            p.refresh()
+            p.assertHolds("3")
+            assertEquals(0, p.standing().newer)
         }
+    }
+
+    /** One tile that the map's view fetched meanwhile takes nothing from what is known of the block: older tiles do not come in its place later. */
+    @Test
+    fun aTileOfTheViewLeavesTheBlockItsVersion() {
+        for (unknown in listOf(false, true)) {
+            val s = server()
+            val p = Phone(s)
+            s.moves(p)
+            if (unknown) s.unknown += p.names()[7] else { s.group = "g2"; s.dataMs = 2_000L }
+            p.view(5)
+            s.forget()
+            assertEquals(0, p.refresh().fetched)
+            p.assertAsked(emptyList(), 1, 0)
+            p.assertHolds("2")
+            assertEquals(if (unknown) BlockGroup("g1", 1_000L) else BlockGroup("g2", 2_000L), BlockGroup.of(p.block().meta), "unknown: $unknown")
+            s.assertOlderIsNotFetched(p)
+        }
+    }
+
+    /** What the view fetched is not what the listing speaks of: the block keeps the version it had. */
+    @Test
+    fun aTileOfTheViewThatWasNotListedIsNoneOfTheListedVersion() {
+        val s = server()
+        val p = Phone(s)
+        s.moves(p, 5)
+        p.view(5)
+        val seen = s.tile(p.names()[5])
+        s.changed.clear()
+        s.group = "g2"
+        s.dataMs = 2_000L
+        s.forget()
+        p.refresh()
+        p.assertAsked(emptyList(), 1, 0)
+        assertContentEquals(seen, p.store.content(p.block())!!.tiles.getValue(5).bytes)
+        assertEquals(BlockGroup("g1", 1_000L), BlockGroup.of(p.block().meta))
+    }
+
+    /** All that a stopped pass lacked came by the view: nothing is asked, the listing neither. */
+    @Test
+    fun aBlockWhollyOnThePhoneKeepsItsVersion() {
+        val s = server()
+        val p = Phone(s)
+        s.moves(p, 3, 60)
+        s.group = "g2"
+        s.dataMs = 2_000L
+        s.before = { p.cancel() }
+        assertEquals(Reconciler.Reason.CANCELLED, p.refresh().reason)
+        s.before = {}
+        assertEquals("1", p.block().meta.version.name)
+        for (i in p.names().indices) p.view(i)
+        s.forget()
+        p.refresh()
+        assertEquals(emptyList(), s.tiles.filter { it in p.names() })
+        p.assertHolds("2")
+        assertNotNull(BlockGroup.of(p.block().meta))
+        s.assertOlderIsNotFetched(p)
+    }
+
+    private fun Server.assertOlderIsNotFetched(p: Phone) {
+        moves(p, 3)
+        group = "g0"
+        dataMs = 999L
+        unknown.clear()
+        forget()
+        val before = p.block().meta.raw
+        p.refresh()
+        p.assertAsked(emptyList(), 1, 0)
+        assertEquals(before, p.block().meta.raw)
     }
 
     @Test
@@ -444,6 +543,7 @@ class ReconcilerDifferenceTest {
         assertEquals(0, p.refresh().left)
         p.assertAsked(emptyList(), 1, 0)
         p.assertHolds("1", but = setOf(p.names()[3]))
+        assertEquals(0, p.standing().newer)
         s.forget()
         s.group = "g2"
         p.refresh()
@@ -464,6 +564,7 @@ class ReconcilerDifferenceTest {
         assertEquals(listOf(Reconciler.Reason.DONE, 0), listOf(end.reason, end.left))
         p.assertHolds("1", but = setOf(p.names()[3]))
         p.assertNoFailedRun()
+        assertEquals(1, p.standing().newer, "the server may have it soon")
 
         s.pending = 2
         s.forget()
@@ -514,6 +615,56 @@ class ReconcilerDifferenceTest {
         p.refresh()
         assertEquals(listOf(p.all, 2, 0), listOf(s.tiles.size, s.listings.size, s.blocks.size))
         p.assertHolds("3")
+    }
+
+    @Test
+    fun aStopEndsTheWaitOfATooMany() {
+        for (method in listOf("POST", "GET")) {
+            val s = server()
+            val p = Phone(s)
+            s.moves(p, 3)
+            s.instead = { _, m -> if (m == method) Reply(429, headers = mapOf("Retry-After" to "10")) else null }
+            p.waiting = { p.cancel() }
+            assertEquals(Reconciler.Reason.CANCELLED, p.refresh().reason, method)
+            assertEquals(250L, p.waited, method)
+            p.assertAsked(emptyList(), 1, if (method == "GET") 1 else 0)
+            p.assertHolds("1", but = setOf(p.names()[3]))
+        }
+    }
+
+    /** An answer that fails in the middle of a pass takes nothing from what was heard before: of two blocks the one that is older at the server stays. */
+    @Test
+    fun aFailedAskLeavesWhatWasHeard() {
+        for (olderIsFirst in listOf(false, true)) {
+            val s = server()
+            val p = Phone(s, wide = true)
+            val (older, other) = listOf(p.key, p.key.copy(x = p.key.x + 1)).let { if (olderIsFirst) it else it.reversed() }
+            s.moves(p)
+            for (k in listOf(older, other)) s.changed[p.names(k)[3]] = "at 2"
+            s.older += "${older.z}/${older.x}/${older.y}"
+            s.instead = { _, method -> if (method == "GET") Reply(500) else null }
+            p.refresh()
+            assertEquals(listOf(1, 1), listOf(s.listings.size, s.blocks.size))
+            assertEquals(p.names(other).sorted(), s.tiles.sorted(), "whole, and nothing of the other")
+            assertEquals(listOf("1", "2"), listOf(older, other).map { k -> p.store.files(k).single { !it.staged }.meta.version.name })
+            assertEquals(0, p.standing().newer)
+        }
+    }
+
+    /** One newer tile of the view does not make a whole block of elevation young again. */
+    @Test
+    fun elevationThatIsUnchangedKeepsItsDate() {
+        val s = server()
+        val p = Phone(s, dem = true)
+        s.moves(p)
+        s.unknown += p.names()[7]
+        val before = p.block().fetchedAtMs
+        p.view(5)
+        s.forget()
+        p.refresh()
+        p.assertAsked(emptyList(), 2, 0)
+        p.assertHolds("2")
+        assertEquals(before + 1, p.block().fetchedAtMs)
     }
 
     @Test

@@ -1,5 +1,6 @@
 package io.github.jasondorjeshort.dystopo.app.blocks
 
+import io.github.jasondorjeshort.dystopo.app.areas.blockHash
 import io.github.jasondorjeshort.dystopo.app.areas.hashed
 import io.github.jasondorjeshort.dystopo.app.online.BothStores
 import io.github.jasondorjeshort.dystopo.app.online.Fetch
@@ -139,9 +140,13 @@ internal class BlockGather(
 
     /**
      * T583b: what the source's listing said of a block before it is gathered: of its copy [copy], under which it is then saved with [record] in its
-     * dataset record. [tiles] are those of the block held now that need not be fetched, [atMs] their date.
+     * dataset record. [tiles] are those of the block held now that need not be fetched, [atMs] their date; [keeps]: it is the block's, whatever else the
+     * phone has of it. [hash] is what the listing gave for all its tiles to [depth], null where it did not; [old] the record of the block held now.
      */
-    class Known(val copy: String, val record: Map<String, Any?> = emptyMap(), val tiles: Map<Int, BlockTile> = emptyMap(), val atMs: Long = 0L)
+    class Known(
+        val copy: String, val record: Map<String, Any?> = emptyMap(), val tiles: Map<Int, BlockTile> = emptyMap(), val atMs: Long = 0L,
+        val keeps: Boolean = false, val hash: ByteArray? = null, val depth: Int = 0, val old: Map<String, Any?> = emptyMap(),
+    )
 
     /** The area list as blocks, null when it cannot be read; [generation] is the list's. */
     class Wanted(val blocks: BlockSet?, val generation: Long = 0)
@@ -192,8 +197,16 @@ internal class BlockGather(
         var known: Known? = null
         var phone = false
 
-        /** For [BlockMeta.record]: a tile the source gave since, or none at all from elsewhere, shows that the listing was of this copy. */
-        val record: Map<String, Any?> get() = known?.record?.takeIf { fetched > 0 || !phone }.orEmpty()
+        /**
+         * For [BlockMeta.record], saved with [tiles]: a tile the source gave since, or none at all from elsewhere, shows that the listing was of this
+         * copy, and so does its hash. Else it keeps what the block before it had, whose date is no later than what this one holds.
+         */
+        fun record(tiles: Map<Int, BlockTile>): Map<String, Any?> {
+            val k = known ?: return emptyMap()
+            if (fetched > 0) return k.record
+            val listed = !phone || k.hash != null && BlockContent(key, metaOf(copy), 0L, tiles).hashed(k.depth)?.let(::blockHash).contentEquals(k.hash)
+            return if (listed && k.record.isNotEmpty()) k.record else k.old
+        }
         var fetched = 0
         var failed = 0
         var lacks = BlockTiles()
@@ -367,7 +380,8 @@ internal class BlockGather(
         block.known = known
         val tiles = known.tiles.filterKeys { ask.has(it) && it !in block.tiles }
         block.tiles += tiles
-        if (tiles.isNotEmpty()) block.dates += known.atMs
+        if (known.keeps) block.dates.clear()
+        if (known.keeps || tiles.isNotEmpty()) block.dates += known.atMs
     }
 
     /** What of [ask] a stop kept aside of this refresh ([gather]): fetched at [Open.since] or later. */
@@ -382,7 +396,7 @@ internal class BlockGather(
     /** [saved]: for its own file, with what the listing said; what is kept aside goes by its copy alone. */
     private fun content(block: Open, tiles: Map<Int, BlockTile>, saved: Boolean = false): BlockContent {
         val key = block.key
-        val meta = metaOf(block.copy).let { m -> block.record.takeIf { saved && it.isNotEmpty() }?.let { BlockMeta.of(m.dataset, m.version, record = it) } ?: m }
+        val meta = metaOf(block.copy).let { m -> (if (saved) block.record(tiles) else emptyMap()).takeIf { it.isNotEmpty() }?.let { BlockMeta.of(m.dataset, m.version, record = it) } ?: m }
         // Tiles moved from one store to another are no newer for it; without a version the oldest names the block (`HeldBlock.of`).
         val at = (if (meta.version.name == null) block.dates.minOrNull() else block.dates.maxOrNull()) ?: now()
         val c = BlockContent(key, meta, at, tiles)

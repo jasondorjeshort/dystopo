@@ -500,23 +500,22 @@ class OnlineFetcher(
         return getFrom(s, route, path, { b -> if (route == "osm") gunzipIfNeeded(b) else b }, store = false)
     }
 
-    /** T583b: how a server is asked what changed, and how its "too many requests" is waited out. */
+    /** T583b: how a server is asked what changed. */
     @Volatile internal var blocksAsk: BlocksAsk = UrlConnectionBlocksAsk()
-    @Volatile internal var blocksWait: (Long) -> Unit = Thread::sleep
 
     /**
      * T583b: what the server [source] (its key) says at `/blocks[path]`, to the ask [body], or to none; null for whatever is no good answer: the
      * caller goes on as with a server that has no such thing. Nothing here counts as a failure of the source or of a tile. A 429 with a short
-     * `Retry-After` is asked once more. The public vector source and a phone nearby have no listing and are not asked.
+     * `Retry-After` is asked once more, after [pause], which waits so many ms and says whether to go on. The public vector source and a phone nearby have no listing and are not asked.
      */
-    internal fun askBlocks(source: String, path: String = "", body: ByteArray? = null): ByteArray? {
+    internal fun askBlocks(source: String, path: String = "", body: ByteArray? = null, pause: (Long) -> Boolean): ByteArray? {
         val s = sourceList.firstOrNull { it.key == source }?.takeIf { !it.peer && it.url != DirectSources.SERVER } ?: return null
         for (again in listOf(true, false)) {
             if (clock() < s.downUntil) return null
             val reply = try { blocksAsk.ask("${s.base()}/blocks$path", body) } catch (_: Exception) { return null }
             if (reply.status == 200) return reply.body
             val after = reply.headers[UrlConnectionPieceGet.RETRY_AFTER]?.trim()?.toLongOrNull()?.takeIf { again && reply.status == 429 && it in 0..MOST_BLOCKS_WAIT_S } ?: return null
-            blocksWait(after * 1_000)
+            if (!pause(after * 1_000)) return null
         }
         return null
     }

@@ -42,16 +42,22 @@ class BlockLedgerTest {
         l.failed(map, "10.0.2.2_8765", v1)
         l.refused(dem, WorseNote("s", v2, 77))
         l.failed(dem, "other", BlockVersion())
+        l.kept(dem, "s", v1)
+        l.kept(map, "kept", v2)
         fun check(l: BlockLedger) {
             assertEquals(Facts(2, v1), l.of(map, "10.0.2.2_8765"))
             assertEquals(Facts(), l.of(map, "s"), "each dataset by itself")
-            assertEquals(Facts(0, null, v2 to 77L), l.of(dem, "s"))
+            assertEquals(Facts(0, null, v2 to 77L, v1), l.of(dem, "s"))
+            assertEquals(Facts(kept = v2), l.of(map, "kept"))
+            assertEquals(listOf(true, false, false), listOf(l.isKept(map, "kept", v2), l.isKept(map, "kept", v1), l.isKept(map, "s", v2)))
             assertEquals(WorseNote("s", v2, 77), l.worse(dem, "s"))
             assertNull(l.worse(map, "10.0.2.2_8765"))
             assertEquals(Facts(1, BlockVersion()), l.of(dem, "other"))
         }
         check(l)
         check(BlockLedger(file))
+        l.kept(map, "kept", null)
+        assertEquals(Facts(), BlockLedger(file).of(map, "kept"))
         l.committed(map, "10.0.2.2_8765")
         assertEquals(Facts(), BlockLedger(file).of(map, "10.0.2.2_8765"))
         l.retain { it == map }

@@ -121,11 +121,11 @@ internal interface LoopSource {
     /** Phones nearby, asked first for what is missing. They cost no grant. */
     val peers: List<BlockGather.From> get() = emptyList()
 
-    /** T583b: what it says of the blocks [keys] by content, each to [depth], [BlockListing.MOST] at most; null: nothing that can be used, as an older server. */
-    fun listing(layer: BlockLayer, depth: Int, keys: List<BlockKey>): BlockListing? = null
+    /** T583b: what it says of the blocks [keys] by content, each to [depth], [BlockListing.MOST] at most; null: nothing that can be used, as an older server. [pause] waits so many ms and says whether to go on. */
+    fun listing(layer: BlockLayer, depth: Int, keys: List<BlockKey>, pause: (Long) -> Boolean): BlockListing? = null
 
     /** T583b: the same of the tiles of one block. */
-    fun listing(key: BlockKey, depth: Int): TileListing? = null
+    fun listing(key: BlockKey, depth: Int, pause: (Long) -> Boolean): TileListing? = null
 
     /** Around the gathering of each block. */
     fun <T> during(gather: () -> T): T = gather()
@@ -320,6 +320,9 @@ internal class Reconciler(
 
     private fun isHeldBack(key: BlockKey, offer: SourceOffer?) = offer != null && ledger.isHeldBack(key, offer.dataset, offer.version)
 
+    /** T583b: whether the source was asked for the older block [key] at its version now, and had nothing newer. */
+    private fun isKept(key: BlockKey, offer: SourceOffer?) = offer != null && ledger.isKept(key, offer.dataset, offer.version)
+
     /** The tiles of [key] down to [depth] that the phone does not have of [copy], in a block, kept aside or loose. */
     private fun lacking(copy: String, key: BlockKey, depth: Int): List<Triple<Int, Int, Int>> {
         val tiles = ArrayList<Triple<Int, Int, Int>>()
@@ -496,7 +499,7 @@ internal class Reconciler(
             all.count - lacking(o.dataset + o.version.name?.let { "@$it" }.orEmpty(), n.key, n.depth).count { (z, x, y) -> all.has(BlockTiles.index(n.key, z, x, y)) }
         } ?: 0
         val ground = a.asked?.let(::OwnGround)
-        return AreaStanding.of(s.ownAsked(id), plan, ::there, { isHeldBack(it, plan.offer(it)) }, ground = { ground!!.tiles(it.key, it.depth) }, known = { offers.isNotEmpty() }, speaks = a.done && a.pinned && !a.gated && a.settled, size = store::sizeOf)
+        return AreaStanding.of(s.ownAsked(id), plan, ::there, { isHeldBack(it, plan.offer(it)) }, ground = { ground!!.tiles(it.key, it.depth) }, known = { offers.isNotEmpty() }, speaks = a.done && a.pinned && !a.gated && a.settled, size = store::sizeOf, kept = { isKept(it, plan.offer(it)) })
     }
 
     /** The blocks [id] asks for, with how each stands; empty where [standing] is null. */
@@ -569,6 +572,7 @@ internal class Reconciler(
         for ((key, _) in own.walk()) {
             val n = plan.need(key) ?: continue
             if (n.state != BlockState.MISSING) store.sizeOf(n, sizes)
+            if (n.state == BlockState.STALE && isKept(key, offers[key.layer])) continue // T583b
             if (n.state == BlockState.MET) {
                 if (maps(key).any { it.completeTo(n.depth) } && store.copies(key).none { it.copy.completeTo(n.depth) }) ofMaps += lacking(src.copyOf(key.layer), key, n.depth).size
                 continue
@@ -899,8 +903,9 @@ internal class Reconciler(
         private val tries = ConcurrentHashMap<BlockKey, Tries>()
 
         /** T583b: what the server's listing said of a block, asked while the source gave [copy]. */
-        private inner class Heard(val copy: String, val of: BlockListing.Of) {
-            fun known(tiles: Map<Int, BlockTile> = emptyMap(), atMs: Long = 0L) = BlockGather.Known(copy, of.group.record(), tiles, atMs)
+        private inner class Heard(val copy: String, val depth: Int, val of: BlockListing.Of) {
+            fun known(tiles: Map<Int, BlockTile> = emptyMap(), atMs: Long = 0L, keeps: Boolean = false, old: BlockGroup? = null) =
+                BlockGather.Known(copy, of.group.record(), tiles, atMs, keeps, of.hash, depth, old?.record().orEmpty())
         }
 
         private val heard = ConcurrentHashMap<BlockKey, Heard>()
@@ -1040,12 +1045,14 @@ internal class Reconciler(
             spared += waits.keys
         }
 
-        private fun pause(ms: Long) {
+        /** Waits [ms], or until the pass is stopped; false then. */
+        private fun pause(ms: Long): Boolean {
             var left = ms
             while (left > 0L && stopped.get() == null) {
                 wait(minOf(left, PAUSE_STEP_MS))
                 left -= PAUSE_STEP_MS
             }
+            return stopped.get() == null
         }
 
         /**
@@ -1061,29 +1068,33 @@ internal class Reconciler(
                 val (layer, depth) = at
                 val copy = src.copyOf(layer) // before the ask: what it answers is of this version or a later one
                 if ('@' !in copy) continue
-                val got = src.listing(layer, depth, some.map { it.key }) ?: return emptyMap<BlockKey, Long>().also { unlisted() }
+                val got = src.listing(layer, depth, some.map { it.key }, ::pause) ?: return emptyMap<BlockKey, Long>().also { unlisted() }
                 for (n in some) got.blocks[n.key]?.let {
-                    heard[n.key] = Heard(copy, it)
+                    heard[n.key] = Heard(copy, depth, it)
                     if (it.pending && n.state == BlockState.STALE) waits[n.key] = got.retryAfterMs
                 }
             }
             return waits
         }
 
+        /** Nothing more is asked in this pass. What a good answer said of a block holds. */
         private fun unlisted() {
             noListing = true
-            heard.clear()
+            heard.values.removeIf { it.of.pending }
         }
+
+        /** T583b: the block of [n] that the source's dataset gave before, whole; null: another source's, a file's, or one that lacks something. */
+        private fun ownOf(n: BlockNeed, offer: SourceOffer) =
+            store.files(n.key).filter { !it.staged && it.meta.origin == BlockOrigin.SOURCE && it.meta.dataset == offer.dataset && it.copy.completeTo(n.depth) }.maxByOrNull { it.fetchedAtMs }
 
         /** T583b: what is known of the older block of [n] before it is gathered; null: it stays as it is ([spared]). */
         private fun compare(n: BlockNeed, offer: SourceOffer): Compared? {
             val key = n.key
             there -= key
             val h = heard[key] ?: return Compared(null)
-            val whole = Compared(h.known())
-            // Another source's block, a file's, or one that lacks something is not compared: all of the server's is fetched.
-            val own = store.files(key).filter { !it.staged && it.meta.origin == BlockOrigin.SOURCE && it.meta.dataset == offer.dataset && it.copy.completeTo(n.depth) }.maxByOrNull { it.fetchedAtMs } ?: return whole
+            val own = ownOf(n, offer) ?: return Compared(h.known()) // nothing to compare: all of the server's is fetched
             val stored = BlockGroup.of(own.meta)
+            val whole = Compared(h.known(old = stored))
             val at = now()
             var mine: Map<Int, BlockTile>? = null
             fun hashed() = mine ?: store.content(own)?.hashed(n.depth)?.also { mine = it }
@@ -1091,21 +1102,22 @@ internal class Reconciler(
             return when (Refresh.compare(h.of, stored, old) { hashed()?.let(::blockHash) }) {
                 Refresh.WHOLE -> whole
                 Refresh.KEEP -> null
-                Refresh.SAME -> Compared(h.known(hashed() ?: return whole, if (own.fetchedAtMs < at) at else at + 1))
+                Refresh.SAME -> Compared(h.known(hashed() ?: return whole, if (own.fetchedAtMs < at) at else at + 1, old = stored))
                 Refresh.UNCHANGED -> {
                     val all = BlockTiles.whole(key, n.depth)
                     val c = store.content(own)?.takeIf { (all - it.held).count == 0 } ?: return whole
-                    Compared(h.known(c.tiles.filterKeys(all::has), own.fetchedAtMs + 1)) // later than the file it takes the place of
+                    Compared(h.known(c.tiles.filterKeys(all::has), own.fetchedAtMs + 1, keeps = true, old = stored)) // later than the file it takes the place of
                 }
                 Refresh.TILES -> {
+                    if (noListing) return whole
                     val tiles = hashed() ?: return whole
                     val copy = src.copyOf(key.layer)
-                    val got = src.listing(key, n.depth) ?: return Compared(null).also { unlisted() }
+                    val got = src.listing(key, n.depth, ::pause) ?: return whole.also { unlisted() }
                     // The server may have changed since its first answer: this one counts.
                     if (got.group.version == null || got.group.isOlderThan(stored)) return null
                     there[key] = got.tiles.keys
                     val same = tiles.filter { (i, t) -> t.hash.let { if (it == null) got.none.has(i) else got.tiles[i]?.contentEquals(it) == true } }
-                    Compared(BlockGather.Known(copy, got.group.record(), same, at))
+                    Compared(BlockGather.Known(copy, got.group.record(), same, at, hash = h.of.hash.takeIf { got.group == h.of.group }, depth = n.depth, old = stored?.record().orEmpty()))
                 }
             }
         }
@@ -1165,11 +1177,16 @@ internal class Reconciler(
                 if (planNow(sets()).need(key)?.state == BlockState.MET) return
             }
             val known = when {
-                !lacks || anew -> null
+                anew || !lacks && need.state != BlockState.STALE -> null
+                // All of it lies on the phone, of a pass that was stopped or of the map's own asking: the listing was not asked for it.
+                !lacks -> ownOf(need, offer)?.let { BlockGroup.of(it.meta) }.let { g -> heard[key]?.known(old = g) ?: BlockGather.Known(src.copyOf(key.layer), old = g?.record().orEmpty()) }
                 need.state != BlockState.STALE -> heard[key]?.known()
                 else -> {
                     val c = compare(need, offer)
-                    if (c == null) { spared += key; return }
+                    if (c == null) spared += key
+                    // What the server is still working out may be newer: that is said on.
+                    ledger.kept(key, offer.dataset, offer.version.takeIf { c == null && heard[key]?.of?.pending != true })
+                    if (c == null || stopped.get() != null) return
                     c.known
                 }
             }

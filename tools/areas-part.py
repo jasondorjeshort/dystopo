@@ -5694,7 +5694,7 @@ def step_import_area(ctx):
 # T583b
 DIFFERENCE_WEST = -118.0  # circle A's tiles lie west of this, those of the view at Lake McDonald east of it
 DIFFERENCE_VERSIONS = ("20990101_000000_pt.00000000", "20990102_000000_pt.00000000")  # the map's route-wide version, as the phone hears it, before each refresh
-DIFFERENCE_ASKS = 4  # a listing, and three more of what is still being worked out
+DIFFERENCE_LAYER = b"\x1a\x09\x0a\x05T583b\x78\x02"  # a vector tile's layer without a feature
 
 
 def another_hash(h):
@@ -5719,7 +5719,7 @@ def tiles_with(answer, tile):
 
 def tile_with(data, packed):
     """The vector tile [data] with one more layer, which draws nothing; [packed]: it is gzip, and stays so."""
-    plain = (gzip.decompress(data) if packed else data) + b"\x1a\x09\x0a\x05T583b\x78\x02"
+    plain = (gzip.decompress(data) if packed else data) + DIFFERENCE_LAYER
     return gzip.compress(plain) if packed else plain
 
 
@@ -5735,7 +5735,8 @@ def of_the_area(name):
 
 class OneChanged(Slow):
     """The pinned server behind a port of this PC, of whose map one tile is another once [renew] was called: in its listing of the blocks, in that of the
-    block's tiles, and in the tile. The server, its cache and its set of tiles are as they were. [older]: it has no listings. It counts what it is asked for."""
+    block's tiles, and in the tile. The server, its cache and its set of tiles are as they were. [older]: it has no listings. It counts what it is asked for:
+    [tiles] and [dem] of the area's ground, [low] of the zooms under 8, whose tiles are everybody's, [pending] the listings that name a block still being worked out."""
 
     def __init__(self, ctx):
         super().__init__(ctx, 0)
@@ -5746,11 +5747,14 @@ class OneChanged(Slow):
         class Handler(self.server.RequestHandlerClass):
             def answer(self, body):
                 path = self.path.split("?")[0]
-                m = re.match(r"/osm/(\d+)/(\d+)/(\d+)", path)
-                name = "/".join(m.groups()) if m else None
+                t = re.match(r"/(osm|dem)/(\d+)/(\d+)/(\d+)", path)
+                m = t if t and t[1] == "osm" else None
+                name = "/".join(t.groups()[1:]) if t else None
                 with front.lock:
-                    if m and int(m[1]) >= 8 and in_the_west(int(m[1]), int(m[2])):
-                        front.tiles.append(name)
+                    if t and int(t[2]) < 8:
+                        front.low.append(f"{t[1]}/{name}")
+                    elif t and in_the_west(int(t[2]), int(t[3])):
+                        (front.tiles if m else front.dem).append(name)
                     if path == "/blocks":
                         front.listings += 1
                     elif path.startswith("/blocks/"):
@@ -5766,6 +5770,7 @@ class OneChanged(Slow):
                     elif path == "/blocks" and self.command == "POST":
                         got, front.block = listing_with(json.loads(data), front.block)
                         data = json.dumps(got).encode()
+                        front.pending += any(g.get("pending") for g in got["groups"])
                     elif front.block and path == f"/blocks/osm/{front.block}":
                         got, front.tile = tiles_with(json.loads(data), front.tile)
                         data = json.dumps(got).encode()
@@ -5777,7 +5782,7 @@ class OneChanged(Slow):
         self.server.RequestHandlerClass = Handler
 
     def count(self):
-        self.listings, self.blocks, self.tiles = 0, [], []
+        self.listings, self.pending, self.blocks, self.tiles, self.dem, self.low = 0, 0, [], [], [], []
 
     def renew(self, version):
         with self.lock:
@@ -5788,24 +5793,39 @@ class OneChanged(Slow):
 def difference_problems(r):
     """What a refresh fetched beside what had changed, and what it lost."""
     out, one, old = [], r["one"], r["older"]
-    if not 1 <= one["listings"] <= DIFFERENCE_ASKS or len(one["blocks"]) != 1:
-        out.append(f"one tile changed: the listing was asked for {one['listings']} times, the tiles of {len(one['blocks'])} blocks")
+    if one["listings"] != 1 + min(one["pending"], 3) or len(one["blocks"]) != 1:  # asked again only for what the server was still working out
+        out.append(f"one tile changed: the listing was asked for {one['listings']} times ({one['pending']} answers with a block pending), the tiles of {len(one['blocks'])} blocks")
     if not one["changed"] or one["tiles"] != [one["changed"]]:
         out.append(f"one tile changed, {one['changed']}: {len(one['tiles'])} were asked for: {one['tiles'][:5]}")
+    if one["fetched"] != 1:
+        out.append(f"one tile changed: the app counts {one['fetched']} fetched")
     if one["servedAt"] != DIFFERENCE_VERSIONS[0]:
         out.append(f"the changed tile is read at {one['servedAt']}")
+    if one["grown"] != len(DIFFERENCE_LAYER) or not one["marked"]:
+        out.append(f"the phone has not got the changed tile's bytes: grown by {one['grown']}, what was added {'is' if one['marked'] else 'is not'} in what it gives the map")
     if old["listings"] != 1 or old["blocks"]:
         out.append(f"an older server: its listing was asked for {old['listings']} times, the tiles of {len(old['blocks'])} blocks")
     if not old["wants"] or old["asked"] != old["wants"]:
         out.append(f"an older server: {old['asked']} map tiles asked for of the area's {old['wants']}")
+    if old["fetched"] != old["asked"] + len(set(old["low"])):
+        out.append(f"an older server: the app counts {old['fetched']} fetched, the server {old['asked']} and {len(set(old['low']))} under z8")
+    if one["low"]:
+        out.append(f"one tile changed: {len(one['low'])} tiles under z8 were asked for: {one['low'][:5]}")
     for name, x in (("one tile changed", one), ("an older server", old)):
+        if x["dem"]:
+            out.append(f"{name}: {len(x['dem'])} elevation tiles were asked for: {x['dem'][:5]}")
         if x["lost"] or x["newer"] != 0:
             out.append(f"{name}: {x['lost']} tiles lost, {x['newer']} blocks still older")
     return out
 
 
+def stored_size(names, tile, version=""):
+    """The bytes of map tile [tile] among [names] (`Ctx.blocks`), of [version] where that is given; None: it is not there."""
+    return next((n for k, (n, _) in names.items() if k.endswith(f"/{tile}.pbf") and "/osm" in k and (not version or f"@{version}/" in k)), None)
+
+
 def step_refresh_difference(ctx):
-    """An Update asks the server what changed (T583b): with one tile of the map changed it fetches that tile alone; from a server without the listing, all of the map."""
+    """An Update asks the server what changed (T583b): with one tile of the map changed it fetches that tile alone, and has its bytes; from a server without the listing, all of the map."""
     bare = lambda names: {re.sub(r"@[^/]*", "", k) for k in names}
     r = {}
     with OneChanged(ctx) as front:
@@ -5820,17 +5840,27 @@ def step_refresh_difference(ctx):
             ctx.dev.restart()
             ctx.ready()
             ctx.until("the newer map known", lambda: "osm" in (ctx.ask(f"/areas/cells?id={area}", timeout=120).get("olderThanSource") or []), 120)
+            time.sleep(2)
+            ctx.still()
+            with front.lock:
+                front.low = []  # the map's own since the restart
             ctx.ask(f"/areas/{area}/retry", "POST", 120)
             job = ctx.whole(area, f"circle A renewed ({what})")
             with front.lock:
-                x = {"listings": front.listings, "blocks": list(front.blocks), "tiles": sorted(front.tiles), "changed": front.tile}
+                x = {"listings": front.listings, "pending": front.pending, "blocks": list(front.blocks), "tiles": sorted(front.tiles), "dem": sorted(front.dem), "low": sorted(front.low), "changed": front.tile}
+            has = ctx.blocks()
             x.update({"fetched": job.get("fetched"), "ms": job.get("elapsedMs"), "asked": len(set(x["tiles"])), "wants": sum(map(of_the_area, bare(had))),
-                      "lost": len(bare(had) - bare(ctx.blocks())), "newer": (ctx.stands(area) or {}).get("newer")})
+                      "lost": len(bare(had) - bare(has)), "newer": (ctx.stands(area) or {}).get("newer")})
             if x["changed"]:
                 x["servedAt"] = (ctx.ask(f"/areas/cells?id={area}&tile=osm/{x['changed']}", timeout=120).get("servedAt") or {}).get("version")
-            r[what] = {"servedAt": None, **x}
+                x["grown"] = (stored_size(has, x["changed"], version) or 0) - (stored_size(had, x["changed"]) or 0)
+                with urllib.request.urlopen(f"http://127.0.0.1:{ctx.dev.port}/osm/{x['changed']}.pbf?t={ctx.dev.token}", timeout=60) as a:
+                    data = a.read()
+                x["marked"] = DIFFERENCE_LAYER in (gzip.decompress(data) if data[:2] == b"\x1f\x8b" else data)
+            r[what] = {"servedAt": None, "grown": None, "marked": False, **x}
     bad = difference_problems(r)
-    r["older"]["tiles"] = r["older"]["tiles"][:5]
+    for k in ("tiles", "low"):
+        r["older"][k] = r["older"][k][:5]
     return {**r, "error": "; ".join(bad) or None, "ok": not bad}
 # end T583b
 
