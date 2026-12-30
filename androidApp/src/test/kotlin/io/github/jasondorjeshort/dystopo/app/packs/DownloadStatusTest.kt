@@ -124,11 +124,7 @@ class DownloadStatusTest {
     }
 
     @Test
-    fun aRowHasOneWordAndCountsHaveASingular() {
-        assertEquals("PRIMARY", DownloadStatus.packWord(primary = true, onMap = true, usable = true, hasDem = true, hasVector = true))
-        assertEquals("ON MAP", DownloadStatus.packWord(primary = false, onMap = true, usable = true, hasDem = true, hasVector = true))
-        assertEquals("INCOMPLETE", DownloadStatus.packWord(primary = false, onMap = false, usable = false, hasDem = true, hasVector = true))
-        assertEquals("MAP ONLY", DownloadStatus.packWord(primary = false, onMap = false, usable = false, hasDem = false, hasVector = true))
+    fun countsHaveASingular() {
         assertEquals("1 pack", DownloadStatus.count(1, "pack"))
         assertEquals("0 packs", DownloadStatus.count(0, "pack"))
         assertEquals("3 packs", DownloadStatus.count(3, "pack"))

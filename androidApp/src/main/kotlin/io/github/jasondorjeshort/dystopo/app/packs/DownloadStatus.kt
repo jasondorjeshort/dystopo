@@ -101,18 +101,6 @@ object DownloadStatus {
         }
     }
 
-    /** The word on a pack's row: one of PRIMARY, ON MAP, MAP ONLY, INCOMPLETE. */
-    fun packWord(primary: Boolean, onMap: Boolean, usable: Boolean, hasDem: Boolean, hasVector: Boolean): String = when {
-        !usable && hasDem -> "INCOMPLETE"
-        primary -> "PRIMARY"
-        onMap -> "ON MAP"
-        !hasDem && hasVector -> "MAP ONLY"
-        else -> "INCOMPLETE"
-    }
-
-    /** What the row's detail says the pack holds. */
-    fun contentsWord(hasDem: Boolean, hasVector: Boolean): String = if (!hasVector) "terrain only" else if (!hasDem) "map only" else "terrain + map"
-
     /** A count with its singular: "1 pack", "3 packs". */
     fun count(n: Int, singular: String): String = if (n == 1) "1 $singular" else "$n ${singular}s"
 
