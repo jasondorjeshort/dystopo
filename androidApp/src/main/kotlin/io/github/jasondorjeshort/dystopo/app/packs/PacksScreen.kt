@@ -82,7 +82,7 @@ import kotlin.math.sinh
 import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /**
- * The Offline maps screen's state (main thread; `POST /packs/ui` and `POST /areas/ui` set it too).
+ * The Offline maps screen's state (main thread; `POST /areas/ui` sets it too).
  *
  * T235 (ADR 0056 B1b): one list, "Offline maps", for every map on the phone however it arrived; the Packs screen and the Offline
  * areas sheet were two. [visible] is the Areas state's open flag while no picker card stands over the map, so the top chips and
@@ -107,7 +107,7 @@ object PacksUi {
     /** T235: the fold "More ways to add a map" opened (true) or closed (false) by a tap; null: open while the list is empty. */
     var foldOpen by objectStateOf<Boolean?>(null)
 
-    /** Bumped to make the open screen fit the camera to the catalog again (`POST /packs/ui?catalog=1`). */
+    /** Bumped to make the open screen fit the camera to the catalog again (`POST /areas/ui?catalog=1`). */
     var fitRequest by objectStateOf(0)
 
     /** T57: bumped by `POST /packs/catalog/refresh` (and the Refresh chip) to reload the open catalog section. */
@@ -121,7 +121,7 @@ object PacksUi {
         detail = if (detail == key) null else key
     }
 
-    /** T57: the list's first visible item and how many rows it has (for `POST /packs/ui` answers; T235: every row of the one list). */
+    /** T57: the list's first visible item and how many rows it has (for `POST /areas/ui` answers; T235: every row of the one list). */
     @Volatile var firstVisibleItem = 0
     @Volatile var localRows = 0
 

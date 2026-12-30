@@ -57,7 +57,7 @@ class WhyRoutes(private val app: DystopoApp) {
         val (vz, vx, vy) = tile(floor(zoom).toInt().coerceAtLeast(0), lat, lon)
         val (dz, dx, dy) = tile((floor(zoom).toInt() + 1).coerceIn(0, OnlineTiles.DEM_MAX_ZOOM), lat, lon)
         // T354: `maps` and `online.vector` from the lookup's answer, the one `GET /holdings` reports (what the tile paths read today).
-        val here = PacksRoutes.holdingsHere(app, zoom, lat, lon)
+        val here = HoldingsRoutes.holdingsHere(app, zoom, lat, lon)
         val vectorServes = here.vectorNow.serving?.holding
         val demServes = here.demNow.serving?.holding
         // T565b: an area's tile may answer ahead of the maps.

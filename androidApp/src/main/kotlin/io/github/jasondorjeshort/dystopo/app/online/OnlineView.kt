@@ -1,7 +1,7 @@
 package io.github.jasondorjeshort.dystopo.app.online
 
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
-import io.github.jasondorjeshort.dystopo.app.PacksRoutes
+import io.github.jasondorjeshort.dystopo.app.HoldingsRoutes
 import io.github.jasondorjeshort.dystopo.app.areas.Areas
 import io.github.jasondorjeshort.dystopo.packs.Holdings
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
@@ -16,7 +16,7 @@ class OnlineView(
     val lat: Double, val lon: Double, val zoom: Double, val bounds: PackBounds?, val source: String, val kept: Boolean = false,
     val served: Served? = null, val offAhead: Boolean = false,
     /** T360: the lookup's answer [resolve] read the source from, which the coverage panel turns into words (not in [json]). */
-    val here: PacksRoutes.HoldingsHere? = null,
+    val here: HoldingsRoutes.HoldingsHere? = null,
     /** T574: the box of the polygon "Download this area" would open with on this view ([io.github.jasondorjeshort.dystopo.app.areas.AreaDraw.fromView]): what the button judges, as its card does. */
     val start: PackBounds? = null,
 ) {
@@ -76,7 +76,7 @@ class OnlineView(
 
         /**
          * T144: [view] with where its map comes from, published for [currentOnMain]. Not on the UI thread. T359 (ADR 0066 build
-         * task 5): from the lookup ([PacksRoutes.holdingsHere], what `GET /holdings` reports): the holding that serves the view's
+         * task 5): from the lookup ([HoldingsRoutes.holdingsHere], what `GET /holdings` reports): the holding that serves the view's
          * vector tile and the one that serves its elevation tile ([Served]), named in the chip's words by [sourceOf]; the online
          * tiles' records ([OnlineTiles.viewSource] for the elevation, [OnlineTiles.vectorSource] for the vector tile) only say,
          * where the network or the cache serves, whether the tile came this session, from the cache, or cut from a wider zoom.
@@ -86,7 +86,7 @@ class OnlineView(
         fun resolve(app: DystopoApp, view: OnlineView, publish: Boolean = true): OnlineView {
             val tiles = app.tiles
             val o = tiles.online
-            val here = runCatching { PacksRoutes.holdingsHere(app, view.zoom, view.lat, view.lon) }.getOrNull()
+            val here = runCatching { HoldingsRoutes.holdingsHere(app, view.zoom, view.lat, view.lon) }.getOrNull()
             val vName = here?.let { it.vectorPath ?: it.vectorNow.serving?.holding?.name }
             val dName = here?.let { it.demPath ?: it.demNow.serving?.holding?.name }
             fun kind(n: String?) = n?.let { name -> if (name == "cache") Holdings.Kind.CACHE else here?.holdings?.firstOrNull { it.name == name }?.kind }

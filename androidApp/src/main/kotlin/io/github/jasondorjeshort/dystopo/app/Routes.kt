@@ -171,6 +171,7 @@ class Routes(private val app: DystopoApp) {
         settings.handle(r)?.let { return it }
         ContourLabelRoutes(app).handle(r)?.let { return it } // T36: GET /contour-labels
         io.github.jasondorjeshort.dystopo.app.firstrun.FirstRunRoutes.handle(app, r)?.let { return it } // T79: /firstrun, /packs/import (before the pack routes)
+        HoldingsRoutes.handle(app, r)?.let { return it } // T354: GET /holdings
         PacksRoutes.handle(app, r)?.let { return it }
         SearchRoutes.handle(app, r)?.let { return it } // T39: /search, /search/status, /search/build, /search/ui, /search/select
         OnlineRoutes.handle(app, r)?.let { return it } // T38: /online, /online/download

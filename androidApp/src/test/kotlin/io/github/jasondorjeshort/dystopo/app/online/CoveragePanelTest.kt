@@ -1,6 +1,6 @@
 package io.github.jasondorjeshort.dystopo.app.online
 
-import io.github.jasondorjeshort.dystopo.app.PacksRoutes
+import io.github.jasondorjeshort.dystopo.app.HoldingsRoutes
 import io.github.jasondorjeshort.dystopo.packs.Holdings
 import io.github.jasondorjeshort.dystopo.packs.Holdings.Holding
 import io.github.jasondorjeshort.dystopo.packs.Holdings.Kind
@@ -16,7 +16,7 @@ import kotlin.test.assertTrue
 /**
  * T360: the coverage panel's lines are the lookup's answer and nothing else. Each case builds the lookup's inputs (the
  * two-maps fixture's pair over Mount Rainier, an area, the tile cache, the world overview, the online member), asks
- * [Holdings] as [PacksRoutes.holdingsHere] does, and reads the panel from that one answer.
+ * [Holdings] as [HoldingsRoutes.holdingsHere] does, and reads the panel from that one answer.
  */
 class CoveragePanelTest {
     private val wideBox = PackBounds(-121.95, 46.68, -121.45, 46.98)
@@ -34,21 +34,21 @@ class CoveragePanelTest {
 
     private fun online(allowed: Boolean = true, detail: Boolean = true) = Holdings.Online(14, allowed, detail, if (allowed) null else "offline", demMaxZoom = 15)
 
-    /** The lookup's answer as [PacksRoutes.holdingsHere] makes it (the tile paths' answer read from the maps and the overview, or [vectorPath]/[demPath]). */
-    private fun here(at: Pair<Double, Double>, zoom: Double, all: List<Holding>, on: Holdings.Online?, vectorPath: String? = null, demPath: String? = null): PacksRoutes.HoldingsHere {
+    /** The lookup's answer as [HoldingsRoutes.holdingsHere] makes it (the tile paths' answer read from the maps and the overview, or [vectorPath]/[demPath]). */
+    private fun here(at: Pair<Double, Double>, zoom: Double, all: List<Holding>, on: Holdings.Online?, vectorPath: String? = null, demPath: String? = null): HoldingsRoutes.HoldingsHere {
         val vz = floor(zoom).toInt()
         val dz = vz + 1
         val now = all.filter { !it.off && (it.kind == Kind.MAP || it.kind == Kind.OVERVIEW) }
         val v = Holdings.point(Role.VECTOR, at.first, at.second, vz, all, on)
         val d = Holdings.point(Role.DEM, at.first, at.second, dz, all, on)
         val rule = Holdings.vectorTile(vz, false, null, on, false)
-        return PacksRoutes.HoldingsHere(
+        return HoldingsRoutes.HoldingsHere(
             zoom, at.first, at.second, all, on, v, d, Holdings.point(Role.VECTOR, at.first, at.second, vz, now, on),
             Holdings.point(Role.DEM, at.first, at.second, dz, now, on), rule, null, vectorPath, demPath,
         )
     }
 
-    private fun lines(h: PacksRoutes.HoldingsHere) = CoveragePanel.lines(h)
+    private fun lines(h: HoldingsRoutes.HoldingsHere) = CoveragePanel.lines(h)
 
     @Test
     fun twoMapsEachShownForWhatItHoldsWholeTheNetworkFiner() {

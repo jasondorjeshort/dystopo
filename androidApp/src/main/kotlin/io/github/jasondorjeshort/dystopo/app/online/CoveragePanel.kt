@@ -16,7 +16,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.jasondorjeshort.dystopo.app.PacksRoutes
+import io.github.jasondorjeshort.dystopo.app.HoldingsRoutes
 import io.github.jasondorjeshort.dystopo.app.areas.DetailOutline
 import androidx.compose.ui.platform.testTag
 import io.github.jasondorjeshort.dystopo.app.help.HelpIcon
@@ -27,7 +27,7 @@ import kotlin.math.floor
 /**
  * T360 (ADR 0066 build task 6; `docs/ideas` triage of 2026-11-22, the owner's yes): the coverage panel, a section of the status
  * chip's open card that says, for the view's centre, what the phone holds there, which holding draws the view, and what the
- * network adds. Its words come from the lookup alone: [lines] reads one [PacksRoutes.HoldingsHere] (what `GET /holdings`
+ * network adds. Its words come from the lookup alone: [lines] reads one [HoldingsRoutes.HoldingsHere] (what `GET /holdings`
  * reports), the same answer [OnlineView.resolve] reads the chip's source from ([OnlineView.here]), so the panel, the chip and
  * the route cannot disagree. Nothing here ranks a holding or reads a map: the lookup's members, its order, its off maps, its
  * network member and its shallower maps ([Holdings.Here.shallower]) are turned into words, and nothing more.
@@ -78,12 +78,12 @@ object CoveragePanel {
     fun more(n: Int) = "and $n more"
 
     /** The panel's lines for the lookup's answer [h] (every line, before [fit]). */
-    fun lines(h: PacksRoutes.HoldingsHere): List<String> =
+    fun lines(h: HoldingsRoutes.HoldingsHere): List<String> =
         lines(h.zoom, h.lat, h.lon, h.holdings, h.vector, h.dem, h.vectorPath ?: h.vectorNow.serving?.holding?.name, h.demPath ?: h.demNow.serving?.holding?.name)
 
     /**
      * The lines for a view at [zoom] centred on ([lat], [lon]) whose vector tile's answer is [vector] and elevation tile's [dem]
-     * (one zoom deeper, as [PacksRoutes.holdingsHere] asks) over the lookup's inputs [holdings], with the holdings the tile paths
+     * (one zoom deeper, as [HoldingsRoutes.holdingsHere] asks) over the lookup's inputs [holdings], with the holdings the tile paths
      * draw from, [vectorServes] and [demPathServes] (by name, `cache` for the tiles kept from viewing; null: the tile paths'
      * answer names none, and the lookup's own serving member stands, else nothing on the phone draws it).
      */

@@ -9,6 +9,7 @@ import io.github.jasondorjeshort.dystopo.app.blocks.BlockGather
 import io.github.jasondorjeshort.dystopo.app.blocks.ext
 import io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
+import io.github.jasondorjeshort.dystopo.app.packs.PacksUi
 import io.github.jasondorjeshort.dystopo.app.trips.Trips
 import io.github.jasondorjeshort.dystopo.areas.AreaDetail
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
@@ -67,6 +68,13 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  * - `POST /areas/ui?open=1|0`: the Areas screen. T221: `detail=<id>` taps that area's row (its zooms and bounds open or close);
  *   T234: or a row id of `GET /areas/rows` (`pack:<name>`, `area:<id>`). T585: `updateFrom=<id>` opens the row of an opened file's area on
  *   the question of "Update from ..." (`updateFrom=0` takes it back); the action itself is `POST /areas/rows/action` with the row's own word.
+ * - `POST /areas/ui?show=true|false[&catalog=1|0][&fold=1|0][&full=1][&detail=]`: open or close the Offline maps list (T235,
+ *   ADR 0056 B1b: the one list; for screenshots; `POST /packs/ui` is its older name); `catalog=1` opens the fold "More ways to add a
+ *   map" and its "From server" section (the list at its lower height, catalog outlines on the map, camera fitted to them);
+ *   `fold=1|0` opens or closes the fold alone; `full=1` is the "Full list" action (the full height, the catalog closed). T222:
+ *   `detail=cat:<id>` opens a catalog row's detail and `pack:<name>` (or `job:<name>`) or `area:<id>` a row of the list, as a tap
+ *   on it does (empty: none). Answers `visible`, `detail`, `rowDetail` (the list's open rows), `catalogOpen`, `foldOpen` (null:
+ *   open while the list is empty), `height` (`full` or `lower`), `firstVisibleItem` and `localRows` (every row of the list).
  * - T585: `GET /areas/files`, the areas made of opened files ([io.github.jasondorjeshort.dystopo.app.packs.FileAreas]): per area its note
  *   (`archives`: `dataset`, `first` and `second` account, `gone`, `stays` why the copy stays, `unread`, `need`, `tries`; `updating`, `removed`) and
  *   `copies`, how many of its files' copies are on the phone; `progress`, `source`, this `start`, `unreadable` notes.
@@ -318,7 +326,7 @@ object AreaRoutes {
     private val item = Regex("^/areas/(a[0-9a-f]{4,16})(/manifest|/pin|/retry|/dismiss|/rename|/edit|/remove)?$") // T575: /edit; T576: /remove
 
     fun handle(app: DystopoApp, r: Request): Response? {
-        if (r.path != "/areas" && !r.path.startsWith("/areas/") && r.path != "/wants" && !r.path.startsWith("/wants/")) return null // T444c: /wants
+        if (r.path != "/areas" && !r.path.startsWith("/areas/") && r.path != "/wants" && !r.path.startsWith("/wants/") && r.path != "/packs/ui") return null // T444c: /wants
         return try {
             route(app, r)
         } catch (e: NoSuchElementException) {
@@ -328,6 +336,35 @@ object AreaRoutes {
         } catch (e: IllegalStateException) {
             Response.json(mapOf("error" to e.message), 409)
         }
+    }
+
+    /** `POST /areas/ui?show=`, see the class comment. */
+    private fun listUi(app: DystopoApp, r: Request): Response {
+        val show = r.query["show"] != "false"
+        fun flag(k: String) = r.query[k]?.let { it == "1" || it == "true" }
+        val catalog = flag("catalog")
+        val fold = flag("fold")
+        val answer = app.map.onMain {
+            PacksUi.visible = show
+            if (catalog != null) PacksUi.catalogOpen = catalog
+            if (catalog == true) PacksUi.fitRequest++
+            if (fold != null) { PacksUi.foldOpen = fold; if (!fold) PacksUi.catalogOpen = false } // T235
+            if (flag("full") == true) { PacksUi.catalogOpen = false; PacksUi.lowered = false } // T235: "Full list"
+            r.query["detail"]?.let { d -> // T222; T235: a row of the one list opens as its tap does
+                val row = d.replace(Regex("^job:"), OfflineMapList.PACK)
+                when {
+                    d.isEmpty() -> { PacksUi.detail = null; Areas.detailOpen = emptySet() }
+                    d.startsWith("cat:") -> PacksUi.detail = d
+                    row.startsWith(OfflineMapList.AREA) -> Areas.detailOpen += row.removePrefix(OfflineMapList.AREA)
+                    else -> Areas.detailOpen += row
+                }
+            }
+            linkedMapOf(
+                "visible" to show, "detail" to PacksUi.detail, "rowDetail" to Areas.detailOpen.toList(),
+                "catalogOpen" to PacksUi.catalogOpen, "foldOpen" to PacksUi.foldOpen, "height" to (if (PacksUi.catalogOpen || PacksUi.lowered) "lower" else "full"),
+            )
+        }
+        return Response.json(answer + mapOf("firstVisibleItem" to PacksUi.firstVisibleItem, "localRows" to PacksUi.localRows)) // T57
     }
 
     private fun route(app: DystopoApp, r: Request): Response {
@@ -361,7 +398,9 @@ object AreaRoutes {
                 r.query["on"]?.let { AheadPrefetch.enabled = it == "1" || it == "true" }
                 return Response.json(AheadPrefetch.json())
             }
+            "POST" to "/packs/ui" -> return listUi(app, r) // the older name, which tools/ asks
             "POST" to "/areas/ui" -> {
+                if ("show" in r.query) return listUi(app, r)
                 val open = r.query["open"] != "0"
                 app.map.onMain {
                     Areas.screenOpen = open
