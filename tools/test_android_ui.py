@@ -691,6 +691,10 @@ class _Phone:
     def wait_for(self, pattern, timeout):
         return {"text": "How the phone plans a drive"}, []
 
+    def remove(self, name):  # T590: ui.remove_map, by the row's own Remove
+        self.files = {f for f in self.files if not f.startswith(name)}
+        return True
+
 
 def _drive_run(files, value, fail_at=None, phone_cls=_Phone):
     phone = phone_cls(files, value)
@@ -717,7 +721,7 @@ def _drive_run(files, value, fail_at=None, phone_cls=_Phone):
     patches = {"drive_pack": lambda args: ("montblanc", "d.pmtiles", "o.pmtiles"), "push_packs_only": push,
                "drive_row": lambda dev: (None, []), "drive_value": lambda dev, nodes: (dev.value, {dev.value: True}),
                "extended_row": lambda dev, nodes: None, "set_drive_pref": set_pref, "plan_drive": plan,
-               "clear_route": lambda dev: None, "close_sheet": lambda dev: None, "open_map": cold,
+               "clear_route": lambda dev: None, "close_sheet": lambda dev: None, "open_map": cold, "remove_map": lambda dev, name: dev.remove(name),
                "pack_list": lambda dev, name: {"rows": sorted(dev.files), "names": any(name in f for f in dev.files), "png": "packs.png"}}
     saved = {k: getattr(ui, k) for k in patches}
     sleep = ui.time.sleep
@@ -759,8 +763,62 @@ assert r["ok"] and phone.files == rainier | mb and r["restored"]["removed"] == [
 class _Stuck(_Phone):
     def shell(self, *a, **kw):
         return "" if a[0] == "rm" else super().shell(*a, **kw)
+
+    def remove(self, name):
+        raise RuntimeError(f"{name} is on the list 30 s after its Remove")
 r, phone, _c = _drive_run(rainier, "time", phone_cls=_Stuck)
-assert not r["ok"] and "not removed" in r["error"] and "still lists montblanc" in r["error"], r["error"]
+assert not r["ok"] and "not removed" in r["error"] and "after its Remove" in r["error"] and "still lists montblanc" in r["error"], r["error"]
+
+
+# T590: remove_map opens the row, taps Remove and then the question's own Remove; a list without the row is left as it is.
+class _List:
+    def __init__(self, rows, asks=True):
+        self.rows, self.asks, self.open, self.asked, self.taps = rows, asks, None, False, []
+
+    def shell(self, *a, **kw):
+        return ""
+
+    def texts(self, nodes=None):
+        return self.rows
+
+    def tap_text(self, pattern, timeout=15):
+        self.taps.append("list")
+
+    def find(self, pattern, nodes=None):
+        shown = self.rows + (["Remove"] if self.open else []) + (["Cancel"] if self.asked else [])
+        return next(({"text": t} for t in shown if re.search(pattern, t)), None)
+
+    def wait_for(self, pattern, timeout):
+        return self.find(pattern), []
+
+    def tap(self, n):
+        self.taps.append(n["text"])
+        if n["text"] != "Remove":
+            self.open = n["text"]
+        elif self.asked:
+            self.rows, self.open, self.asked = [x for x in self.rows if x != self.open], None, False
+        else:
+            self.asked = self.asks
+
+
+_saved = {k: getattr(ui, k) for k in ("screen", "close_sheet")}
+_sleep = ui.time.sleep
+try:
+    ui.screen, ui.close_sheet, ui.time.sleep = lambda dev: (1080, 2400, 420), lambda dev: dev.taps.append("closed"), lambda s: None
+    _l = _List(["rainier", "montblanc"])
+    assert ui.remove_map(_l, "montblanc") and _l.rows == ["rainier"] and _l.taps == ["list", "montblanc", "Remove", "Remove", "closed"], _l.taps
+    _l = _List(["rainier", "montblanc 2"])
+    assert ui.remove_map(_l, "montblanc") is False and _l.taps == ["list", "closed"], _l.taps
+    _l = _List(["montblanc"], asks=False)
+    try:
+        ui.remove_map(_l, "montblanc")
+        raise AssertionError("a Remove that asks nothing passed")
+    except RuntimeError as e:
+        assert "asks nothing" in str(e) and _l.taps[-1] == "closed", (e, _l.taps)
+finally:
+    ui.time.sleep = _sleep
+    for k, v in _saved.items():
+        setattr(ui, k, v)
 print("test_android_ui (T300): ok")
 
 # T303: the release parts drive the release build's id, routes/search/bothunits the debug build's (.debug), and every
