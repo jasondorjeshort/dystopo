@@ -2262,7 +2262,7 @@ def end_storage_refresh(c):
 # T443d: the Offline maps row of an area whose automatic refresh goes on over days: an area downloaded into its blocks (in_blocks_area) with all
 # its blocks but one marked older, then the opening's refresh planned with nothing started (`POST /areas/refresh?now=1&start=0&asServer=1`)
 # under a debug limit of about a third of its bytes, so the row reads "Updating over about N days" with Update now. The limit is one byte
-# from before the updates are automatic again, so the app fetches nothing by itself meanwhile; end_area_refresh_waiting removes the area
+# from before the updates are automatic again, and again once the days are planned, so the app fetches nothing by itself meanwhile; end_area_refresh_waiting removes the area
 # and lifts the limit. T589: before, the fixture seeded from the pack's tiles with the pack switched off.
 def scr_area_refresh_waiting(c):
     aid = in_blocks_area(c, "Chamonix, updating")
@@ -2274,6 +2274,7 @@ def scr_area_refresh_waiting(c):
     if total < 3:
         raise RuntimeError(f"nothing planned for the area: {json.dumps(planned.get('check'))[:400]}")
     planned = c.srv.ok("POST", f"/areas/refresh?now=1&start=0&asServer=1&limitBytes={max(1, total // 3)}", timeout=60.0) or {}
+    c.srv.ok("POST", "/areas/refresh?limitBytes=1", timeout=60.0)  # the days are recorded; else the app's own refresh begins under the third
     row_id = "area:" + aid
     c.srv.ok("POST", "/packs/ui?show=true")
 

@@ -1380,6 +1380,7 @@ try:
     paths = [p for _, p in ls.calls]
     assert paths.index("/areas/fixture/older?id=a1&blocks=2") < paths.index("/areas/refresh?limitBytes=1") < paths.index(AUTO[1]), ls.calls
     assert "/areas/refresh?now=1&start=0&asServer=1&limitBytes=300" in paths, ls.calls
+    assert paths[paths.index("/areas/refresh?now=1&start=0&asServer=1&limitBytes=300") + 1] == "/areas/refresh?limitBytes=1", ls.calls
     ls.calls.clear()
     s[2](lctx)
     assert ls.calls.index(("DELETE", "/areas/a1")) < ls.calls.index(("POST", "/areas/refresh?limitBytes=0")), ls.calls
