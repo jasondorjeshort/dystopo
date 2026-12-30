@@ -147,8 +147,8 @@ object Holdings {
 
     /**
      * One thing on the phone the lookup ranks: [name] (a map's or an area's, `cache`, `world`), [kind], what it stores for each
-     * role ([vector], [dem]; null: none of that role), its vector [profile], [chosen] the map chosen last (`POST
-     * /packs/activate`: where the map starts; it decides no tile), [off] switched off (T342: listed, holds nothing), and [cells]
+     * role ([vector], [dem]; null: none of that role), its vector [profile], [chosen] the primary map (where the
+     * map starts; it decides no tile), [off] switched off (T342: listed, holds nothing), and [cells]
      * whether it holds tile z/x/y of a role exactly (an area's held tiles, the cache's entries; null: by [Stored.bounds]).
      *
      * T565b: [parts] gives its copies' parts of a block, by the tiles they hold (null: one copy, by [cells] or [Stored.bounds]);

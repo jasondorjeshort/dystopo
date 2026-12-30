@@ -409,12 +409,8 @@ private fun OfflineMapsScreen(manager: PackManager, close: () -> Unit) {
             item(key = "yours-heading") { SectionHeading(OfflineMapList.YOUR_AREAS) } // T421
             if (empty) item(key = "empty") { BasicText(PacksUi.EMPTY, style = TextStyle(color = Ink, fontSize = 14.sp)) }
             val helpRow = rows.firstOrNull { it.off != null }?.id // T342: the switch's help icon on the first row that has one
-            // T366 (T361's follow-up): Start here's help icon on the first open row that shows Start here or the chosen map's line
-            val startHelpRow = rows.firstOrNull { r ->
-                r.detailKey in Areas.detailOpen && (OfflineMapList.START_HERE in r.actions || OfflineMapList.STARTS_HERE in r.detail)
-            }?.id
             items(yours, key = { it.id }) { row ->
-                MapRow(row, row.detailKey in Areas.detailOpen, help = row.id == helpRow, startHelp = row.id == startHelpRow) { action ->
+                MapRow(row, row.detailKey in Areas.detailOpen, help = row.id == helpRow) { action ->
                     rowAction(row, action, base, { id, on -> removing = if (on) removing + id else removing - id }) { refresh++ }
                 }
             }

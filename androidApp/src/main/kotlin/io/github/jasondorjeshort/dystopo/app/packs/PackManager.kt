@@ -156,7 +156,7 @@ class PackManager private constructor(private val app: DystopoApp) {
     }
 
     /**
-     * Makes [name] the primary pack: stores the choice, reopens the packs and the style (the other packs stay
+     * Makes [name] the primary pack (T589: the first map downloaded to a phone that has none; the user chooses none): stores the choice, reopens the packs and the style (the other packs stay
      * on the map), and (when the map is up and [moveCamera]) fits the camera to the pack's bounds.
      *
      * T144: never waits for the UI thread: [DystopoApp.reload] opens and closes off it and posts the style, and [jumpTo]
@@ -164,7 +164,7 @@ class PackManager private constructor(private val app: DystopoApp) {
      * workers; the UI thread never takes it.
      */
     @Synchronized
-    fun activate(name: String, moveCamera: Boolean = true): Map<String, Any?> {
+    private fun activate(name: String, moveCamera: Boolean): Map<String, Any?> {
         val pack = find(name) ?: throw NoSuchElementException("no map '$name'")
         require(pack.info.usable) { "the map '$name' is not usable (no DEM, or an archive is incomplete): ${pack.errors}" }
         val previous = activeName()

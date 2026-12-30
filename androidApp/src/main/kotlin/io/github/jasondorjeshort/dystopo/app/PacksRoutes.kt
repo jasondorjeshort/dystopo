@@ -10,7 +10,6 @@ import io.github.jasondorjeshort.dystopo.app.packs.PacksUi
  *   `dem` or `osm`, `file`, `reason`: the exception or `short: <bytes> of <expected> bytes`, `dropped`: the whole pack left
  *   out), also one logcat line `PackSet.open: ...` under the tag `Dystopo` at each open.
  *   T342: each pack's `off` ("Use on this phone" off: left closed, never in `notOpened`; `POST /areas/rows/off`).
- * - `POST /packs/activate?name=`: switch packs; the camera moves to the pack's bounds.
  * - `POST /packs/download?url=[&name=][&activate=true]`: start (or resume) downloading a pack pair from
  *   a static host; `url` names `<name>-dem.pmtiles`, `<name>-outdoors.pmtiles` or the `<name>` prefix.
  * - `GET /packs/download`: download progress (bytes, percent, rate, resume offsets, HTTP responses); T222: `freeBytes` (usable now, or the figure below; the check itself also counts cached files the system would clear), and per job
@@ -41,7 +40,6 @@ object PacksRoutes {
         return try {
             when {
                 r.method == "GET" && r.path == "/packs" -> Response.json(m.json() + ("notOpened" to app.tiles.packs.notOpened.map { it.json() })) // T352
-                r.method == "POST" && r.path == "/packs/activate" -> Response.json(m.activate(r.query["name"] ?: return bad("name required")))
                 r.method == "POST" && r.path == "/packs/download" -> {
                     val url = r.query["url"] ?: r.bodyText.trim().takeIf { it.startsWith("http") } ?: return bad("url required")
                     val job = m.downloads.start(url, r.query["name"], activate = r.query["activate"] == "true")

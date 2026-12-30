@@ -221,9 +221,6 @@ class HelpRegistryTest {
             // T341: More detail from online.
             "direct.onlineDetail",
             // end T341
-            // T361: an offline map's "Start here".
-            "areas.startHere",
-            // end T361
             // T364: Show flights.
             "map.flights",
             // end T364
@@ -534,17 +531,6 @@ class HelpRegistryTest {
         }
     }
     // end T363
-
-    // T361: Start here's help says where the app opens and which map wins a tie, beside the row's switch on Offline maps.
-    @Test
-    fun theStartHereHelpSaysWhereTheAppOpensAndWhoWinsATie() {
-        val h = HelpRegistry.byKey(io.github.jasondorjeshort.dystopo.app.areas.START_HERE_KEY)!!
-        assertEquals("Start here", h.title)
-        val t = h.text(ContourUnits.METERS)
-        assertTrue("The app opens on the map you start here" in t && "in the same detail, this one is shown" in t && "more detailed" in t, t)
-        assertEquals(setOf("AreasScreen.kt"), references["areas.startHere"])
-    }
-    // end T361
 
     // T383: every mark the long-press card names has its kind's help in the registry, beside its line in MapMarks.kt.
     @Test

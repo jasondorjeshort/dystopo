@@ -250,7 +250,7 @@ class DystopoApp : Application(), androidx.work.Configuration.Provider {
             val next = openTiles(skip)
             val old = published
             published = next
-            // A request that reloads (POST /reload, /packs/activate) reads the new service from here on.
+            // A request that reloads (POST /reload) reads the new service from here on.
             leases.swap(next)
             io.github.jasondorjeshort.dystopo.app.routing.RoutePieces.reopened(old.packs, next.packs) // T578b
             old.dispose()
