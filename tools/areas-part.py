@@ -5634,6 +5634,7 @@ def step_import_area(ctx):
             r["frames"].append(ctx.window("import-halfway-back"))
             ctx.ask("/packs/ui?show=false", "POST")
             pin_server(ctx, ctx.server)
+        dev.restart()  # T590: the start that lost the area list unpacks no file (T587); the map is drawn from its copy until this one
         ctx.ready()
         put(at("dem"), at("outdoors"))
         added(area, "the file's first account after it was opened again")
