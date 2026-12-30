@@ -215,6 +215,8 @@ class JoinedRouter(
      * the latter, and before its arrays grow. At the first no it ends, as [NO_MEMORY].
      */
     val fits: (bytes: Long) -> Boolean = { true },
+    /** T578e: whether a way over the missing pieces ([MetGaps.hope]) is to be looked for beside this answer: false where who plans knows that there is none. */
+    val hoping: (RouteResult) -> Boolean = { true },
 ) : Router {
     private val routers = HashMap<DetailLayer, TileRouter>()
 
@@ -269,15 +271,38 @@ class JoinedRouter(
         )
         // T578d: only what a search says is kept, not the pieces it holds, or the next would have them beside its own.
         class Said(val r: RouteResult, val last: Boolean, val noEntry: Boolean, val noExit: Boolean, val endRoads: EndRoads?)
-        fun search(from: DetailLayer?, to: DetailLayer?, out: Boolean, `in`: Boolean, retry: Boolean, walked: EndRoads? = null): Said {
-            val j = Join(from, to, b, fromLat, fromLon, toLat, toLon, maxSnapM, straightOut = out, straightIn = `in`, endRoads = walked)
+        var latest: Join? = null
+        var walked: List<Pair<Int, Int>> = emptyList()
+        met?.hope = null
+        /** T578e: [r], the answer, with the way there could be over the missing pieces noted beside it ([MetGaps.hope]). */
+        fun hoped(r: RouteResult): RouteResult {
+            val j = latest
+            latest = null
+            if (met == null || j == null || short(r) || j.failedBefore != null || met.gaps.isEmpty() && !j.lacksAtEnd()) return r
+            if (r is RouteResult.Failed) met.also(walked)
+            val cost = (r as? RouteResult.Found)?.plan?.cost
+            if (!hoping(r)) { met.hope = MetGaps.Hope(null, emptyList(), emptyList(), 0); return r }
+            val h = try {
+                j.hope(if (cost == null || r.plan.join?.straight == true) Double.POSITIVE_INFINITY else cost * (1 - LEAST_HOPED))
+            } catch (e: NoRoom) {
+                null
+            } catch (e: Error) { // the heap was full all the same: what the first search found stands
+                null
+            }
+            met.hope = h
+            return r
+        }
+        fun search(from: DetailLayer?, to: DetailLayer?, out: Boolean, `in`: Boolean, retry: Boolean, walkedAs: EndRoads? = null): Said {
+            latest = null
+            val j = Join(from, to, b, fromLat, fromLon, toLat, toLon, maxSnapM, straightOut = out, straightIn = `in`, endRoads = walkedAs)
+            latest = j
             val r = j.run(name, ids, retry)
             val last = r is RouteResult.Found || j.failedBefore != null || short(r)
-            if (!last && !retry && walked == null && j.exitCount > 0) j.walkBack() // T613
+            if (!last && !retry && walkedAs == null && j.exitCount > 0) { j.walkBack(); walked = j.metByWalk } // T613, T578e
             return Said(r, last, !last && j.entries == 0, !last && j.exitCount == 0, j.endRoads)
         }
         val one = search(sMap, eMap, out = false, `in` = false, retry = false)
-        if (one.last) return one.r
+        if (one.last) return hoped(one.r)
         // T613: the ground at each end, without what only lies in blocks that touch its own.
         val sGround = sMap?.groundAt(fromLat, fromLon)
         val eGround = if (eMap === sMap && sGround?.covers(toLat, toLon) == true) sGround else eMap?.groundAt(toLat, toLon)
@@ -286,12 +311,12 @@ class JoinedRouter(
         val straightIn = one.noExit || island
         var r = one.r
         if (one.noEntry || one.noExit || whole && island) {
-            val two = search(sMap, eMap, one.noEntry, if (whole) straightIn else one.noExit, retry = true, walked = one.endRoads)
-            if (two.last) return two.r
+            val two = search(sMap, eMap, one.noEntry, if (whole) straightIn else one.noExit, retry = true, walkedAs = one.endRoads)
+            if (two.last) return hoped(two.r)
             r = two.r
         }
-        if (!whole) search(sGround, eGround, one.noEntry, straightIn, retry = one.noEntry || straightIn, walked = one.endRoads).let { if (it.last) return it.r }
-        return if (r is RouteResult.Failed && one.endRoads != null) r.copy(details = r.details + one.endRoads.json()) else r
+        if (!whole) search(sGround, eGround, one.noEntry, straightIn, retry = one.noEntry || straightIn, walkedAs = one.endRoads).let { if (it.last) return hoped(it.r) }
+        return hoped(if (r is RouteResult.Failed && one.endRoads != null) r.copy(details = r.details + one.endRoads.json()) else r)
     }
 
     /** T578d: the join's search ends for want of memory ([fits]) before it has or reads [what]. */
@@ -314,6 +339,12 @@ class JoinedRouter(
         val aPiece: GraphPiece?, val aNode: Int, val aEdge: Int, val aForward: Boolean, val toGoal: Boolean,
         val connM: Double, val connCost: Double, val tailCost: Double, val tailF0: Double, val tailF1: Double, val angle: Double?, val kind: RouteLayer,
     )
+
+    /** T578e: a missing tile as one junction of the search ([Join.hope]), come to at ([lat], [lon]); [side] 0 on the start's ground, 1 on the end's. */
+    private class Hole(val side: Int, val x: Int, val y: Int, val id: Int) { var lat = 0.0; var lon = 0.0 }
+
+    /** T578e: a point of B edge [e], [along] metres and [frac] of it from its first one, where it comes into missing tile ([x], [y]). */
+    private class Over(val e: Int, val x: Int, val y: Int, val along: Double, val frac: Double, val lat: Double, val lon: Double)
 
     /** Pieces of one map, each tile looked up once (a search never meets one node in two reloaded copies). */
     private inner class MapView(val map: DetailLayer) {
@@ -530,12 +561,12 @@ class JoinedRouter(
         private var cap = 0
         private var size = 2
         private val baseOf = Array(3) { HashMap<GraphPiece, Int>() }
-        private val bases = IntList()
-        private val basePhase = IntList()
+        private var bases = IntList()
+        private var basePhase = IntList()
         private val basePiece = ArrayList<GraphPiece>()
         private val links = ArrayList<List<JStep>>()
         private val linkHandover = ArrayList<Handover?>()
-        private val heap = MinHeap()
+        private var heap = MinHeap()
         private val exitsFrom = HashMap<Int, MutableList<Exit>>()
         private val exitsOnEdge = HashMap<Int, MutableList<Exit>>()
         private val destOk = HashMap<GraphPiece, HashSet<Int>>()
@@ -544,7 +575,7 @@ class JoinedRouter(
 
         private fun grow(n: Int) {
             if (n <= cap) return
-            val c = maxOf(n, cap * 2, 64)
+            val c = maxOf(n, if (hoping) cap + cap / 8 else cap * 2, 64)
             val old = cap
             need(growthBytes(old, c), "the search") // T578d
             distA = distA.copyOf(c).also { it.fill(Double.POSITIVE_INFINITY, old, c) }
@@ -755,6 +786,7 @@ class JoinedRouter(
         }
 
         private fun takeExit(u: Int, du: Double, bStepF0: Double, bEdgeFirst: List<JStep>, x: Exit, bCost: Double) {
+            if (hoping && x.kind == RouteLayer.STRAIGHT && x.aPiece != null) return
             val target = exitTarget(x)
             val g = x.aPiece?.graph
             val head = if (g != null && x.aEdge >= 0) arriveHeading(g, x.aEdge, x.aForward) else Double.NaN
@@ -766,6 +798,7 @@ class JoinedRouter(
         /** The A-to-B transitions from phase-0 node [u] at ([lat], [lon]). */
         private fun entries(u: Int, du: Double, lat: Double, lon: Double, kind: RouteLayer) {
             val straight = kind == RouteLayer.STRAIGHT
+            if (straight && hoping && sMap != null) return
             val pr = bIdx.project(lat, lon, when (kind) { RouteLayer.STRAIGHT -> straightMaxM; RouteLayer.EDGE -> EDGE_CONNECTOR_M; else -> connectorM }) ?: return
             entriesTried++
             val len = b.edgeLength[pr.e].toDouble()
@@ -790,6 +823,7 @@ class JoinedRouter(
                     takeExit(u, du + conn, pr.frac, listOf(line), x, part)
                     directEntry[links.size - 1] = h // the link holds the exit's handover; the entry's beside it
                 }
+                if (hoping) offRoad(pr.e, pr.frac, fwd, u, du + conn, listOf(line)) // T578e
             }
         }
 
@@ -809,6 +843,7 @@ class JoinedRouter(
             }
             val bl = block(u)
             val phase = basePhase[bl]
+            if (phase >= HOLE) { cross(u, holes.getValue(u)); return } // T578e
             val p = basePiece[bl]
             val g = p.graph
             val lu = u - bases[bl]
@@ -818,6 +853,7 @@ class JoinedRouter(
                 val e = a shr 1
                 val fwd = a and 1 == 0
                 if (phase == 1) {
+                    if (hoping && e != lastB[u]) offRoad(e, if (fwd) 0.0 else 1.0, fwd, u, du) // T578e
                     if (e == lastB[u] || !bIdx.whole(e)) continue
                 } else if (!usableA(p, e, false)) continue
                 val c = model.partCost(g, e, if (fwd) 0.0 else 1.0, if (fwd) 1.0 else 0.0)
@@ -832,7 +868,8 @@ class JoinedRouter(
                     val lq = q.twinOf(p, lu)
                     if (lq >= 0) relax(base(phase, q) + lq, du, u, -1, arrHead[u], arrClass[u], -1)
                 }
-                if (met != null) noteGaps(view, g, lu, du) // T578d
+                if (hoping) for ((x, y) in view.lacking(g.nodeLon[lu], g.nodeLat[lu])) into(phase / 2, x, y, g.nodeLat[lu] / E6, g.nodeLon[lu] / E6, u, du)
+                else if (met != null) noteGaps(view, g, lu, du) // T578d
             }
             when (phase) {
                 0 -> {
@@ -861,6 +898,159 @@ class JoinedRouter(
         /** T578d: node [n] of [g], reached at cost [c], runs into the missing tiles beside it. */
         private fun noteGaps(view: MapView, g: RoutingGraph, n: Int, c: Double) {
             for ((x, y) in view.lacking(g.nodeLon[n], g.nodeLat[n])) met!!.note(0, x, y, g.nodeLat[n] / E6, g.nodeLon[n] / E6, c, model.minWeight, t.snap.lat, t.snap.lon)
+        }
+
+        // ---- T578e: the way there could be over the pieces still to be built ([MetGaps.Hope]) ----
+
+        /** The search goes over missing tiles too. */
+        private var hoping = false
+        private var hopeSettled = 0
+        private val holes = HashMap<Int, Hole>()
+        private val holeAt = Array(2) { HashMap<Long, Hole>() }
+
+        /** Where the major roads run over missing tiles: by B edge, in the order of its points, and by tile. */
+        private val overEdge = HashMap<Int, List<Over>>()
+        private val overTile = HashMap<Long, MutableList<Over>>()
+
+        private fun lacks(x: Int, y: Int): Boolean = (sMap ?: eMap)?.pieces?.lacks(x, y) == true || sMap != null && eMap?.pieces?.lacks(x, y) == true
+
+        private fun layRoads() {
+            val seen = HashMap<Long, Boolean>()
+            for (e in 0 until b.edgeCount) {
+                var out: ArrayList<Over>? = null
+                var x0 = -1; var y0 = -1
+                val cum = b.cumulative(e)
+                fun at(lat: Double, lon: Double, along: Double) {
+                    val x = blockX(lon); val y = blockY(lat)
+                    if (x == x0 && y == y0) return
+                    x0 = x; y0 = y
+                    if (!seen.getOrPut(GraphTileArchive.key(x, y)) { lacks(x, y) }) return
+                    val o = Over(e, x, y, along, if (cum.last() > 0) along / cum.last() else 0.0, lat, lon)
+                    (out ?: ArrayList<Over>(2).also { out = it }) += o
+                    overTile.getOrPut(GraphTileArchive.key(x, y)) { ArrayList(2) } += o
+                }
+                for (i in 0 until b.pointCount(e)) {
+                    val lat = b.pointLatE6(e, i) / E6; val lon = b.pointLonE6(e, i) / E6
+                    if (i > 0) { // a straight stretch may cross a tile with no point in it
+                        val la = b.pointLatE6(e, i - 1) / E6; val lo = b.pointLonE6(e, i - 1) / E6
+                        val seg = cum[i] - cum[i - 1]
+                        val n = ceil(seg / OVER_STEP_M).toInt()
+                        for (k in 1 until n) (k.toDouble() / n).let { f -> at(la + f * (lat - la), lo + f * (lon - lo), cum[i - 1] + f * seg) }
+                    }
+                    at(lat, lon, cum[i].toDouble())
+                }
+                out?.let { overEdge[e] = it }
+            }
+        }
+
+        /** Comes to missing tile ([x], [y]) at ([lat], [lon]) from [from], at cost [c]; [side] 0 on the start's ground, 1 on the end's. */
+        private fun into(side: Int, x: Int, y: Int, lat: Double, lon: Double, from: Int, c: Double, h: () -> Int = { HOPED }) {
+            val hole = holeAt[side].getOrPut(GraphTileArchive.key(x, y)) {
+                val id = size++
+                grow(size)
+                bases.add(id); basePhase.add(HOLE + side); basePiece += bPiece
+                Hole(side, x, y, id).also { holes[id] = it }
+            }
+            if (closed[hole.id] || c >= distA[hole.id]) return
+            hole.lat = lat; hole.lon = lon
+            pot[hole.id] = model.minWeight * TrackStats.distanceM(lat, lon, t.snap.lat, t.snap.lon)
+            relax(hole.id, c, from, h(), Double.NaN, 0, -1)
+        }
+
+        /** On B edge [e] from [frac] on, [forward] or back, at cost [c]: down into the missing tiles of the end's ground that it runs over. */
+        private fun offRoad(e: Int, frac: Double, forward: Boolean, from: Int, c: Double, first: List<JStep> = emptyList()) {
+            if (eMap == null) return
+            val at = frac * b.edgeLength[e]
+            for (o in overEdge[e] ?: return) {
+                if (if (forward) o.frac < frac else o.frac > frac) continue
+                val part = model.partCost(b, e, frac, o.frac)
+                if (part.isInfinite() || !bIdx.outside(e, at, o.along)) continue
+                into(1, o.x, o.y, o.lat, o.lon, from, c + part) { link(first + JStep.Edge(bPiece, e, frac, o.frac, RouteLayer.ROADS), null) }
+            }
+        }
+
+        /** From missing tile [h] to the roads that run into it, the missing tiles beside it and, on the start's ground, the major roads over it. */
+        private fun cross(u: Int, h: Hole) {
+            val du = distA[u]
+            val view = (if (h.side == 0) sView else eView)!!
+            fun cost(lat: Double, lon: Double) = du + TrackStats.distanceM(h.lat, h.lon, lat, lon) * model.minWeight * HOPE_WEIGHT
+            for (dy in -1..1) for (dx in -1..1) {
+                if (dx == 0 && dy == 0) continue
+                val x = h.x + dx; val y = h.y + dy
+                if ((dx == 0 || dy == 0) && view.map.pieces.lacks(x, y)) {
+                    val lat = WebMercator.yToLat(h.y + 0.5 + dy / 2.0, PartitionedGraphBuild.ZOOM); val lon = WebMercator.xToLon(h.x + 0.5 + dx / 2.0, PartitionedGraphBuild.ZOOM)
+                    into(h.side, x, y, lat, lon, u, cost(lat, lon))
+                    continue
+                }
+                for (p in view.pieces(x, y)) {
+                    val g = p.graph
+                    if (!g.source.drive) continue
+                    for (n in 0 until g.nodeCount) if (p.boundary[n] && view.lacking(g.nodeLon[n], g.nodeLat[n]).any { it.first == h.x && it.second == h.y })
+                        relax(base(h.side * 2, p) + n, cost(g.nodeLat[n] / E6, g.nodeLon[n] / E6), u, HOPED, Double.NaN, 0, -1)
+                }
+            }
+            if (h.side == 1) return
+            if (eMap != null) into(1, h.x, h.y, h.lat, h.lon, u, du)
+            for (o in overTile[GraphTileArchive.key(h.x, h.y)].orEmpty()) for (fwd in listOf(true, false)) {
+                val c = cost(o.lat, o.lon)
+                val tip = if (fwd) 1.0 else 0.0
+                val part = model.partCost(b, o.e, o.frac, tip)
+                if (part.isInfinite()) continue
+                offRoad(o.e, o.frac, fwd, u, c)
+                exitsOnEdge[o.e]?.forEach { x ->
+                    if (x.forward != fwd || (if (fwd) x.frac <= o.frac else x.frac >= o.frac)) return@forEach
+                    val b1 = model.partCost(b, o.e, o.frac, x.frac)
+                    if (!b1.isInfinite() && bIdx.outside(o.e, o.along, x.frac * b.edgeLength[o.e])) takeExit(u, c, o.frac, emptyList(), x, b1)
+                }
+                if (!bIdx.outside(o.e, o.along, tip * b.edgeLength[o.e])) continue
+                val v = base(1, bPiece) + if (fwd) b.edgeTo[o.e] else b.edgeFrom[o.e]
+                if (!closed[v] && c + part < distA[v]) relax(v, c + part, u, link(listOf(JStep.Edge(bPiece, o.e, o.frac, tip, RouteLayer.ROADS)), null), Double.NaN, 0, o.e)
+            }
+        }
+
+        /**
+         * T578e: after [run], the search once more, over the missing tiles too, for a way that costs less than [under]. Its arrays take the
+         * place of the first one's. Null: its bound was met first.
+         */
+        fun hope(under: Double): MetGaps.Hope? {
+            distA = DoubleArray(0); parent = IntArray(0); how = IntArray(0); closed = BooleanArray(0)
+            arrHead = DoubleArray(0); arrClass = IntArray(0); lastB = IntArray(0); pot = DoubleArray(0)
+            val room = size + size / 16
+            cap = 0; size = 2
+            baseOf.forEach { it.clear() }
+            bases = IntList(); basePhase = IntList(); basePiece.clear()
+            links.clear(); linkHandover.clear(); directEntry.clear()
+            heap = MinHeap()
+            hoping = true
+            val ends = listOf(fromLat to fromLon, toLat to toLon)
+            layRoads()
+            grow(room) // at once: doubled on the way, as the first search's, the old and the new ones would lie side by side
+            distA[START] = 0.0
+            heap.push(potential(START), START)
+            while (heap.size > 0) {
+                val u = heap.pop()
+                if (closed[u]) continue
+                closed[u] = true
+                if (distA[u] + potential(u) >= under) return MetGaps.Hope(null, emptyList(), ends, hopeSettled)
+                if (u == GOAL) break
+                if (++hopeSettled > maxSettled) return null
+                expand(u)
+            }
+            if (distA[GOAL] == Double.POSITIVE_INFINITY) return MetGaps.Hope(null, emptyList(), ends, hopeSettled)
+            val out = LinkedHashSet<Pair<Int, Int>>()
+            fun along(e: Int, f0: Double, f1: Double) {
+                val l = overEdge[e]?.filter { it.frac in min(f0, f1)..max(f0, f1) } ?: return
+                for (o in if (f0 < f1) l.asReversed() else l) out += o.x to o.y
+            }
+            var v = GOAL
+            while (v != START) {
+                val h = how[v]
+                holes[v]?.let { out += it.x to it.y }
+                if (h >= 0 && basePhase[block(v)] == 1) along(h shr 1, if (h and 1 == 0) 0.0 else 1.0, if (h and 1 == 0) 1.0 else 0.0)
+                if (h <= LINK) for (st in links[LINK - h]) if (st is JStep.Edge && st.layer == RouteLayer.ROADS) along(st.e, st.f0, st.f1)
+                v = parent[v]
+            }
+            return MetGaps.Hope(distA[GOAL], MetGaps.fromBothEnds(out.toList()), ends, hopeSettled)
         }
 
         /**
@@ -915,7 +1105,7 @@ class JoinedRouter(
                             val n = q.twinOf(p, v)
                             if (n >= 0) add(q, n)
                         }
-                        if (view.lacking(g.nodeLon[v], g.nodeLat[v]).isNotEmpty()) return EndRoads.MISSING
+                        view.lacking(g.nodeLon[v], g.nodeLat[v]).takeIf { it.isNotEmpty() }?.let { metByWalk = it; return EndRoads.MISSING }
                     }
                     open.remove(p)
                 }
@@ -923,6 +1113,20 @@ class JoinedRouter(
             }
             val result = try { walk() } catch (e: NoRoom) { EndRoads.MEMORY }
             endRoads = EndRoads(result, nodes, view.size - held)
+        }
+
+        /** T578e: the missing tiles that stopped [walkBack]. */
+        var metByWalk: List<Pair<Int, Int>> = emptyList()
+            private set
+
+        /** T578e: whether a tile on or beside the end's map is still to be built; true where that is not known. */
+        fun lacksAtEnd(): Boolean {
+            val m = eMap ?: return false
+            if (m.zoom < PartitionedGraphBuild.ZOOM) return true
+            val by = m.zoom - PartitionedGraphBuild.ZOOM
+            val blocks = HashSet<Pair<Int, Int>>()
+            for (id in m.tiles) TileIds.toZxy(id).let { blocks += (it.x shr by) to (it.y shr by) }
+            return blocks.any { (x, y) -> (-1..1).any { dy -> (-1..1).any { dx -> m.pieces.lacks(x + dx, y + dy) } } }
         }
 
         private var settled = 0
@@ -1123,6 +1327,21 @@ class JoinedRouter(
         private const val START = 0
         private const val GOAL = 1
         private const val LINK = -10
+        /** T578e: how a junction was come to over a missing tile, and the first phase of those tiles themselves. */
+        private const val HOPED = -6
+        private const val HOLE = 3
+
+        /** T578e: the cost of a metre in a straight line over a missing tile, by the least a metre can cost: a road of some 50 km/h. */
+        private const val HOPE_WEIGHT = 2.0
+
+        /** T578e: how close together the points of a major road are that are asked which tile they lie in. */
+        private const val OVER_STEP_M = 2_000.0
+
+        /** T578e: the part of its cost by which a way over missing pieces has to better the route found. */
+        private const val LEAST_HOPED = 1e-6
+
+        private fun blockX(lon: Double): Int = floor(WebMercator.lonToX(lon, PartitionedGraphBuild.ZOOM)).toInt()
+        private fun blockY(lat: Double): Int = floor(WebMercator.latToY(lat, PartitionedGraphBuild.ZOOM)).toInt()
         private const val CELL_M = 1_000.0
         private const val CLIP_STEP_M = 20.0
         private const val E6 = 1e6

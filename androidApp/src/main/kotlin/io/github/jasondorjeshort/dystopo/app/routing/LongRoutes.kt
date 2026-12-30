@@ -125,14 +125,20 @@ object LongRoutes {
         return a[0] - dLon <= b[2] && b[0] - dLon <= a[2] && a[1] - dLat <= b[3] && b[1] - dLat <= a[3]
     }
 
+    /** T578d: of each end, whether its detail is routing [pieces], so that those still to be built can better the route there. T578e: [hope]: the way there could be over them. */
+    class Pieces(val pieces: List<Boolean>, val hope: MetGaps.Hope? = null)
+
+    /** T578e: the drives, each with its cost, for which no way over missing pieces was found that is better: with the same ground none is looked for again. */
+    private val hopeless = DrivesSettled(RoutePlanner::sameGround)
+
     /** The join around the packs' and areas' own router (see the object comment). */
     class Joined(private val local: Router, private val maps: List<EndMap?>, val apart: Boolean, private val waitUntil: Long, val met: MetGaps? = null, private val heap: PlanHeap = heap()) : Router by local {
         /** T578d: whether the last route was asked of the major roads, and not answered by [local]. */
         @Volatile var crossed = false
             private set
 
-        /** T578d: of each end, whether its detail is routing pieces, so that those still to be built can better the route there. */
-        val pieces: List<Boolean> get() = maps.map { it?.key?.startsWith(PIECES_KEY) == true }
+        /** T578d: what the drive's next round is told of its pieces ([RouteStop.joined]). */
+        val pieces: Pieces get() = Pieces(maps.map { it?.key?.startsWith(PIECES_KEY) == true }, met?.hope)
 
         override fun route(
             fromLat: Double, fromLon: Double, toLat: Double, toLon: Double, mode: TravelMode, maxSnapM: Double, name: String, ids: UuidGenerator,
@@ -150,10 +156,14 @@ object LongRoutes {
             }
             val details = maps.filterNotNull().distinctBy { it.key }.mapNotNull { it.layer() }
             val roads = roadsGraph()
-            val joined = JoinedRouter(details, roads, io.github.jasondorjeshort.dystopo.app.AppSettings.units, roadNames = RoutePlanner::roadNames, met = met, fits = heap::fits) // T476, T578d
+            val ground = RoutePlanner.standing()
+            val there = RoutePieces.store.count()
+            fun hopeKey(r: RouteResult): Any = listOf(fromLat, fromLon, toLat, toLon, (r as? RouteResult.Found)?.plan?.cost)
+            val joined = JoinedRouter(details, roads, io.github.jasondorjeshort.dystopo.app.AppSettings.units, roadNames = RoutePlanner::roadNames, met = met, fits = heap::fits, hoping = { !hopeless.has(hopeKey(it), ground, there) }) // T476, T578d, T578e
             val t1 = SystemClock.elapsedRealtime()
             crossed = true
             val r = held(::free) { joined.route(fromLat, fromLon, toLat, toLon, mode, maxSnapM, name, ids) } // T578d: a failure, and its note
+            met?.hope?.let { if (it.tiles.isEmpty()) hopeless.note(hopeKey(r), true, ground, there) } // T578e
             note(if (apart) "joined" else "joined-after-local", t0, t1, r, details, tried)
             return r
         }
@@ -179,6 +189,7 @@ object LongRoutes {
                 "localFailure" to tried?.reason?.code, "bOpenMs" to bOpenMs, "prepMs" to t1?.let { it - t0 }, "routeMs" to now - (t1 ?: t0),
                 "result" to when (r) { is RouteResult.Found -> "found"; is RouteResult.Failed -> r.reason.code },
                 "layers" to (r as? RouteResult.Found)?.plan?.layers?.map { it.json() }, "join" to (r as? RouteResult.Found)?.plan?.join?.json(),
+                "hope" to t1?.let { met?.hope }?.let { h -> linkedMapOf("cost" to h.cost, "tiles" to h.tiles.size, "settled" to h.settled) }, // T578e
                 "room" to t1?.let { heap.json() }, "memoryShort" to short(r), // T578d
             )
         }
@@ -287,11 +298,11 @@ object LongRoutes {
     /** [EndMap.key]'s prefix of a detail made of routing pieces. */
     const val PIECES_KEY = "pieces:"
 
-    /** T578b: the map called [name] at an end in [block]: the pieces of [finder] that hang together with it, detailed on the ground held there. T578d: it knows the blocks beside them that are still to be built. */
+    /** T578b: the map called [name] at an end in [block]: the pieces of [finder] that hang together with it, detailed on the ground held there. T578d: it knows the blocks beside them that are still to be built. T578e: and those with a piece that does not hang together with them yet. */
     fun pieceMap(name: String, box: DoubleArray, finder: PieceFinder, block: List<Square>, cache: () -> GraphTileCache = { RoutePlanner.tileCache }): EndMap = EndMap("$PIECES_KEY${block.firstOrNull()}", box) {
         val group = RouteBlocks.group(block, has = finder::has)
         DetailLayer(name, TiledGraph(
-            emptyList(), cache(), find = { x, y -> if (Square(x, y) in group) finder(x, y) else null }, lacking = { x, y -> finder.at(Square(x, y)).missing },
+            emptyList(), cache(), find = { x, y -> if (Square(x, y) in group) finder(x, y) else null }, lacking = { x, y -> finder.at(Square(x, y)).let { it.missing || it.held && it.file != null && Square(x, y) !in group } },
         ), RoutingGraphBuilder.MAX_ZOOM, group.flatMap(finder::ground))
     }
 

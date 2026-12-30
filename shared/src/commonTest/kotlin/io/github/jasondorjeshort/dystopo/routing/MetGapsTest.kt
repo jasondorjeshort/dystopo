@@ -49,6 +49,13 @@ class MetGapsTest {
         fun left() = met.left(passes = { x, y -> (x - X0 to y - Y0) in held }, lacks = { x, y -> (x - X0 to y - Y0).let { it in held && it !in built } })?.map { it.x - X0 to it.y - Y0 }
     }
 
+    @Test
+    fun aWayIsBuiltFromItsTwoEndsInwards() {
+        assertEquals(listOf(1, 5, 2, 4, 3), MetGaps.fromBothEnds(listOf(1, 2, 3, 4, 5)))
+        assertEquals(listOf(1, 4, 2, 3), MetGaps.fromBothEnds(listOf(1, 2, 3, 4)))
+        assertEquals(emptyList(), MetGaps.fromBothEnds(emptyList<Int>()))
+    }
+
     /** A plan, the blocks it met built, planned again, until it meets none: the last result, how often blocks were built, and which. */
     private class Rounds(val result: RouteResult, val rounds: Int, val asked: List<Pair<Int, Int>>)
 

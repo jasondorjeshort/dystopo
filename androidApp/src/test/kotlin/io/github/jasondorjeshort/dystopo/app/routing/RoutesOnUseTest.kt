@@ -206,7 +206,7 @@ class RoutesOnUseTest {
         fun unbuilt(vararg rows: String, start: Boolean = true, end: Boolean = true): List<Square> {
             val (a, b) = mid(0) to mid(rows[0].length - 1)
             val r = RouteResult.Found(Crow.plan(a.first, a.second, b.first, b.second, null))
-            return RouteStop.joined(r, listOf(start, end), at(Ground(*rows))).also { assertFalse(it.straight) }.unbuilt
+            return RouteStop.joined(r, LongRoutes.Pieces(listOf(start, end)), at(Ground(*rows))).also { assertFalse(it.straight) }.unbuilt
         }
         assertEquals(listOf(sq(1, 0), sq(3, 0), sq(6, 0)), unbuilt("#o#o..o#"))
         assertEquals(listOf(sq(1, 0)), unbuilt("#o.o.##"), "another map's ground on the way does not hang together with either end")
@@ -215,8 +215,25 @@ class RoutesOnUseTest {
         // The ground of an end's map that the route leaves and comes back to hangs together beside it.
         assertEquals(listOf(sq(1, 0), sq(3, 0), sq(6, 0)), unbuilt("#o.o..o#", "####...."))
         assertEquals(listOf(sq(3, 0), sq(5, 0)), unbuilt("#..o.o#", "...oooo", start = false))
-        val failed = RouteStop.joined(RouteResult.Failed(RouteFailure.NOT_CONNECTED, "no route"), listOf(true, true), at(Ground("#o")))
+        val failed = RouteStop.joined(RouteResult.Failed(RouteFailure.NOT_CONNECTED, "no route"), LongRoutes.Pieces(listOf(true, true)), at(Ground("#o")))
         assertEquals(false to emptyList<Square>(), failed.straight to failed.unbuilt)
+        assertNull(failed.hoped, "nothing was looked for")
+    }
+
+    /** T578e: of the way there could be, the blocks still to be built on the ground that hangs together with an end's, in its order, with a route or without. */
+    @Test
+    fun theBlocksOfTheWayHopedForAreThoseOfTheMapsAtItsEnds() {
+        fun mid(x: Int) = WebMercator.yToLat(700.5, 11) to WebMercator.xToLon(300.5 + x, 11)
+        fun hoped(row: String, vararg tiles: Int): List<Square>? {
+            val (a, b) = mid(0) to mid(row.length - 1)
+            val of = LongRoutes.Pieces(listOf(true, true), MetGaps.Hope(1.0, tiles.map { sq(it, 0).x to sq(it, 0).y }, listOf(a, b), 9))
+            val found = RouteStop.joined(RouteResult.Found(Crow.plan(a.first, a.second, b.first, b.second, null)), of, at(Ground(row))).hoped
+            assertEquals(found, RouteStop.joined(RouteResult.Failed(RouteFailure.NOT_CONNECTED, "no route"), of, at(Ground(row))).hoped)
+            return found
+        }
+        assertEquals(listOf(sq(6, 0), sq(1, 0)), hoped("#o.o..o#", 6, 1, 3), "not the ground of another map halfway")
+        assertEquals(listOf(sq(1, 0)), hoped("#o..#", 1, 4), "one that has come since is not asked for")
+        assertEquals(emptyList(), hoped("#o..#"))
     }
 
     /** T578d: a route found before goes on standing only on the pieces it was planned on: an area removed or a piece built anew may have taken its way. */
