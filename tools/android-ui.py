@@ -1747,10 +1747,10 @@ def set_units(dev, label="Metres"):
     close_sheet(dev)
 
 
-def clear_search(dev):
-    """The search box's x (left of the Settings chip, in its row): clears the query, the results and the marker."""
-    s = dev.find("^Settings$")
-    nodes = dev.nodes()
+def clear_search(dev, nodes=None):
+    """The search box's x (left of the Settings chip, in its row): clears the query, the results and the marker. [nodes]: the screen as just read."""
+    nodes = nodes or dev.nodes()
+    s = dev.find("^Settings$", nodes)
     for n in nodes:
         if (n["text"] or n["desc"]) == "×" and s and n["bounds"][2] <= s["bounds"][0] and n["bounds"][1] < s["bounds"][3]:
             dev.tap(n)
@@ -4612,7 +4612,8 @@ def upgraded_area(dev, args, new_apk, names):
 # out of its block store as root. The phone finds no host by its name all along, so whatever is there after it was not fetched.
 # T587b: every cold start leaves some 0.3 GB with the emulator (finding 2026-11-05), and the part makes dozens: the steps before which the sweep may reboot it. Each starts with the
 # app stopped or an install, and leans on the phone's disk alone.
-PACK_REBOOTS = ("packs-previous", "packs-killed", "packs-gone", "packs-rebuilt")
+# Measured from a boot at 4.4 GB: up to packs-previous 9.7, then packs-previous and packs-full add 5.5, packs-killed 6, packs-gone 3, the rest 2: with two of these reboots it goes past 15 GB.
+PACK_REBOOTS = ("packs-previous", "packs-killed", "packs-gone")
 PACK_KILLS = (1, 2, 4, 7, 11)  # seconds after a start at which the app is killed, before it is left alone
 PACK_CUT = 1000  # bytes the truncated file lacks
 PACK_ROOM = 80 << 20  # what the full phone has left for an app (app_free_kb): enough for the small maps and the app's reserve of 64 MB, too little for rainier's elevation. Android
@@ -5169,13 +5170,15 @@ def upgraded_packs(dev, args, new_apk, names):
         for n, at in enumerate((PARADISE, PACK_LINES), 1):
             open_map(dev, *at, 13, cold=True)
             time.sleep(8)  # the link's camera move ends, and the map is there
+            box = search_box(dev)  # it stays where it is: a dump of the screen takes seconds
             for q in PACK_NAMES:
-                dev.shell("input", "tap", *map(str, search_box(dev)))
+                dev.shell("input", "tap", *map(str, box))
                 time.sleep(1)
                 type_text(dev, q.replace(" ", "%s"))
                 t0, last, shards = time.time(), None, None
                 while True:
-                    texts = [t.strip() for t in dev.texts(dev.nodes()) if t.strip()]
+                    nodes = dev.nodes()
+                    texts = [t.strip() for t in dev.texts(nodes) if t.strip()]
                     rows, busy = search_rows(texts), next((t for t in texts if re.match(SEARCH_BUSY, t)), None)
                     made = shard_files() if q == next(iter(PACK_NAMES)) else 1  # the first question starts the building: until it has been still for a while
                     if not busy and (rows or SEARCH_NONE in texts) and made and rows == last and made == shards:
@@ -5190,7 +5193,7 @@ def upgraded_packs(dev, args, new_apk, names):
                 out[f"{q} from {n}"] = rows
                 if q == "Lake" and n == 1:
                     png = dev.screencap(frame)[0]
-                clear_search(dev)
+                clear_search(dev, nodes)
         return out, png
 
     def shard_files():
@@ -5251,25 +5254,35 @@ def upgraded_packs(dev, args, new_apk, names):
             bad.append(f"files went while the delete was held: {sorted(set(st['listed']) - set(stored['filesAfter']))}")
         bad += lines_problems(st["lines"], now) + search_problems(st["found"], found) + search_unfound(found)
         seen = []
+        blocks = f"{data}/{areas_part.BLOCKS}"
+        unpacked = lambda: bool((accounts().get(dem) or (None,))[0])
         for s in PACK_KILLS:
-            if (accounts().get(dem) or (None,))[0]:
+            was, had = unpacked(), store_listing(dev, blocks)
+            if was:
                 pause_at("delete")  # it stays for its look
+            log()
+            before = len(st["log"])
             open_map(dev, *PARADISE, 13, cold=True)
             time.sleep(s)
             dev.shell("am", "force-stop", PACKAGE)
             here = on_phone()
-            seen.append({"afterS": s, "files": len(here), "first": sum(bool(x["first"]) for n in notes() for x in n["archives"])})
+            log()
+            wrote = len(set(store_listing(dev, blocks)) - set(had))
+            seen.append({"afterS": s, "files": len(here), "first": sum(bool(x["first"]) for n in notes() for x in n["archives"]), "blocks": wrote, "in": kill_moment(was, unpacked(), wrote, st["log"][before:])})
             gone = {x["copy"].rsplit("/", 1)[-1] for n in notes() for x in n["archives"] if x["second"]}
             if set(st["listed"]) - set(here) - gone:
                 return {**fail(f"killed after {s} s: {sorted(set(st['listed']) - set(here) - gone)} went before its second account"), "stops": True}
-            aimed()
-        if (accounts().get(dem) or (None,))[0]:
+            if unpacked():
+                aimed()  # not before: its starts are left alone long enough to unpack the file that the kills are to cut short
+        bad += kills_problems(seen)
+        if unpacked():
             pause_at("delete")
         open_map(dev, *PARADISE, 13, cold=True)
         want = len(st["made"]) + 1
         ends = lambda: (lambda l: len(l) >= want and all(x["first"] or x["stays"] == "damaged" for x in l))([x for n in notes() for x in n["archives"]])
         seconds = until("the first accounts", ends)
         r = map_settled(dev, "upgrade-packs-stored")
+        aimed()
         (dem_lines, dem_png), wrong, dem_held = held([dem], lambda: lines("upgrade-packs-lines-stored-dem"))
         bad += wrong + lines_problems(st["lines"], dem_lines)
         return {"ok": r["ok"] and not bad, "searches": found, "held": stored, "heldDem": {**dem_held, "contourShare": dem_lines}, **({"error": "; ".join(bad)} if bad else {}), "kills": seen, "seconds": seconds, "contourShare": contour_figures(st, r, now), "png": [r.get("png"), lined, found_png, dem_png]}
@@ -5380,6 +5393,23 @@ def upgraded_packs(dev, args, new_apk, names):
                         f.write("\n".join(l for l in text.splitlines() if re.search(r"START u\d|wm_|notification_|sysui_|input_focus", l)))
         return name, run
     return [opened(*s) for s in (("packs-previous", previous), ("packs-full", saying(full)), ("packs-killed", saying(killed, watch=True)), ("packs-gone", saying(gone, watch=True)), ("packs-rebuilt", saying(built_anew)), ("packs-alive", alive))]
+
+
+def kill_moment(was, now, wrote, told):
+    """T587b: what a kill cut short, of the large file that was still to be unpacked: [was], [now]: whether it had its first account before the start and after the kill, [wrote]: the
+    block files that came in between (no other work writes any then), [told]: the app's log lines of the start. The app does not log that an unpacking begins, so one that was killed
+    before its first block counts as none."""
+    if not was and not now and wrote:
+        return "unpacking"
+    if now and not was:
+        return "after the unpacking"
+    last = told[-1] if told else ""
+    return "before any work was done" if not last else "held at the delete" if "waits at the step delete" in last else "a second account or a delete"
+
+
+def kills_problems(seen):
+    """T587b: the kills at growing times are there to cut an unpacking short: red when none did."""
+    return [] if any(k["in"] == "unpacking" for k in seen) else [f"no kill fell inside an unpacking: {[(k['afterS'], k['in']) for k in seen]}"]
 
 
 def held_problems(names, accounts, had, now):

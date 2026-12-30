@@ -467,6 +467,21 @@ class RecordCeilings(unittest.TestCase):
         _, other = list_parts("-TimesFile", FIXTURE, env=sweep_env("another-pc"))
         self.assertEqual({q["source"] for q in other.values()}, {"table"})
 
+    def test_the_upgrade_part_has_room(self):
+        """T587b: with no record and with the counted times of its whole runs, the limit is past 1.5 times the slowest."""
+        tmp = tempfile.mkdtemp(prefix="t587b-upgrade-")
+        try:
+            f = os.path.join(tmp, "times.jsonl")
+            for _ in range(2):  # the first look finds no record
+                q = list_parts("-TimesFile", f)[1]["upgrade"]
+                self.assertEqual((q["ceilingS"], q["source"]), (4000, "table"), q)
+                self.assertGreaterEqual(q["ceilingS"], 1.5 * 2613.2)
+                with open(f, "w", encoding="utf-8") as fh:
+                    for s in (1009.9, 2307.7, 2613.2):
+                        fh.write(json.dumps({"part": "upgrade", "machine": "fixture-pc", "countedS": s, "commit": "x", "date": "2026-12-30T00:00:00"}) + "\n")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
     def test_the_window_slides(self):
         tmp = tempfile.mkdtemp(prefix="t528-window-")
         try:

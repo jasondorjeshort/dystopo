@@ -2392,6 +2392,13 @@ for _now, _says in (({**_was, "Lake from 1": _rows[::-1]}, "finds"), ({**_was, "
     assert len(_got) == 1 and _says in _got[0], (_says, _got)
 assert len(ui.search_unfound({"Dege Peak from 1": [[*_rows[0][:2], "paths"]], "Lake from 1": [], "Qzzyx from 1": _rows})) == 3
 _packs = [n for n, _ in ui.upgraded_packs(types.SimpleNamespace(out="."), types.SimpleNamespace(dem="d"), "n", None)]
+assert ui.kill_moment(False, False, 40, []) == "unpacking"
+assert ui.kill_moment(False, True, 90, ["rainier, dem: 664 of 664 tiles"]) == "after the unpacking"
+assert ui.kill_moment(False, False, 0, []) == "before any work was done"
+assert ui.kill_moment(False, False, 0, ["a, osm: its copy went"]) == "a second account or a delete"
+assert ui.kill_moment(True, True, 0, ["waits at the step delete, as files-pause says"]) == "held at the delete"
+assert ui.kills_problems([{"afterS": 1, "in": "held at the delete"}, {"afterS": 2, "in": "unpacking"}]) == []
+assert "no kill fell" in ui.kills_problems([{"afterS": 1, "in": "after the unpacking"}, {"afterS": 2, "in": "held at the delete"}])[0] and ui.kills_problems([])
 assert set(ui.PACK_REBOOTS) < set(_packs) and _packs.index("packs-rebuilt") == _packs.index("packs-gone") + 1, _packs
 _acc = {"a": (5, None), "b": (6, 7), "c": (None, None)}
 assert ui.held_problems(["a", "b"], _acc, {"a": 1, "b": 1}, {"a": 1, "b": 1}) == []
