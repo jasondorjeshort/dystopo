@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-30
 
+- T589: The region build, the main-map choice, "Use on this phone" and "Download from a link" go
 - T587b: A search finds the same over a converted map [from T587's verification, 2026-12-29; before the alpha]
 
 ### 2026-12-29

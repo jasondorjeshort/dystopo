@@ -1,27 +1,25 @@
 # Map downloads
 
-Updated: 2026-12-30, at commit 69abbda73, by D62 (main session, first checkout)
+Updated: 2026-12-30, at commit c73309e47, by D62 (main session, first checkout)
 Summary: active; the map download design of ADR 0089; wave 62 builds the rest and ships as v0.1.62-alpha
 Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task.md` (first section), the `wave` skill, wave 62 in `docs/TASKS.md` (its plan: `docs/tasks/wave-61.md`); on the first PC first `out/wave61-state.md` (gitignored, serves wave 62 too: commands, reviews, agents; read its last lines first)
 
 ## Now
 
-- **T589** (`task/T589`, 8cebe5003, CI green; the old pack flows go, "Download from a link" too) is with its verifier, no verdict yet. Its two sweeps ended red, causes not judged: `two-maps` (`out/sweep-20261230-0714` in the worktree; `first-run` and `network` green), and `upgrade` in `packs-gone` and `packs-rebuilt`, "no Settings chip on the map" (`out/sweep-20261230-0809`; the other 14 steps green). The accessibility screens and the reading of the diff belong to the same check.
-- **T590** (`task/T590`, cut from T589; no device run yet) was built and green in CI at a4985b28f; a review by reading said ready for the device run, no way found to lose a map. Its implementer is mending six small points (space with two queued downloads, Remove asks on an "Incomplete" map, tests of `arrived()`); the branch was at be7e4aa42. It also builds the first-start card below.
-- Code on `main` since v0.1.61-alpha: T583b, T585, T586, T587, T587b, T618, T619, T620, T621, T622; no hold. The weekly meter read 65 % (resets Dec 31, 21:00; hold 97).
+- **T590** (`task/T590`, b0ea254b5, CI green) is with its implementer: it takes in `main` with T589, then its device runs. The review by reading found no way to lose a map; its six points and the first-start card are built.
+- Code on `main` since v0.1.61-alpha: T583b, T585, T586, T587, T587b, T589, T618, T619, T620, T621, T622; no hold. The weekly meter read 66 % (resets Dec 31, 21:00; hold 97).
 
 ## Next
 
-1. T589: the verdict; reds go back to its implementer; the merge, log and cleanup.
-2. T590: takes in `main` after T589's merge, then its device runs: `features`, `features-routes`, `upgrade`, `first-run`, `areas-part.py` (server pieces, import-area), `network`, and those the review asked for (two catalogue maps with little room, a kill during the unpacking after an arrival, the app in the background after an arrival, two restarts). An independent verifier, the merge.
-3. T591, then T578e if there is room (it may be dropped if late). T591 also looks at the a11y screen `first-run`, which moves `files/packs` aside and may fail since T587.
-4. The closing sweep, whole, and v0.1.62-alpha. It adds: the update from v0.1.60, a graph rebuild on a device, a two-phone run (`tools/android-two-phones.py`, 21 GB free), nav-landscape, summit-log, the checks in the board's Later that were made weaker, and `edit-shape`. The areas steps need `out/areas-cache` (`python -I tools/areas-cache.py check`). `pieces-plan` was red in both whole `areas` runs (an idea of 2026-12-28); `startup` can be red by `tiles` alone. The release notes' lines are in the Status lines of T586, T587 and T587b.
-5. At the close: the update from the base (Hatchery `main` 8ff857e held both carry-backs) and T595's follow-ups carried back. T608 (another session's) stays off `main` until v0.1.62-alpha.
-6. Wave 63 is preplanned on the board (its section in `docs/TASKS.md`: T604 with T623, T624 to T634); before launch: the bugs of v0.1.62-alpha, each entry re-read, the surveys, the critic. Triage (the scan): predictions are due since 2026-12-01 (`docs/ideas/2026-12-11-adr-predictions-due-checklist.md`).
+1. T590: the device runs (`features`, `features-routes`, `upgrade`, `first-run`, `areas-part.py` server pieces and import-area, `network`, two catalogue maps with little room, a kill during the unpacking after an arrival, the app in the background after an arrival, two restarts). An independent verifier, the merge.
+2. T591, then T578e if there is room (it may be dropped if late). T591 also looks at the a11y screen `first-run`, which moves `files/packs` aside and cannot pass since T587, and the single early reads of `two-maps` (T589's Status line).
+3. The closing sweep, whole, and v0.1.62-alpha. It adds: the update from v0.1.60, a graph rebuild on a device, a two-phone run (`tools/android-two-phones.py`, 21 GB free), nav-landscape, summit-log, the checks in the board's Later that were made weaker, and `edit-shape`. The areas steps need `out/areas-cache` (`python -I tools/areas-cache.py check`). `pieces-plan` was red in both whole `areas` runs (an idea of 2026-12-28); `startup` can be red by `tiles` alone. The release notes' lines are in the Status lines of T586, T587 and T587b.
+4. At the close: the update from the base (Hatchery `main` 8ff857e held both carry-backs) and T595's follow-ups carried back. T608 (another session's) stays off `main` until v0.1.62-alpha.
+5. Wave 63 is preplanned on the board (its section in `docs/TASKS.md`: T604 with T623, T624 to T634); before launch: the bugs of v0.1.62-alpha, each entry re-read, the surveys, the critic. Triage (the scan): predictions are due since 2026-12-01 (`docs/ideas/2026-12-11-adr-predictions-due-checklist.md`).
 
 ## For the owner
 
-- Approved on 2026-12-30, for this release: while the first map downloads, the first-start card is titled "Downloading your first map" and hides "Download the map around me" with its line; both come back after a failure. In T590; its frames are owed to them. T589's frames were sent.
+- Approved on 2026-12-30, for this release: while the first map downloads, the first-start card is titled "Downloading your first map" and hides "Download the map around me" with its line; both come back after a failure. In T590; its frames are owed to them. T589's frames were sent. Added by the coordinator, to show with them: "Importing your first map" during an Import, and the card stays after a failure and says why.
 - Answered on 2026-12-29: "Download from a link" goes; the server's ready-made maps stay until named, shareable areas replace them: `docs/ideas/2026-12-29-an-area-can-be-shared-by-name-from-a-server-or-a-person.md`.
 - Chosen on 2026-12-29, for wave 63: `docs/ideas/2026-12-29-an-edit-of-the-shape-renews-map-tiles-old-by-age.md` and `docs/ideas/2026-12-29-an-area-can-show-how-old-its-map-data-is.md`.
 - To send when they like: the letter to the map host (`docs/operator/2026-12-22-send-the-letter-to-the-map-host.md`); no bulk read of its planet file until it answers.
