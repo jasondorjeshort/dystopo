@@ -451,8 +451,6 @@ internal fun runRowAction(row: OfflineMapList.Row, action: String, inputs: Offli
             app.map.onMain { io.github.jasondorjeshort.dystopo.app.packs.PacksUi.lowered = true }
             linkedMapOf("camera" to io.github.jasondorjeshort.dystopo.app.packs.fitAbove(PackBounds(b[0], b[1], b[2], b[3])))
         }
-        // T361: the list stays open and the camera stays; the app opens on this map next time (the open view's pack candidate).
-            .also { io.github.jasondorjeshort.dystopo.app.PackView.activated(p) }
         // T406: an area's Update, Download again and Retry wait behind another area's download instead of failing
         OfflineMapList.UPDATE -> if (p != null) manager.catalogClient.update(p).json() else AreaDownload.startOrQueue(record())
         OfflineMapList.DOWNLOAD_AGAIN -> AreaDownload.startOrQueue(record())
