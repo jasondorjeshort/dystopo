@@ -1,6 +1,6 @@
 # Map downloads
 
-Updated: 2026-12-29, at commit 6c234d533, by D62 (main session, first checkout)
+Updated: 2026-12-29, at commit ce7c49a57, by D62 (main session, first checkout)
 Summary: active; the map download design of ADR 0089; wave 62 builds the rest and ships as v0.1.62-alpha
 Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task.md` (first section), the `wave` skill, wave 62 in `docs/TASKS.md` (its plan: `docs/tasks/wave-61.md`); on the first PC first `out/wave61-state.md` (gitignored, serves wave 62 too: commands, reviews, agents; read its last lines first)
 
@@ -10,14 +10,14 @@ Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task
 - **T621** (a pinned map for the sweep's server) is merged: ecaab2081. An areas step needs the set `out/areas-cache` in the main checkout (`python -I tools/areas-cache.py check` says whether it is there).
 - **T622** (the Panorama's "List view" button goes; the owner) is merged: 3e56d8923; its frames were sent to the owner.
 - **T620** is merged (5eb420697). The idea on the wrong "map tiles only" stays open; so does the finding on `list-opens` (`docs/findings/2026-12-29-the-download-percent-stood-still-for-24-s.md`): a second red there is looked at in the app, not in the limit.
-- **T587** (packs become areas): 289d02320 on `task/T587`, CI green, reviewed three times by reading: ready for the device run. It holds the mended delete (a file goes only after the blocks are synced to the disk). **T585 on `main`, in no release, has the unmended line, so v0.1.62-alpha does not ship without T587.** Its device run, from its worktree: `tools\sweep.ps1 -Only upgrade -PrevRelease v0.1.61-alpha -NoSkips -PartTimeouts upgrade=7200`; read `asked.tiles` and `asked.others` by eye.
-- **T583b** (a refresh fetches only what changed): 518c27c52 on `task/T583b`, CI green, judged ready by reading. Its device run: `tools\areas-scenario.ps1 -Steps refresh-difference,edit-shape`, and one look at the row of a map whose server is older ("Saved"; "Download again" fetches nothing).
-- Code on `main` since v0.1.61-alpha: T585, T586, T618, T619, T620, T621, T622; no hold. The weekly meter read 60 % on 2026-12-29 (resets Dec 31, 21:00).
+- **T587** (packs become areas) is on `task/T587`, the only unmerged task branch of the wave; reviewed three times by reading at 289d02320. Its first device run (`out/sweep-20261229-1833` in its worktree) was red before any tidying step: faults of the script, so **nothing is shown yet about a lost or a kept tile**. Its implementer takes in `main`, mends the steps, looks at the space reserve of the unpacker and debugs on a device; then an independent verifier runs the whole part again. **T585 on `main`, in no release, has the unmended delete, so v0.1.62-alpha does not ship without T587.** The run: `tools\sweep.ps1 -Only upgrade -PrevRelease v0.1.61-alpha -NoSkips -PartTimeouts upgrade=7200`; read `asked.tiles` and `asked.others` by eye.
+- **T583b** (a refresh fetches only what changed) is merged: ce7c49a57. Open finding: `docs/findings/2026-12-29-a-route-build-with-0-pieces-after-a-whole-refresh.md`, worth a step before the release if there is room.
+- Code on `main` since v0.1.61-alpha: T583b, T585, T586, T618, T619, T620, T621, T622; no hold. The weekly meter read 60 % on 2026-12-29 (resets Dec 31, 21:00).
 
 ## Next
 
-1. T587: its device run by a single verifier is launched (it waits for the load gate itself; `JAVA_HOME` on this PC is `C:\Program Files\Java\jdk-21`). After a MERGE its branch takes in `main` (T586 is there now), CI green, the merge, log, cleanup.
-2. T583b: its device steps, the branch takes in `main`, CI green, the merge.
+1. T587: its implementer's report, an independent verifier with the whole `upgrade` part, the merge, log, cleanup. `JAVA_HOME` on this PC is `C:\Program Files\Java\jdk-21`.
+2. T583b is cleaned up by a chore.
 3. T589 (cut from `main` after T587), T590, T591 in series, T578e if there is room (T583b and T578e may be dropped if late). One emulator run at a time.
 4. The closing sweep, whole, and v0.1.62-alpha. It adds: the update from v0.1.60, a graph rebuild on a device, a two-phone run, nav-landscape, summit-log, the checks in the board's Later that were made weaker, and `edit-shape` (T619's last fixes ran on the implementer's emulator only). `pieces-plan` was red in both whole `areas` runs (an idea of 2026-12-28); `startup` can be red by `tiles` alone.
 5. At the close: the update from the base (Hatchery `main` 8ff857e held both carry-backs) and T595's follow-ups carried back. T608 (another session's) stays off `main` until v0.1.62-alpha.
