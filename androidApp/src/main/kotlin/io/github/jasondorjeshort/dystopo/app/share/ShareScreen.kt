@@ -203,6 +203,7 @@ private fun ShareScreen(session: ShareSession, close: () -> Unit) {
                     @Suppress("UNCHECKED_CAST") (status["lastIncoming"] as? Map<String, Any?>)?.let {
                         BasicText("Last sync from a phone: ${counted((it["applied"] as? Number)?.toLong() ?: 0L, "change")} received", style = TextStyle(color = Accent, fontSize = 13.sp))
                     }
+                    KeepOnWhileSending(status) // T586
                     ServingLines(status) // T78: who is fetching maps from this phone, and how much
                 } else {
                     BasicText("Starting...", style = TextStyle(color = Muted, fontSize = 14.sp))
@@ -340,40 +341,47 @@ private fun ServingLines(status: Map<String, Any?>) {
     }
     BasicText("Maps sent from this phone", style = TextStyle(color = Muted, fontSize = 13.sp))
     fetchers.forEach { f ->
-        val bytes = (f["bytes"] as? Number)?.toLong() ?: 0L
+        val blocks = (f["blockBytes"] as? Number)?.toLong() ?: 0L
         val tiles = (f["tiles"] as? Number)?.toLong() ?: 0L
-        @Suppress("UNCHECKED_CAST") val files = (f["files"] as? Map<String, Any?>).orEmpty().keys
-        val what = listOfNotNull(files.takeIf { it.isNotEmpty() }?.joinToString(", "), if (tiles > 0) counted(tiles, "tile") else null).joinToString("; ")
-        BasicText("${f["name"] ?: "A phone"}: ${mb(bytes)}${if (what.isEmpty()) "" else " ($what)"}", style = TextStyle(color = Accent, fontSize = 13.sp))
+        BasicText(servedLine(f["name"] as? String, blocks, tiles, f["older"] == true), style = TextStyle(color = Accent, fontSize = 13.sp))
     }
 }
 
-private fun mb(bytes: Long) = if (bytes < 1_000_000) "${(bytes + 999) / 1000} kB" else "%.1f MB".format(java.util.Locale.ROOT, bytes / 1e6)
+/** T586: what [name] got from this phone; [older]: its app cannot get map areas, and says so to its user in its own way. Pure, tested. */
+internal fun servedLine(name: String?, blockBytes: Long, tiles: Long, older: Boolean): String {
+    val got = listOfNotNull(if (blockBytes > 0) "map areas, ${mb(blockBytes)}" else null, if (tiles > 0) counted(tiles, "tile") else null).joinToString("; ")
+    return (name ?: "A phone") + ": " + if (older) OLDER_THERE + (if (got.isEmpty()) "" else " ($got)") else got.ifEmpty { "connected" }
+}
+
+/** T586: on the phone that shares, beside an older app that asks it. */
+internal const val OLDER_THERE = "Update Dystopo on that phone to get maps from this one"
+
+/** T586: on the phone that asks, under an older app. Its tiles still draw this phone's map. */
+internal const val OLDER_HERE = "Update Dystopo on the other phone to get maps from it"
+
+/** A size as Offline maps shows it: the same area reads the same on both screens. */
+internal fun mb(bytes: Long): String = io.github.jasondorjeshort.dystopo.app.areas.OfflineMapList.sizeText(bytes)
 
 /**
- * T78: maps from nearby phones. "Use its maps" adds the phone in the fields as a map source (its code unlocks its catalog);
- * each source lists its packs with Download (the same verified, resumable download as from a server) and its areas.
+ * T78: maps from nearby phones. "Use its maps" adds the phone in the fields as a map source. T586: each lists its map areas, without name or place,
+ * with Get ([PeerTransfers]); the name comes with the tiles.
  */
 @Composable
 private fun PeerMapsSection(tick: Any?, addr: String, code: String) {
-    val app = DystopoApp.instance
     var peers by remember { mutableStateOf(PeerSources.all()) }
-    var jobs by remember { mutableStateOf<Map<String, Map<String, Any?>>>(emptyMap()) }
-    var installed by remember { mutableStateOf<Map<String, String?>>(emptyMap()) } // pack name to its content hash here
-    var message by remember { mutableStateOf<String?>(null) }
+    var message by remember { mutableStateOf<Pair<String, Boolean>?>(null) } // and whether it is good news
     var busy by remember { mutableStateOf(false) }
+    var ticks by remember { mutableStateOf(0) }
     LaunchedEffect(tick) {
         peers = PeerSources.all()
-        val manager = io.github.jasondorjeshort.dystopo.app.packs.PackManager.get(app)
-        jobs = withContext(Dispatchers.IO) { manager.downloads.snapshot().associateBy { it["name"] as? String ?: "" } }
-        installed = withContext(Dispatchers.IO) { manager.catalog().associate { it.name to manager.catalogClient.installed(it, compute = false).hash } }
+        ticks++ // a transfer's figures are not Compose state
     }
     fun run(action: () -> String?) {
         if (busy) return
         busy = true
         message = null
         Thread {
-            message = runCatching(action).fold({ it }, { e -> if (e is ShareClient.WrongCodeException) "Wrong code" else (e.message ?: e.javaClass.simpleName) })
+            message = runCatching(action).fold({ m -> m?.let { it to true } }, { e -> (if (e is ShareClient.WrongCodeException) "Wrong code" else (e.message ?: e.javaClass.simpleName)) to false })
             peers = PeerSources.all()
             busy = false
         }.start()
@@ -381,14 +389,14 @@ private fun PeerMapsSection(tick: Any?, addr: String, code: String) {
 
     BasicText("Maps from a nearby phone", style = TextStyle(color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold))
     BasicText(
-        "A phone with maps can pass them on: scan its code or enter its details above, then tap Use its maps. Downloads are checked against the other phone's list, and work offline afterwards. Phones with the code can also download this phone's maps.",
+        "A phone can pass its map areas on: scan its code or enter its details above, then tap Use its maps. You see an area's name and place once you get it. It works offline afterwards. Phones with the code can also get this phone's map areas.",
         style = TextStyle(color = Muted, fontSize = 13.sp),
     )
     Chip(if (busy) "Working..." else "Use its maps") {
-        if (addr.isBlank()) { message = "Enter the other phone's address and code"; return@Chip }
-        run { PeerSources.add(addr, code).let { p -> "Connected to ${p.name}: ${counted((p.catalog?.packs?.size ?: 0).toLong(), "map")}" } }
+        if (addr.isBlank()) { message = "Enter the other phone's address and code" to false; return@Chip }
+        run { PeerSources.add(addr, code).let { p -> "Connected to ${p.name}" } }
     }
-    message?.let { BasicText(it, style = TextStyle(color = if (it.startsWith("Connected") || it.startsWith("Downloading") || it.startsWith("Forgot")) Accent else Bad, fontSize = 14.sp)) }
+    message?.let { (text, good) -> BasicText(text, style = TextStyle(color = if (good) Accent else Bad, fontSize = 14.sp)) }
     peers.forEach { p ->
         Column(Modifier.fillMaxWidth().border(1.dp, Line, RoundedCornerShape(8.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -397,44 +405,42 @@ private fun PeerMapsSection(tick: Any?, addr: String, code: String) {
             }
             BasicText(peerSeenLine(p, System.currentTimeMillis()), style = TextStyle(color = Muted, fontSize = 12.sp))
             p.error?.takeIf { p.state == "error" }?.let { BasicText(it, style = TextStyle(color = Bad, fontSize = 12.sp)) }
-            val packs = p.catalog?.packs.orEmpty()
-            if (packs.isEmpty()) BasicText("No offline maps on this phone", style = TextStyle(color = Muted, fontSize = 13.sp))
-            packs.forEach { pack ->
-                val job = shownJob(jobs[pack.name], p)
-                val state = job?.get("state") as? String
-                val here = pack.name in installed && state != "queued" && state != "running"
-                val line = when {
-                    state == "queued" || state == "running" -> "${pack.name}: downloading ${job?.get("percent") ?: 0}%"
-                    here && installed[pack.name] == pack.hash -> "${pack.name}: on this phone"
-                    here -> "${pack.name}: on this phone (another version)"
-                    state == "done" -> "${pack.name}: downloaded"
-                    state == "failed" -> "${pack.name}: failed (${job?.get("error")})"
-                    else -> "${pack.name}  ${mb(pack.bytes)}"
-                }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    BasicText(line, Modifier.weight(1f), style = TextStyle(color = Ink, fontSize = 14.sp))
-                    if (state != "queued" && state != "running" && state != "done" && !(here && installed[pack.name] == pack.hash)) {
-                        Chip("Download") { run { PeerSources.download(p.addr, pack.id, activate = true); "Downloading ${pack.name} from ${p.name}" } }
-                    }
-                }
+            when {
+                p.older -> BasicText(OLDER_HERE, style = TextStyle(color = Ink, fontSize = 13.sp))
+                p.areas.isEmpty() && p.state == "connected" -> BasicText("No map areas to share on that phone", style = TextStyle(color = Muted, fontSize = 13.sp))
             }
-            p.areas.forEach { a ->
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    BasicText("${a["name"]}", Modifier.weight(1f), style = TextStyle(color = Ink, fontSize = 14.sp))
-                    Chip("Get") { run { PeerSources.area(p.addr, a["id"] as String); "Downloading ${a["name"]}" } }
-                }
-            }
+            androidx.compose.runtime.key(ticks) { p.areas.forEach { PeerAreaRow(p, it, ::run) } }
         }
     }
 }
 
-/**
- * T96: the download job to show under [p]'s pack: none for one that failed before the peer's state last changed (its
- * code changed, or it connected again with the new one), so "failed (wrong code ...)" does not stay under a peer that
- * works again; the pack then shows its size and Download.
- */
-internal fun shownJob(job: Map<String, Any?>?, p: PeerSources.Peer): Map<String, Any?>? =
-    job?.takeUnless { it["state"] == "failed" && ((it["createdAt"] as? Number)?.toLong() ?: 0L) < p.stateAt }
+/** T586: one map area of the other phone: what it is while it is only an offer, then how getting it goes. */
+@Composable
+private fun PeerAreaRow(p: PeerSources.Peer, row: Map<String, Any?>, run: (() -> String?) -> Unit) {
+    val id = row["id"] as String
+    val number = PeerTransfers.number(p.id, id)
+    val job = PeerTransfers.of(p.id, id)
+    val line = job?.let { PeerTransfers.jobLine(it.state, it.name ?: "Map area $number", it.whole, it.doneBytes, it.totalBytes, it.error) } ?: PeerTransfers.offerLine(number, row)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        BasicText(line, Modifier.weight(1f).padding(end = 8.dp), style = TextStyle(color = if (job?.state == "failed") Bad else Ink, fontSize = 14.sp))
+        when {
+            job?.active == true -> Chip("Stop") { PeerTransfers.cancel(p.id, id) }
+            job?.state != "done" || !job.whole -> Chip("Get") { run { PeerSources.area(p.addr, id); null } }
+        }
+    }
+}
+
+/** T586: the screen stays on while map areas come or go: the other phone is cut off once this one sleeps. */
+@Composable
+private fun KeepOnWhileSending(status: Map<String, Any?>) {
+    @Suppress("UNCHECKED_CAST") val fetchers = ((status["serving"] as? Map<String, Any?>)?.get("fetchers") as? List<Map<String, Any?>>).orEmpty()
+    val on = PeerTransfers.busy || fetchers.any { ((it["blockBytes"] as? Number)?.toLong() ?: 0L) > 0 && System.currentTimeMillis() - ((it["lastAt"] as? Number)?.toLong() ?: 0L) < 120_000 }
+    val view = androidx.compose.ui.platform.LocalView.current
+    DisposableEffect(on) {
+        view.keepScreenOn = on
+        onDispose { view.keepScreenOn = false }
+    }
+}
 
 /**
  * T90: the state line of a peer in the list: kept peers are listed after a restart before they answer, and one that

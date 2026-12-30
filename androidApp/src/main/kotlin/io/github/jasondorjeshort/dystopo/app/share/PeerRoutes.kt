@@ -11,30 +11,27 @@ import kotlin.math.floor
  * T78 debug routes for peer sources (debug builds only, loopback server; consulted from `ShareRoutes`). The sharing side
  * needs nothing beyond the Share screen being open (`POST /share/start`); `GET /share/status` has `serving` (who fetched
  * what from this phone) and `peerSources`.
- * - `GET /share/peers`: the phones in use as sources (address, name, catalog packs, areas, `discoveredAt`, `catalogAt`,
- *   `catalogAfterDiscoveryMs`; T90: `state` `connected`, `saved`, `unreachable` or `codeChanged`, `lastSeenAt`, `retries`,
+ * - `GET /share/peers`: the phones in use as sources (address, name, `older` (T586: an app from before the blocks), areas, `discoveredAt`, `listedAt`,
+ *   `listedAfterDiscoveryMs`; T586: `transfers`, the areas being got or got since the app started ([PeerTransfers.Job.json]); T90: `state` `connected`, `saved`, `unreachable` or `codeChanged`, `lastSeenAt`, `retries`,
  *   `nextRetryAt`), the known codes' count, auto tries, address overrides, `restoredPeers` and `saves` (T90: peers are kept
  *   in `files/share/peers.json` across restarts), the fetcher's per-source counters; T96: `codes` (`known`, `fresh`: learned
  *   since the app started, `refused`: phone keys that refused a known code, `sent` and `held`: tries made and held back by
  *   the rules in `PeerCodes`, `waited` and `spared`: requests that waited for another one's answer, and those then not
  *   sent because it was refused).
- * - `POST /share/peers/refresh?peer=`: T90: a restored peer is added again (hello, catalog), any other refreshed. T96: for
- *   a peer whose code its phone refused, 403 `wrongCode` with nothing sent (`codeChanged`; so does `download`); a 403 to
+ * - `POST /share/peers/refresh?peer=`: T90: a restored peer is added again (hello, areas), any other refreshed. T96: for
+ *   a peer whose code its phone refused, 403 `wrongCode` with nothing sent (`codeChanged`; so does `area`); a 403 to
  *   a refresh makes the peer `codeChanged` and cancels its retry.
- * - `POST /share/peers/add?addr=<host[:port]|share link>&code=<code>`: adds that phone as a source (hello, catalog, areas).
+ * - `POST /share/peers/add?addr=<host[:port]|share link>&code=<code>`: adds that phone as a source (hello, areas).
  * - `POST /share/peers/code?code=<code>`: remembers a code; every phone discovery resolves from then on is tried with it
  *   once (the trip's code). `DELETE /share/peers/code` forgets them all. T96: `DELETE /share/peers` retires the peer's code too.
  * - `POST /share/peers/via?from=<host:port>&to=<host:port>`: connect to `to` whenever discovery reports `from` (emulators:
  *   a peer's 10.0.2.x address through an adb forward on the host); without `to` the override goes.
  * - `DELETE /share/peers?peer=`: stop using it (and forget it: the Share screen's Forget).
- * - `GET /share/peers/catalog?peer=`: the peer's catalog document as it sent it.
- * - `POST /share/peers/download?peer=&pack=<id>[&activate=1]`: downloads that pack from the peer (job as `GET /packs/downloads`).
- * - `POST /share/peers/area?peer=&id=<area id>`: downloads that area (a pack, or a corridor's tiles through the fetcher).
+ * - `POST /share/peers/area?peer=&id=<area id>`: T586: gets that area's blocks (as Get does); `DELETE` stops it, keeping what is here.
+ * - `GET /share/peers/ask?peer=&path=/peer/...`: T586: one request of the peer as it is, for what an older app asks (`/peer/areas` without `blocks=1`).
  * - `POST /share/peers/bench?peer=[&lat=&lon=][&z=13][&n=9]`: the derived-tile measurement: the same contour tiles fetched
  *   from the peer (cold: it makes them; warm: from its cache) and regenerated here (contour cache cleared, one warm-up tile
  *   first); needs the same pack on both phones (the full derived key must match).
- * - `POST /share/peers/piece?peer=&file=<archive>&from=<byte>&len=<bytes>`: T90, one piece of the peer's archive as a download
- *   asks for it (at most 4 MiB), with its SHA-256, milliseconds and bytes per second; a reply cut short is a 500 with the error.
  * - `GET /share/peers/testframe`: a sealed `GET /share/hello` frame under this phone's current share code (base64), for
  *   `tools/android-probe.py --share` (sent twice: 200, then 409 as a replay). Debug builds only, like every route here.
  * `peer` is the address, `peer://` URL, the phone's name or its NSD name; it may be left out when there is one peer.
@@ -45,7 +42,7 @@ object PeerRoutes {
         fun peer(): PeerSources.Peer = r.query["peer"]?.let { PeerSources.find(it) ?: throw NoSuchElementException("no peer '$it'") }
             ?: PeerSources.all().singleOrNull() ?: throw IllegalArgumentException("pass peer= (${PeerSources.all().size} peers)")
         return when (r.method to r.path) {
-            "GET" to "/share/peers" -> Response.json(PeerSources.json() + mapOf("files" to PeerFiles.json(), "fetcher" to OnlineService.get(app).fetcher?.let { f -> mapOf("sources" to f.json()["sources"]) }))
+            "GET" to "/share/peers" -> Response.json(PeerSources.json() + mapOf("fetcher" to OnlineService.get(app).fetcher?.let { f -> mapOf("sources" to f.json()["sources"]) }))
             "POST" to "/share/peers/add" -> {
                 val addr = r.query["addr"] ?: return Response.json(mapOf("error" to "pass addr=<host[:port]> and code="), 400)
                 Response.json(PeerSources.add(addr, r.query["code"]).json())
@@ -62,25 +59,20 @@ object PeerRoutes {
             }
             "POST" to "/share/peers/refresh" -> Response.json(PeerSources.reach(peer()).json())
             "DELETE" to "/share/peers" -> Response.json(mapOf("removed" to PeerSources.remove(r.query["peer"] ?: peer().addr)))
-            "GET" to "/share/peers/catalog" -> Response.json(PeerSources.refresh(peer()).catalog?.json())
-            "POST" to "/share/peers/download" -> {
-                val pack = r.query["pack"] ?: return Response.json(mapOf("error" to "pass pack=<id>"), 400)
-                Response.json(PeerSources.download(peer().addr, pack, activate = r.query["activate"] == "1").json())
+            "POST" to "/share/peers/area" -> Response.json(PeerSources.area(peer().addr, r.query["id"] ?: return Response.json(mapOf("error" to "pass id=<area id>"), 400)).json())
+            "DELETE" to "/share/peers/area" -> Response.json(mapOf("cancelled" to PeerTransfers.cancel(peer().id, r.query["id"] ?: return Response.json(mapOf("error" to "pass id=<area id>"), 400))))
+            "GET" to "/share/peers/ask" -> {
+                val a = PeerSources.request(peer().addr, peer().code, "GET", r.query["path"]?.takeIf { it.startsWith("/peer/") } ?: return Response.json(mapOf("error" to "pass path=/peer/..."), 400))
+                Response.json(mapOf("status" to a.status, "contentType" to a.contentType, "bytes" to a.body.size, "text" to a.body.decodeToString().take(100_000).takeIf { a.contentType.startsWith("application/json") }))
             }
-            "POST" to "/share/peers/area" -> Response.json(PeerSources.area(peer().addr, r.query["id"] ?: return Response.json(mapOf("error" to "pass id=<area id>"), 400)))
             "POST" to "/share/peers/bench" -> Response.json(bench(app, peer(), r.query))
             "GET" to "/share/peers/testframe" -> {
                 val c = ShareSession.of(app).code ?: return Response.json(mapOf("error" to "not sharing: POST /share/start"), 409)
                 val frame = io.github.jasondorjeshort.dystopo.sync.crypto.SealedLink.sealRequest(c, io.github.jasondorjeshort.dystopo.sync.crypto.SealedLink.Request("GET", "/share/hello", ByteArray(0)), ShareGate::randomBytes)
                 Response.json(mapOf("frame" to java.util.Base64.getEncoder().encodeToString(frame), "port" to ShareSession.of(app).port))
             }
-            "POST" to "/share/peers/piece" -> {
-                val file = r.query["file"] ?: return Response.json(mapOf("error" to "pass file=<archive name on the peer>&from=&len="), 400)
-                val len = (r.query["len"]?.toIntOrNull() ?: PeerFiles.CHUNK).coerceIn(1, PeerServe.MAX_CHUNK)
-                Response.json(PeerFiles.fetchPiece(peer().addr, file, r.query["from"]?.toLongOrNull() ?: 0L, len))
-            }
             "POST" to "/share/peers/sealbench" -> Response.json(sealBench(r.query["mb"]?.toIntOrNull() ?: 4))
-            else -> Response.json(mapOf("error" to "GET /share/peers, POST /share/peers/add|code|via|refresh|download|area|bench|piece, GET /share/peers/catalog"), 404)
+            else -> Response.json(mapOf("error" to "GET /share/peers, GET /share/peers/ask, POST /share/peers/add|code|via|refresh|area|bench, DELETE /share/peers/area"), 404)
         }
     }
 

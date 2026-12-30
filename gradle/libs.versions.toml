@@ -16,6 +16,8 @@ compose-bom = "2025.05.01"
 activity-compose = "1.10.1"
 # MapLibre Native for Android (BSD-2-Clause), OpenGL ES backend.
 maplibre-android = "11.13.5"
+# The HTTP client MapLibre brings (Apache-2.0), at the version it asks for: named here to give it a client of ours (T586).
+okhttp = "4.12.0"
 # SQLDelight (Apache-2.0): the durable TrackStore (T31). Runtime in shared commonMain; the SQLite JDBC driver
 # (sqlite-jdbc, Apache-2.0) only for JVM tests; the Android driver (AndroidX SQLite, Apache-2.0) in the app.
 sqldelight = "2.1.0"
@@ -37,6 +39,7 @@ compose-foundation = { module = "androidx.compose.foundation:foundation" }
 compose-material3 = { module = "androidx.compose.material3:material3" }
 activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity-compose" }
 maplibre-android = { module = "org.maplibre.gl:android-sdk", version.ref = "maplibre-android" }
+okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
 sqldelight-runtime = { module = "app.cash.sqldelight:runtime", version.ref = "sqldelight" }
 sqldelight-sqlite-driver = { module = "app.cash.sqldelight:sqlite-driver", version.ref = "sqldelight" }
 sqldelight-android-driver = { module = "app.cash.sqldelight:android-driver", version.ref = "sqldelight" }

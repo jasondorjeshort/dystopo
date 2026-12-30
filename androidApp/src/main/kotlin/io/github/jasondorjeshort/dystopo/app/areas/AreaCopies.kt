@@ -1,5 +1,6 @@
 package io.github.jasondorjeshort.dystopo.app.areas
 
+import io.github.jasondorjeshort.dystopo.app.blocks.BlockStore
 import io.github.jasondorjeshort.dystopo.app.online.BothStores
 import io.github.jasondorjeshort.dystopo.app.online.settledYes
 import io.github.jasondorjeshort.dystopo.app.online.steady
@@ -7,6 +8,7 @@ import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.BlockCopy
 import io.github.jasondorjeshort.dystopo.areas.BlockKey
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
+import io.github.jasondorjeshort.dystopo.areas.BlockOrigin
 import io.github.jasondorjeshort.dystopo.areas.BlockPick
 import io.github.jasondorjeshort.dystopo.areas.BlockTiles
 import io.github.jasondorjeshort.dystopo.areas.BlockVersion
@@ -165,26 +167,45 @@ internal class AreaCopies(
     }
 
     private fun partsOf(key: BlockKey, wanted: BlockTiles): List<HeldPart> {
-        return copies.getValue(key.layer.route).mapNotNull { copy ->
-            val files = held.files(copy, key)
-            val inBlocks = if (files.isEmpty()) BlockTiles() else wanted - (wanted - held.inBlocks(copy, key))
-            val own = own(copy, key, wanted, inBlocks, loose(copy, key, wanted, inBlocks))
-            val tiles = inBlocks + own
+        val names = copies.getValue(key.layer.route)
+        return names.filterNot(BothStores::isAny).mapNotNull { partOf(it, key, wanted) }.let { own -> if (names.any(BothStores::isAny)) own + others(key, wanted, names, own) else own }
+    }
+
+    /**
+     * T586: the parts of the saved copies of [key] that lie under none of [names], by their own: blocks another phone sent, or another area's of
+     * another source or version. An opened file's only for what no other has: where it is in use it is read as a map of its own.
+     */
+    private fun others(key: BlockKey, wanted: BlockTiles, names: List<String>, own: List<HeldPart>): List<HeldPart> {
+        val (files, rest) = held.files(BothStores.any(key.layer.route), key).filter { it.copyName !in names }.partition { it.meta.origin == BlockOrigin.FILE }
+        fun parts(of: List<BlockStore.Held>) = of.groupBy { it.copyName }.mapNotNull { (copy, same) ->
+            val tiles = wanted - (wanted - held.inBlocks(copy, key))
             if (tiles.count == 0) return@mapNotNull null
-            val version = copy.substringAfter('@', "")
-            val dates = ArrayList<Long>()
-            if (inBlocks.count > 0) dates += files.maxOf { it.fetchedAtMs }
-            if (own.count > 0) dates += looseDate(copy, key, own, version)
-            HeldPart(
-                BlockCopy(
-                    copy, copy.substringBefore('@'), tiles.depth(key), rank(copy, key, inBlocks, own, files.map { it.copy.rank }),
-                    BlockVersion(version.ifEmpty { null }, PackPrecedence.versionMs(version)),
-                    // Under a name without a version the oldest: what the block is known by stays while its tiles move into a file.
-                    if (version.isEmpty()) dates.min() else dates.max(),
-                ),
-                tiles, setOf(id),
-            )
+            val c = same.maxBy { it.copy.dateMs }.copy
+            HeldPart(BlockCopy(copy, c.dataset, tiles.depth(key), rank(copy, key, tiles, BlockTiles(), same.map { it.copy.rank }), c.version, same.maxOf { it.copy.fetchedAtMs }), tiles, setOf(id))
         }
+        val there = parts(rest)
+        return if (lacking(own + there, wanted).count == 0) there else there + parts(files)
+    }
+
+    private fun partOf(copy: String, key: BlockKey, wanted: BlockTiles): HeldPart? {
+        val files = held.files(copy, key)
+        val inBlocks = if (files.isEmpty()) BlockTiles() else wanted - (wanted - held.inBlocks(copy, key))
+        val own = own(copy, key, wanted, inBlocks, loose(copy, key, wanted, inBlocks))
+        val tiles = inBlocks + own
+        if (tiles.count == 0) return null
+        val version = copy.substringAfter('@', "")
+        val dates = ArrayList<Long>()
+        if (inBlocks.count > 0) dates += files.maxOf { it.fetchedAtMs }
+        if (own.count > 0) dates += looseDate(copy, key, own, version)
+        return HeldPart(
+            BlockCopy(
+                copy, copy.substringBefore('@'), tiles.depth(key), rank(copy, key, inBlocks, own, files.map { it.copy.rank }),
+                BlockVersion(version.ifEmpty { null }, PackPrecedence.versionMs(version)),
+                // Under a name without a version the oldest: what the block is known by stays while its tiles move into a file.
+                if (version.isEmpty()) dates.min() else dates.max(),
+            ),
+            tiles, setOf(id),
+        )
     }
 
     /** When the deepest of its loose tiles were fetched, by their cell's record; else the area's own date. */

@@ -221,11 +221,14 @@ class MadeInBlocksTest {
         for (made in listOf(true, false)) assertEquals(made, askedRecord(rec(made = made).copy(raise = raise), a, "Paradise", "s", 8L).madeInBlocks, "more detail")
     }
 
-    /** Every other maker of a record (a map file, a phone nearby, the peak names, the fixtures) leaves it out, but for T618's [ManyBlocks], which writes its areas as blocks and nothing else. */
+    /**
+     * Every other maker of a record (a map file, the peak names, the fixtures) leaves it out, but for T618's [ManyBlocks], which writes its areas as
+     * blocks and nothing else. T586: an area from another phone is made here and comes in blocks alone, so it says it.
+     */
     @Test
     fun nobodyElseSaysIt() {
         val at = File("src/main/kotlin").walk().filter { it.extension == "kt" && "madeInBlocks = true" in it.readText() }.map { it.name }.toList().sorted()
-        assertEquals(listOf("LoopParts.kt", "ManyBlocks.kt", "RoadsRows.kt"), at)
+        assertEquals(listOf("LoopParts.kt", "ManyBlocks.kt", "PeerTransfers.kt", "RoadsRows.kt"), at)
     }
 
     @Test

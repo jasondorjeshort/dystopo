@@ -639,7 +639,7 @@ class EditShapeTest {
 
     @Test
     fun whatCannotBeEditedSaysWhatToDo() {
-        fun why(r: Areas.Record, trips: Boolean = false, roads: Boolean = false, going: Boolean = false, file: Boolean = false, replacing: Boolean = false) = editRefusal(r, trips, roads, going, file, replacing)
+        fun why(r: Areas.Record, trips: Boolean = false, roads: Boolean = false, going: Boolean = false, file: Boolean = false, replacing: Boolean = false, phone: Boolean = false) = editRefusal(r, trips, roads, going, file, replacing, phone)
         val a = one()
         val r = Areas.Record(a.id, "Paradise", a, 1, state = "done")
         assertNull(why(r))
@@ -655,6 +655,7 @@ class EditShapeTest {
         val two = a.copy(shape = AreaShape.Polygon(listOf(ring(330.1, 720.1, 330.3, 720.3), ring(330.6, 720.6, 330.8, 720.8))))
         assertEquals("This area has more than one outline and cannot be edited here. Remove it, or download a new one.", why(r.copy(area = two)))
         assertEquals("This area's map came as a file, and its shape cannot be changed yet. Download an area here instead.", why(r, file = true))
+        assertEquals("This area came from another phone, and its shape cannot be changed yet. Download an area here instead.", why(r, phone = true))
         assertEquals(io.github.jasondorjeshort.dystopo.areas.NeedsNewerApp.USER_SENTENCE, why(r.copy(opaque = Areas.Record.Opaque(mapOf("id" to a.id), "a newer kind"))))
     }
 

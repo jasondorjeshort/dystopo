@@ -1,6 +1,5 @@
 package io.github.jasondorjeshort.dystopo.app.share
 
-import io.github.jasondorjeshort.dystopo.packs.PackCatalog
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
@@ -10,24 +9,6 @@ import kotlin.test.assertTrue
 
 /** T90: peers kept across restarts: what is written, what comes back, and a damaged file. */
 class PeerStoreTest {
-    private val sha = "a".repeat(64)
-
-    private val catalog = PackCatalog.parse(
-        mapOf(
-            "version" to 1, "generatedAt" to "2026-10-13T12:00:00Z",
-            "publisher" to mapOf("name" to "Dystopo Pixel 6 3f2a", "device" to "3f2a91c0"),
-            "packs" to listOf(
-                mapOf(
-                    "id" to "rainier", "name" to "rainier", "bytes" to 226815990L, "bounds" to listOf(-122.0, 46.65, -121.5, 47.05),
-                    "files" to listOf(
-                        mapOf("role" to "dem", "file" to "rainier-dem.pmtiles", "url" to "/peer/file/rainier-dem.pmtiles", "bytes" to 222344963L, "sha256" to sha),
-                        mapOf("role" to "outdoors", "file" to "rainier-outdoors.pmtiles", "url" to "/peer/file/rainier-outdoors.pmtiles", "bytes" to 4471027L, "sha256" to "b".repeat(64)),
-                    ),
-                ),
-            ),
-        ),
-    )
-
     @Test
     fun aPeerComesBackAsItWasSavedAndMarkedRestored() {
         val p = PeerSources.Peer("10.0.2.16:8841", "7K3MQW2D9XHPT4CA").apply {
@@ -37,9 +18,8 @@ class PeerStoreTest {
             addedAt = 1_791_900_000_000
             helloAt = 1_791_900_000_100
             lastSeenAt = 1_791_900_050_000
-            catalogAt = 1_791_900_000_200
-            catalog = this@PeerStoreTest.catalog
-            areas = listOf(mapOf("id" to "a1", "name" to "Paradise", "kind" to "box"))
+            listedAt = 1_791_900_000_200
+            areas = listOf(mapOf("id" to "0123456789abcdef", "bytes" to 1000L))
         }
         assertEquals("connected", p.state)
         val dir = Files.createTempDirectory("peers").toFile()
@@ -57,8 +37,8 @@ class PeerStoreTest {
         assertEquals(p.nsdName, q.nsdName)
         assertEquals(p.addedAt, q.addedAt)
         assertEquals(p.lastSeenAt, q.lastSeenAt)
-        assertEquals(catalog, q.catalog, "the kept catalog lists the same packs, hashes and publisher")
-        assertEquals("a1", q.areas.single()["id"])
+        assertEquals(emptyList(), q.areas, "T586: what it has is asked for again")
+        assertNull(q.listedAt)
         assertTrue(q.restored)
         assertEquals("saved", q.state, "listed before it answers")
         q.error = "connect timed out"
@@ -79,13 +59,13 @@ class PeerStoreTest {
         // One entry without a valid code and one bad code in the list are dropped; the rest is kept.
         file.writeText(
             """{"version": 1, "codes": ["nope", "7K3M-QW2D-9XHP-T4CA"], "peers": [{"addr": "10.0.2.16:8841", "code": "short"},
-              {"addr": "10.0.2.20:8841", "code": "7K3MQW2D9XHPT4CA", "catalog": {"version": 1, "packs": []}}]}""",
+              {"addr": "10.0.2.20:8841", "code": "7K3MQW2D9XHPT4CA", "catalog": {"version": 1, "packs": []}, "areas": [{"id": "a1", "name": "Paradise"}]}]}""",
         )
         val back = PeerStore.read(file)!!
         assertEquals(listOf("10.0.2.20:8841"), back.peers.map { it.addr })
         assertEquals(listOf("7K3MQW2D9XHPT4CA"), back.codes)
         assertEquals(emptyMap(), back.refused, "a T90 file has no refusals")
-        assertEquals(0, back.peers.single().catalog!!.packs.size)
+        assertEquals(emptyList(), back.peers.single().areas, "T586: the catalog and areas an older app kept are passed over")
         dir.deleteRecursively()
     }
 
@@ -104,20 +84,8 @@ class PeerStoreTest {
         assertTrue(peerSeenLine(p, now).startsWith("Its code changed"))
         p.restored = false
         assertEquals("codeChanged", p.state, "T96: also for a peer that was connected when its code changed")
-        // T96 verifier: a download that failed before the peer's state changed is not shown under it.
-        p.stateAt = 1_000
         p.setState(null)
         assertEquals("connected", p.state)
-        assertTrue(p.stateAt > 1_000, "a state change is noted")
-        val changedAt = p.stateAt
-        p.setState(null)
-        assertEquals(changedAt, p.stateAt, "no change, no new time")
-        val failedBefore = mapOf("state" to "failed", "error" to "wrong code for 10.0.2.23:8841", "createdAt" to changedAt - 5_000)
-        assertNull(shownJob(failedBefore, p))
-        val failedAfter = failedBefore + ("createdAt" to changedAt + 1)
-        assertEquals(failedAfter, shownJob(failedAfter, p))
-        val running = failedBefore + ("state" to "running")
-        assertEquals(running, shownJob(running, p))
         assertEquals("just now", ago(1_000))
         assertEquals("2 h ago", ago(2 * 3_600_000L))
     }
