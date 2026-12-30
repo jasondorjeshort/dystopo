@@ -1041,6 +1041,7 @@ TRACKS_SCREEN = "^Tracks and routes$"
 TRACKS_LIST = r"^(Tracks and routes|Tracks · \d+|Sync status)$"
 SAVED_GPX = r"^Saved .* as a GPX file$"
 FIRST_RUN = "No map on this phone yet"
+FIRST_RUN_ANY = "^(No map on this phone yet|Downloading your first map)$"  # the card, also while the first map downloads
 
 
 def release_with_pack(dev, args, apk=None, grant=True, fresh=True, before_open=None):
@@ -4296,7 +4297,7 @@ def part_upgrade(args):
         return {"from": st["old"], "to": st["new"], "ok": bool(st["new"][0] and st["old"][0] and st["new"][0] > st["old"][0])}
 
     def survived():
-        card, _ = dev.wait_for(FIRST_RUN, 6)
+        card, _ = dev.wait_for(FIRST_RUN_ANY, 6)
         r = map_settled(dev, "new-map")
         texts = dev.texts(tracks_list(dev))
         tracks, states = parse_track_rows(texts), track_states(texts)
@@ -6886,7 +6887,7 @@ def part_update(args):
 
     def survived():
         open_map(dev, *PARADISE, 13, cold=True)
-        card, _ = dev.wait_for(FIRST_RUN, 6)
+        card, _ = dev.wait_for(FIRST_RUN_ANY, 6)
         r = map_settled(dev, "new-map")
         texts = dev.texts(tracks_list(dev))
         tracks, counts = parse_track_rows(texts), list_counts(texts)  # T557: the list's own counts beside the rows read

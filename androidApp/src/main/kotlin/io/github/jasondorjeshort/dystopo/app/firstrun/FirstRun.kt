@@ -17,6 +17,9 @@ import io.github.jasondorjeshort.dystopo.app.packs.PackManager
 import io.github.jasondorjeshort.dystopo.app.packs.PacksUi
 import io.github.jasondorjeshort.dystopo.app.areas.AreaDownload
 import io.github.jasondorjeshort.dystopo.app.areas.Areas
+import io.github.jasondorjeshort.dystopo.app.areas.RESUME_INTERRUPTED
+import io.github.jasondorjeshort.dystopo.app.areas.RESUME_PAUSED
+import io.github.jasondorjeshort.dystopo.app.areas.RESUME_STOPPED
 import io.github.jasondorjeshort.dystopo.app.areas.aroundHereName
 import io.github.jasondorjeshort.dystopo.app.areas.circleDetail
 import io.github.jasondorjeshort.dystopo.app.areas.aboutSize
@@ -125,7 +128,10 @@ object FirstRun {
      * lookup's areas: they are asked before the tiles' index is read, and by their boxes (`Areas.areaHoldings` goes by the tiles held).
      */
     private fun areaBoxes(): List<PackBounds> =
-        io.github.jasondorjeshort.dystopo.app.areas.Areas.list.filter { MapMessage.heldArea(it.state, it.pack != null) && !io.github.jasondorjeshort.dystopo.app.areas.Areas.peakNames(it) && !io.github.jasondorjeshort.dystopo.app.areas.RoadsRows.routingOnly(it) }.mapNotNull { runCatching { it.area.bounds }.getOrNull() } // T434: a roads row is no map of the place
+        Areas.list.filter { MapMessage.heldArea(it) && drawsMap(it) }.mapNotNull { runCatching { it.area.bounds }.getOrNull() }
+
+    /** T434: a roads row is no map of the place, and peak names are none. */
+    private fun drawsMap(r: Areas.Record): Boolean = !Areas.peakNames(r) && !io.github.jasondorjeshort.dystopo.app.areas.RoadsRows.routingOnly(r)
 
     /**
      * T359: an online source draws the view: the lookup's online member ([io.github.jasondorjeshort.dystopo.app.online.OnlineTiles.onlineMember])
@@ -168,7 +174,7 @@ object FirstRun {
         }
         if (aroundMe == "locating" || areaUnderWay()) return json()
         aroundMe = "locating"
-        message = "Finding your location..."
+        message = FINDING_LOCATION
         Thread({
             try {
                 val fix = if (lat != null && lon != null) Triple(lat, lon, "given") else waitForFix(app)
@@ -177,11 +183,14 @@ object FirstRun {
                 val box = boxAround(fix.first, fix.second, HALF_SIDE_KM)
                 lastBox = box
                 aroundMe = "starting"
+                message = null
                 runCatching { app.map.setCamera(fix.first, fix.second, 11.0, 0.0, 0.0) }
                 val name = aroundHereName(java.time.LocalDate.now())
                 val area = aroundMeArea(box, name)
-                areaId = area.id
-                AreaDownload.start(area, name)
+                // One that failed here with nothing saved is tried again: a second area of the same place would come beside it.
+                val again = waiting().firstOrNull { sameSpot(it.area.bounds, box) }
+                areaId = again?.id ?: area.id
+                if (again != null) AreaDownload.startOrQueue(again) else AreaDownload.start(area, name)
                 aroundMe = "started"
                 message = null
             } catch (e: Exception) {
@@ -196,13 +205,26 @@ object FirstRun {
     /** T589: the area that "Download the map around me" made last; its record says how it stands. */
     @Volatile private var areaId: String? = null
 
-    private fun areaUnderWay(): Boolean = areaId?.let { AreaDownload.isUnderWay(it) } == true
+    private fun areaUnderWay(): Boolean = areaId?.let { Areas.get(it) }?.let { firstMap(it).downloading } == true
 
-    /** T589: the card's line of that download ([aroundMeLine]). */
-    fun progressLine(): String? {
-        val r = areaId?.let { Areas.get(it) } ?: return null
+    /** The areas of tiles that are on their way to be a map of this phone, or failed to be one: with no map held, the first map is among them. */
+    private fun waiting(): List<Areas.Record> = Areas.list.filter { it.pack == null && it.opaque == null && !MapMessage.heldArea(it) && drawsMap(it) }
+
+    private fun firstMap(r: Areas.Record): FirstMap {
         val job = AreaDownload.job?.takeIf { it.id == r.id && it.running }
-        return aroundMeLine(r.name, r.state, r.error, (job?.json()?.get("percent") as? Number)?.toDouble(), job != null || AreaDownload.isUnderWay(r.id))
+        return firstMapOf(r, (job?.json()?.get("percent") as? Number)?.toDouble(), running = job != null, tapped = AreaDownload.isUnderWay(r.id))
+    }
+
+    /** The area the card speaks of, from the saved records, so the same after a restart: one that downloads, else the card's own, else the newest. */
+    private fun firstMap(): Pair<Areas.Record, FirstMap>? {
+        val all = waiting().map { it to firstMap(it) }
+        return all.firstOrNull { it.second.downloading } ?: all.firstOrNull { it.first.id == areaId } ?: all.maxByOrNull { it.first.createdAt }
+    }
+
+    /** What the card says now ([firstRunView]). */
+    internal fun view(app: DystopoApp = DystopoApp.instance): FirstRunView {
+        val m = PackManager.get(app)
+        return firstRunView(if (m.importRunning) importLine(m.importState) else null, aroundMe, firstMap()?.second, catalogue = m.downloads.activeCount() > 0)
     }
 
     /**
@@ -214,7 +236,7 @@ object FirstRun {
         val app = DystopoApp.instance
         if (aroundMe == "locating") return json()
         aroundMe = "locating"
-        message = "Finding your location..."
+        message = FINDING_LOCATION
         Thread({
             try {
                 val fix = if (lat != null && lon != null) Triple(lat, lon, "given") else waitForFix(app)
@@ -292,7 +314,8 @@ object FirstRun {
         val app = DystopoApp.instance
         val m = PackManager.get(app)
         val online = OnlineService.get(app)
-        val choices = firstRunChoices(AppSettings.server, online.isDirect, estimateBytes, AppSettings.units)
+        val view = view(app)
+        val choices = firstRunChoices(AppSettings.server, online.isDirect, estimateBytes, AppSettings.units, view.downloading)
         return linkedMapOf(
             "noPack" to noPack(app),
             // T332: the rule's inputs and what the map chose last (`opening`, `nothingHeld`, `nothingHeldOnline`, `outside`, `none`).
@@ -309,9 +332,10 @@ object FirstRun {
             // T320: how far the card's body scrolls in the room the layout rule gives it, and whether its links scroll with it.
             "cardScrollMaxPx" to FirstRunCardState.scrollMaxPx(), "cardAllScroll" to FirstRunCardUiState.allScroll,
             // T220: what the card draws, in its order: the state's sentence, the choices, the primary one, the way back.
+            "title" to view.title, "downloading" to view.downloading, "line" to view.line,
             "body" to firstRunBody(AppSettings.server, online.isDirect, if (online.isDirect) online.direct.notice() else null),
             "choices" to choices.map { it.toMap() },
-            "primary" to choices.single { it.weight == ChoiceWeight.FILLED }.id,
+            "primary" to choices.firstOrNull { it.weight == ChoiceWeight.FILLED }?.id,
             "notNowLine" to NOT_NOW_LINE,
             "estimateBytes" to estimateBytes,
             "server" to AppSettings.server.ifEmpty { null },
@@ -319,7 +343,7 @@ object FirstRun {
             "message" to message,
             "aroundMe" to aroundMe, "fix" to lastFix,
             "box" to lastBox?.let { listOf(it.minLon, it.minLat, it.maxLon, it.maxLat) },
-            "area" to areaId?.let { id -> Areas.get(id)?.let { linkedMapOf("id" to id, "name" to it.name, "state" to it.state, "error" to it.error, "line" to progressLine()) } }, // T589
+            "area" to (areaId?.let { Areas.get(it) } ?: firstMap()?.first)?.let { linkedMapOf("id" to it.id, "name" to it.name, "state" to it.state, "error" to it.error, "line" to firstMap(it).line) }, // T589
             "import" to m.importState,
             "serverTest" to Sources.test,
             "assets" to BundledAssets.last, // T80
@@ -334,15 +358,57 @@ object FirstRun {
 /** T589: [box] as the area that "Download the map around me" downloads, at the detail the editor opens a circle of its size with ([circleDetail]). Pure, tested. */
 internal fun aroundMeArea(box: PackBounds, name: String?): AreaOfInterest = regionArea(box, AreaDetail.byKey(circleDetail(FirstRun.HALF_SIDE_KM * 1_000))!!, name)
 
-/**
- * T589: the card's line of the download of area [name] by its record ([state], [error]) and the [percent] of the run [underWay]; null once it is
- * over, or was cancelled. Pure, tested.
- */
-internal fun aroundMeLine(name: String, state: String, error: String?, percent: Double?, underWay: Boolean): String? = when {
-    underWay || state == "pending" || state == "downloading" -> "Downloading $name" + (percent?.let { ": ${it.toInt().coerceIn(0, 99)}%" } ?: "")
-    state == "failed" || state == "refused" -> "Download failed" + (error?.let { ": $it" } ?: "")
-    else -> null
+/** Whether [a] is the same map around a person as [b]: no edge is more than about a kilometre off. Pure, tested. */
+internal fun sameSpot(a: PackBounds, b: PackBounds): Boolean {
+    val lon = 0.01 / cos(b.minLat * PI / 180).coerceAtLeast(0.05)
+    return kotlin.math.abs(a.minLat - b.minLat) < 0.01 && kotlin.math.abs(a.maxLat - b.maxLat) < 0.01 && kotlin.math.abs(a.minLon - b.minLon) < lon && kotlin.math.abs(a.maxLon - b.maxLon) < lon
 }
+
+/** An area that is to be the phone's first map: whether it is [downloading], and its [line] on the card (null once it is over, or was cancelled). */
+internal data class FirstMap(val downloading: Boolean, val line: String?)
+
+/**
+ * How [r], an area with no map on the phone yet, stands: [running], its download is at work, [percent] of it done; [tapped], or its tap is
+ * stored and it goes on. One that the app's end or the background cut short goes on by its tap; one that stopped for another reason has failed
+ * until it is at work again, though it may try again by itself. Pure, tested.
+ */
+internal fun firstMapOf(r: Areas.Record, percent: Double?, running: Boolean, tapped: Boolean): FirstMap {
+    val cutShort = r.error == null || r.error == RESUME_INTERRUPTED || r.error == RESUME_PAUSED
+    return when {
+        running || r.state == "pending" || r.state == "downloading" || r.state == "partial" && tapped && cutShort ->
+            FirstMap(true, "Downloading ${r.name}" + (percent?.let { ": ${it.toInt().coerceIn(0, 99)}%" } ?: ""))
+        r.state == "failed" || r.state == "refused" || r.state == "partial" -> {
+            // "Press Retry" is of the area's row; the card's own button is back beside this line.
+            val why = r.error?.takeIf { it != RESUME_STOPPED }?.removePrefix("The download paused: ")
+            FirstMap(false, "Download failed" + (why?.let { ": $it" } ?: ""))
+        }
+        else -> FirstMap(false, null)
+    }
+}
+
+/** What the first-run card says of a map on its way: its [title], its progress or failure [line], and whether one is [downloading] (no second one is offered then). */
+internal data class FirstRunView(val title: String, val downloading: Boolean, val line: String?)
+
+/**
+ * The owner, 2026-12-30: while the first map comes the card says so and offers no second download; both are back when it failed or was
+ * cancelled. [aroundMe] is [FirstRun.aroundMe]: while the location is looked for nothing downloads yet. [importing]: the line of files being
+ * copied in; [catalogue]: a map chosen from the server is on its way; [area]: the area of tiles that is to be the first map. Pure, tested.
+ */
+internal fun firstRunView(importing: String?, aroundMe: String, area: FirstMap?, catalogue: Boolean): FirstRunView {
+    val downloading = importing != null || aroundMe == "starting" || area?.downloading == true || catalogue
+    val line = when {
+        importing != null -> importing
+        aroundMe == "locating" -> FINDING_LOCATION
+        area?.downloading == true -> area.line
+        downloading -> "Downloading a map..."
+        else -> area?.line
+    }
+    return FirstRunView(if (downloading) TITLE_DOWNLOADING else TITLE_NO_MAP, downloading, line)
+}
+
+internal const val TITLE_NO_MAP = "No map on this phone yet"
+internal const val TITLE_DOWNLOADING = "Downloading your first map"
+internal const val FINDING_LOCATION = "Finding your location..."
 
 /** T220: how much a choice on the card asks for attention: filled (the primary one), outlined, or a text action. */
 internal enum class ChoiceWeight(val json: String) { FILLED("filled"), OUTLINED("outlined"), TEXT("text") }
@@ -358,12 +424,13 @@ internal const val NOT_NOW_LINE = "You can download later from ${Screens.OFFLINE
 /**
  * T220 (the survey `first-run-and-share.md`, the critic's objection 16): the card's choices in order. The size is said
  * only when [sizeBytes] is known and names no network type (ADR 0023); the box's width follows the units setting
- * (ADR 0022). "Choose from server" is the server flow's entry, so it shows when a server is set. Pure, tested.
+ * (ADR 0022). "Choose from server" is the server flow's entry, so it shows when a server is set. While the first map is
+ * [downloading] the map around me is not offered, and no choice is the primary one. Pure, tested.
  */
-internal fun firstRunChoices(server: String, direct: Boolean, sizeBytes: Long?, units: ContourUnits): List<FirstRunChoice> = buildList {
+internal fun firstRunChoices(server: String, direct: Boolean, sizeBytes: Long?, units: ContourUnits, downloading: Boolean = false): List<FirstRunChoice> = buildList {
     val width = if (units == ContourUnits.FEET) "${(FirstRun.HALF_SIDE_KM * 2 / 1.609344).roundToInt()} mi" else "${(FirstRun.HALF_SIDE_KM * 2).roundToInt()} km"
     val size = sizeBytes?.let { " Uses about ${aboutSize(it)} of data." } ?: ""
-    add(FirstRunChoice("download", "Download the map around me", "Saves about $width around you on this phone so it works without signal.$size", ChoiceWeight.FILLED))
+    if (!downloading) add(FirstRunChoice("download", "Download the map around me", "Saves about $width around you on this phone so it works without signal.$size", ChoiceWeight.FILLED))
     if (direct || server.isNotEmpty()) add(FirstRunChoice("look", "Just look at the map", "Moves the map to where you are. It loads over the network as you look and is not saved.", ChoiceWeight.OUTLINED))
     if (server.isNotEmpty()) add(FirstRunChoice("server", "Choose from server", "Pick from the maps your server already has.", ChoiceWeight.TEXT))
     add(FirstRunChoice("import", "Import", "Use map files you already have.", ChoiceWeight.TEXT))
@@ -408,7 +475,7 @@ internal object FirstRunCardState {
     var fixedPx = 0
 
     /**
-     * T323: where the first filled action ends in the body (px from the body's top: the heading, the sentence and the button
+     * T323: where the first action (the filled one while there is one) ends in the body (px from the body's top: the heading, the sentence and the button
      * whole), 0 until measured. The rule keeps this much of the body before the ladder hides anything ([OverlayCard.keep]).
      */
     var actionEndPx = 0

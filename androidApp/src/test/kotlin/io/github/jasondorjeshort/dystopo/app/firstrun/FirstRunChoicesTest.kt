@@ -1,5 +1,9 @@
 package io.github.jasondorjeshort.dystopo.app.firstrun
 
+import io.github.jasondorjeshort.dystopo.app.areas.Areas
+import io.github.jasondorjeshort.dystopo.app.areas.RESUME_INTERRUPTED
+import io.github.jasondorjeshort.dystopo.app.areas.RESUME_STALLED
+import io.github.jasondorjeshort.dystopo.app.areas.RESUME_STOPPED
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
 import io.github.jasondorjeshort.dystopo.app.online.OnlineUi
 import io.github.jasondorjeshort.dystopo.app.online.OnlineView
@@ -86,13 +90,69 @@ class FirstRunChoicesTest {
         assertEquals(180.0, FirstRun.boxAround(-16.8, 179.99, FirstRun.HALF_SIDE_KM).maxLon) // Taveuni, Fiji: its side of the 180th meridian
     }
 
+    private fun record(state: String, error: String? = null, bytes: Long = 0L) =
+        Areas.Record(id = "a", name = "Around here", area = aroundMeArea(FirstRun.boxAround(46.7864, -121.7366, FirstRun.HALF_SIDE_KM), null), createdAt = 1L, state = state, error = error, bytes = bytes)
+
+    private fun card(aroundMe: String = "started", r: Areas.Record? = null, percent: Double? = null, running: Boolean = false, tapped: Boolean = running) =
+        firstRunView(null, aroundMe, r?.let { firstMapOf(it, percent, running, tapped) }, catalogue = false)
+
+    private val idle = FirstRunView("No map on this phone yet", false, null)
+    private fun downloading(line: String) = FirstRunView("Downloading your first map", true, line)
+
+    /** The owner, 2026-12-30: idle, finding the location, downloading, failed, cancelled, done. */
     @Test
-    fun theCardFollowsThatArea() {
-        assertEquals("Downloading Around here: 40%", aroundMeLine("Around here", "downloading", null, 40.7, underWay = true))
-        assertEquals("Downloading Around here", aroundMeLine("Around here", "pending", null, null, underWay = false))
-        assertEquals("Download failed: the connection dropped", aroundMeLine("Around here", "failed", "the connection dropped", null, underWay = false))
-        assertEquals("Downloading Around here: 1%", aroundMeLine("Around here", "failed", "the connection dropped", 1.0, underWay = true))
-        assertEquals(null, aroundMeLine("Around here", "done", null, 100.0, underWay = false))
-        assertEquals(null, aroundMeLine("Around here", "cancelled", null, null, underWay = false))
+    fun theCardInEachState() {
+        assertEquals(idle, card("idle"))
+        assertEquals(idle.copy(line = "Finding your location..."), card("locating"))
+        assertEquals(idle, card("failed")) // no location: the card's message says why
+        assertEquals(downloading("Downloading a map..."), card("starting"))
+        assertEquals(downloading("Downloading Around here"), card(r = record("pending"), tapped = true))
+        assertEquals(downloading("Downloading Around here: 40%"), card(r = record("downloading"), percent = 40.7, running = true))
+        assertEquals(idle.copy(line = "Download failed: the network stopped answering."), card(r = record("partial", RESUME_STALLED), tapped = true))
+        assertEquals(idle.copy(line = "Download failed"), card(r = record("partial", RESUME_STOPPED)))
+        assertEquals(idle.copy(line = "Download failed: the connection dropped"), card(r = record("failed", "the connection dropped")))
+        assertEquals(downloading("Downloading Around here: 1%"), card(r = record("failed", "the connection dropped"), percent = 1.0, running = true)) // tried again
+        assertEquals(idle, card(r = record("cancelled")))
+        assertEquals(idle, card(r = record("done", bytes = mb)))
+    }
+
+    /** After a restart the step is `idle` again and only the saved record speaks. */
+    @Test
+    fun aRestartInTheMiddleShowsTheSame() {
+        assertEquals(downloading("Downloading Around here"), card("idle", record("downloading"), tapped = true))
+        assertEquals(downloading("Downloading Around here"), card("idle", record("partial", RESUME_INTERRUPTED), tapped = true)) // repaired at the start, not yet at work
+        assertEquals(idle.copy(line = "Download failed: the network stopped answering."), card("idle", record("partial", RESUME_STALLED), tapped = true))
+    }
+
+    @Test
+    fun aMapFromTheServerOrAFileSaysTheSame() {
+        assertEquals(downloading("Downloading a map..."), firstRunView(null, "idle", null, catalogue = true))
+        assertEquals(downloading("Importing: 1.0 MB of 2.0 MB"), firstRunView(importLine(mapOf("bytesDone" to 1048576L, "bytesTotal" to 2097152L)), "idle", null, catalogue = false))
+        assertEquals(downloading("Downloading a map..."), firstRunView(null, "idle", FirstMap(false, "Download failed"), catalogue = true)) // an older failure is not the news
+    }
+
+    @Test
+    fun noSecondDownloadIsOfferedMeanwhile() {
+        val during = firstRunChoices("http://10.0.0.2:9021", false, mb, ContourUnits.METERS, downloading = true)
+        assertEquals(listOf("look", "server", "import"), during.map { it.id })
+        assertTrue(during.none { it.weight == ChoiceWeight.FILLED || "Saves about" in it.sentence })
+    }
+
+    /** What holds nothing keeps the card up; a map saved in part is a map, and so is one of which the record does not say. */
+    @Test
+    fun onlyAnAreaWithNothingSavedIsNoMap() {
+        assertFalse(MapMessage.heldArea(record("partial", RESUME_STALLED)))
+        assertTrue(MapMessage.heldArea(record("partial", RESUME_STALLED, bytes = 1L)))
+        assertTrue(MapMessage.heldArea(record("partial").copy(heldInPart = true)))
+        assertTrue(MapMessage.heldArea(record("partial").copy(cursor = io.github.jasondorjeshort.dystopo.app.areas.DownloadCursor(null))))
+        assertTrue(MapMessage.heldArea(record("done")))
+    }
+
+    @Test
+    fun aSecondTryAtTheSamePlaceIsTheSameArea() {
+        val box = { lat: Double, lon: Double, km: Double -> FirstRun.boxAround(lat, lon, km) }
+        assertTrue(sameSpot(box(46.7864, -121.7366, 8.0), box(46.7870, -121.7350, 8.0)))
+        assertFalse(sameSpot(box(46.7864, -121.7366, 8.0), box(46.8530, -121.7600, 8.0)))
+        assertFalse(sameSpot(box(46.7864, -121.7366, 3.0), box(46.7864, -121.7366, 8.0)))
     }
 }
