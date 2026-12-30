@@ -33,6 +33,7 @@ Every task is done only when: (1) `./gradlew check` passes (existing tests plus 
 **Interacts with:** T584; T572a (`PeerServe.kt`); T589.
 **Done when:** the two-phone step passes blocks and the receiving phone draws, routes and searches them; a cut transfer resumes; an older app's ask gets the sentence and no crash; `check` green.
 **Checks:** `{"checks":[{"name":"peer-tests","run":["{wt}/gradlew.bat",":androidApp:testDebugUnitTest","--tests","*PeerSource*","--tests","*PeerBlocks*","--no-daemon"],"exit":0,"timeout":2400}]}`
+**Status:** merged 2026-12-29 (6c234d533), judge MERGE WITH NOTES. Follow-ups: the first contour tiles after a cold start offline can take over 10 s, probably because tiles of a view already left keep all three workers (finding `2026-12-29-no-tile-was-answered-for-11-s-after-a-cold-start-offline.md`); on 0.1.60 and 0.1.61 the sentence to update has a Get button that answers "HTTP 404"; an older app's phone once said "1 wrong code refused", the sender not proven; a faint step in the shading on a z13 tile border in the four `b-own-*` frames, perhaps the finding of 2026-12-26; the late-tile step was never shown red on a device; no test joins T587's areas made of files with a transfer to another phone.
 
 ### T620. Routes and search do not wait for a whole unfinished area [a bug, found in T618, 2026-12-29; before the last alpha]
 
