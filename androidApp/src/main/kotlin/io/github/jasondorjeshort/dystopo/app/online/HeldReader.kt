@@ -197,6 +197,7 @@ internal class BothStores(private val blocks: BlockStore, val loose: HeldReader)
     }
 
     private fun layerOf(copy: String, ext: String): BlockLayer? {
+        if ('/' !in copy) return BlockLayer.entries.firstOrNull { it.ext == ext } // an opened file's, named by its hash
         val route = copy.substring(copy.indexOf('/') + 1).substringBefore('@')
         return BlockLayer.entries.firstOrNull { it.route == route && it.ext == ext }
     }
@@ -211,8 +212,16 @@ internal class BothStores(private val blocks: BlockStore, val loose: HeldReader)
         return files.filter { blocks.tilesOf(it).has(i) }
     }
 
-    /** The files of [copy] in block [key], the last fetched first and the staged ones last. */
-    fun files(copy: String, key: BlockKey): List<BlockStore.Held> = blocks.files(key).filter { it.copyName == copy }
+    /**
+     * The files of [copy] in block [key], the last fetched first and the staged ones last. Of [any]: every saved copy, an opened file's trunk
+     * tiles too. T586: the loop, the plan and the rows count each saved copy of a block as held, whoever brought it and under whatever name; so an
+     * area reads by [any] after its own names, and nothing counts for it that it cannot read.
+     */
+    fun files(copy: String, key: BlockKey): List<BlockStore.Held> = when {
+        copy.startsWith(ANY) -> blocks.copies(key).sortedByDescending { it.copy.fetchedAtMs }
+        '/' !in copy -> blocks.copies(key).filter { it.copyName == copy }
+        else -> blocks.files(key).filter { it.copyName == copy }
+    }
 
     /** The tiles of [copy] the block store holds of [key]. */
     fun inBlocks(copy: String, key: BlockKey): BlockTiles = files(copy, key).fold(BlockTiles()) { a, h -> a + blocks.tilesOf(h) }
@@ -344,6 +353,15 @@ internal class BothStores(private val blocks: BlockStore, val loose: HeldReader)
     /** The tile a [path] names, where a block may hold it. */
     private fun tileOf(copy: String, path: String): Triple<Int, Int, Int>? =
         if (open == null && blocks.isEmpty || layerOf(copy, path.substringAfterLast('.')) == null) null else OnlineFetcher.tileOfPath(path)
+
+    companion object {
+        private const val ANY = "+any/"
+
+        /** T586: the name under which every saved block of [route] is read ([files]). No source is called so ([OnlineFetcher.keyFor]), and no tile lies loose under it. */
+        fun any(route: String): String = ANY + route
+
+        fun isAny(copy: String): Boolean = copy.startsWith(ANY)
+    }
 
     // ---- Who must hear of a change ----
 

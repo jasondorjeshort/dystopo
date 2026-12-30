@@ -48,9 +48,9 @@ class OnlineTiles(
     private val contourOptions: ContourTileOptions = ContourTileOptions(units = io.github.jasondorjeshort.dystopo.app.AppSettings.units), // T33: units preference
     /**
      * T80: answer within this long or say "not yet" (503). With the phone rendering terrain itself a cold DEM or
-     * contour tile can take longer than MapLibre waits; a timed-out request counts as a connection error, which
-     * MapLibre retries only when the network changes, so the tile stayed blank. A 503 is a server error, which it
-     * retries with backoff, by then from the cache (the work goes on in the background). Null: wait as before.
+     * contour tile takes long, and MapLibre's client gave up after 10 s then (T586: [io.github.jasondorjeshort.dystopo.app.MapHttp] waits longer). MapLibre asks
+     * again for neither a tile that timed out nor one answered 503 while it stays in view; after a 503 the app reloads the
+     * style once the tile is made (the work goes on in the background). Null: wait as before.
      */
     private val answerWithinMs: Long? = null,
 ) {
@@ -594,8 +594,8 @@ class OnlineTiles(
         val tiles = demTilesFor(plan.sampleZoom, plan.windowX, plan.windowY, plan.windowSize, minZoom = demMinZoom).filter { (tz, tx, ty) -> !packCoversDem(tz, tx, ty) && pick?.from?.at(tz, tx, ty) == null }
         if (tiles.size <= 1) return
         // T88, direct sources (this is the path of contour tiles a DEM pack's bounds overlap): the renders run on
-        // their own threads, not the six prefetch threads, and the wait is the contour tile's (MapLibre gives up on
-        // a request after 10 s, and tracing comes on top). Tiles still rendering are marked for the reload: without
+        // their own threads, not the six prefetch threads, and the wait is the contour tile's (tracing
+        // comes on top; [DirectSources.CONTOUR_WAIT_MS]). Tiles still rendering are marked for the reload: without
         // that the reload came at once, before they were made, and every tile was asked for again too early (the
         // device tour's cold z8 view reloaded three times and went idle after a minute).
         val direct = fetcher.server == DirectSources.SERVER

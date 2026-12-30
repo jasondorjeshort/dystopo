@@ -9,7 +9,7 @@ import io.github.jasondorjeshort.dystopo.areas.BlockSet
 /**
  * T576 (ADR 0089, ADR 0031): Storage's "Maps no saved area uses": the downloaded [blocks] that no area on the list may use, and the [bytes] their
  * Remove frees. An older area may use all that its download may have brought ([WantedBlocks.most]): what it holds beyond its blocks goes with its own
- * Remove and is not in here, so the figure may be less than what is really unused. A map file's blocks and another phone's are never in it.
+ * Remove and is not in here, so the figure may be less than what is really unused. A map file's blocks are never in it; another phone's are (T586).
  */
 internal class UnusedMaps(val blocks: BlockSet, val bytes: Long) {
     val line: String get() = "Maps no saved area uses: ${OfflineMapList.sizeText(bytes)}"

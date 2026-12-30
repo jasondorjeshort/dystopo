@@ -1235,7 +1235,7 @@ object RoutePieces {
     fun coming(from: Pair<Double, Double>, to: Pair<Double, Double>): String? {
         val r = io.github.jasondorjeshort.dystopo.app.areas.AreaDownload.job?.takeIf { it.running }?.id?.let(io.github.jasondorjeshort.dystopo.app.areas.Areas::get) ?: return null
         val tiles = io.github.jasondorjeshort.dystopo.app.search.AreaTiles
-        return r.id.takeIf { tiles.isUnfinished(r) && RouteBlocks.coming(RouteBlocks.along(listOf(from, to)), tiles.whole.all(r), tiles.whole.of(r).squares).isNotEmpty() }
+        return r.id.takeIf { tiles.isUnfinished(r) && RouteBlocks.coming(RouteBlocks.along(listOf(from, to)), tiles.whole.all(r)) { tiles.holds(r, it) == true } }
     }
 
     /** The download of area [id] ended: an automatic refresh ([auto]) leaves what it changed to wait; after any other the area is due. */

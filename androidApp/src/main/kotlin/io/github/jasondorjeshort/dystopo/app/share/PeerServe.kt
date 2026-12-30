@@ -5,22 +5,19 @@ import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.Request
 import io.github.jasondorjeshort.dystopo.app.Response
 import io.github.jasondorjeshort.dystopo.app.areas.Areas
+import io.github.jasondorjeshort.dystopo.app.online.BothStores
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
 import io.github.jasondorjeshort.dystopo.app.online.settled
+import io.github.jasondorjeshort.dystopo.app.packs.MapFiles
 import io.github.jasondorjeshort.dystopo.app.packs.PackManager
-import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.CellSchemas
-import io.github.jasondorjeshort.dystopo.areas.FileItem
 import io.github.jasondorjeshort.dystopo.areas.MapSchema
-import io.github.jasondorjeshort.dystopo.packs.CatalogPack
 import io.github.jasondorjeshort.dystopo.packs.PackCatalog
 import io.github.jasondorjeshort.dystopo.packs.PackCoverage
-import io.github.jasondorjeshort.dystopo.packs.PackNames
 import io.github.jasondorjeshort.dystopo.packs.PackPrecedence
 import io.github.jasondorjeshort.dystopo.packs.PackRole
 import io.github.jasondorjeshort.dystopo.packs.PackRoleZooms
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
-import java.io.RandomAccessFile
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
@@ -28,15 +25,10 @@ import java.util.concurrent.atomic.AtomicLong
  * T78, the sharing side of peer sources: while the Share screen is open this phone is a map source for the phones that
  * have its share code. Every route arrives inside the T72 sealed link ([ShareGate], `serve`), so whoever lacks the code
  * sees nothing (and gets 426 for the plain paths). Routes (inner paths):
- * - `GET /peer/catalog`: this phone's packs in the server's `/catalog` format ([PackCatalog], file URLs
- *   `/peer/file/<file>`, a SHA-256 per archive) plus `publisher`. The hashes are computed once per archive (recorded
- *   like a catalog download's), in the background when sharing starts ([warm]), so the first request is quick.
- * - `GET /peer/areas`: this phone's areas of interest (T75 records, without the tile lists);
- *   `GET /peer/areas/<id>`: one area's manifest (T75's format, `source` = this phone): a corridor's tile lists, or
- *   for a pack-backed box its archives as `pack` items with this link's URLs and SHA-256.
- * - `GET /peer/file/<file>?from=<offset>&len=<bytes>[&sha=<expected sha256>]`: up to [MAX_CHUNK] bytes of one pack
- *   archive (206, content type `application/octet-stream; first=<offset>; total=<size>`); 416 past the end, 404 for a
- *   file that is not one of this phone's archives, 409 when `sha` is not the archive's hash now (it changed: start over).
+ * - T586 (ADR 0089): `GET /peer/areas`, `/peer/areas/<token>/blocks` and `/peer/areas/<token>/block/...`: this phone's finished areas, by their
+ *   blocks ([PeerBlocks]). Neither a name nor a shape is in the list; they come with the first block.
+ * - For an older app, which asks without `blocks=1`: `/peer/areas` is one row, the sentence [UPDATE_HERE]; `/peer/areas/<id>` is 404 and
+ *   `/peer/catalog` an empty catalog. Archives are no longer sent between phones.
  * - `GET /dem/{z}/{x}/{y}.png`, `GET /osm/{z}/{x}/{y}.pbf`: the tile as stored in this phone's packs, else from its online
  *   tile cache (corridors it downloaded); 404 otherwise. Nothing is fetched or generated for a peer. T564: a map tile whose
  *   schema this phone knows says it in the content type (`application/x-protobuf; schema=outdoors`; the sealed link carries no
@@ -46,7 +38,7 @@ import java.util.concurrent.atomic.AtomicLong
  *   measurement (`POST /share/peers/bench`), not by the map: see docs/PLANNING.md › Sync, peer sources.
  * - `GET /live/info`: a tiny answer for the fetcher's reachability probe; `GET /version` is 404 (unversioned keys).
  * - `POST /peer/hello` (JSON `{"device", "name"}`): who is fetching, for the counters.
- * Every request names its sender with `by=<device id prefix>`; [json] counts requests, bytes, files and tiles per sender,
+ * Every request names its sender with `by=<device id prefix>`; [json] counts requests, bytes, blocks and tiles per sender,
  * which the Share screen shows ("who is fetching and how much").
  */
 class PeerServe(private val app: DystopoApp, private val publisher: () -> Map<String, Any?>) {
@@ -55,29 +47,28 @@ class PeerServe(private val app: DystopoApp, private val publisher: () -> Map<St
         val requests = AtomicLong()
         val bytes = AtomicLong()
         val tiles = AtomicLong()
-        val fileBytes = ConcurrentHashMap<String, AtomicLong>()
+        /** T586: the blocks begun, and the bytes of blocks sent. */
+        val blocks = AtomicLong()
+        val blockBytes = AtomicLong()
+
+        /** T586: its app is from before the blocks: it cannot get maps from this phone; null while it has not asked. */
+        @Volatile var older: Boolean? = null
         @Volatile var firstAt = System.currentTimeMillis()
         @Volatile var lastAt = 0L
         @Volatile var lastWhat: String? = null
 
         fun json(): Map<String, Any?> = linkedMapOf(
             "id" to id, "name" to name, "requests" to requests.get(), "bytes" to bytes.get(), "tiles" to tiles.get(),
-            "files" to fileBytes.mapValues { it.value.get() }.toSortedMap(), "firstAt" to firstAt, "lastAt" to lastAt, "lastWhat" to lastWhat,
+            "blocks" to blocks.get(), "blockBytes" to blockBytes.get(), "older" to older, "firstAt" to firstAt, "lastAt" to lastAt, "lastWhat" to lastWhat,
         )
     }
 
     private val fetchers = ConcurrentHashMap<String, Fetcher>()
     val requests = AtomicLong()
     val bytesOut = AtomicLong()
-    val catalogs = AtomicLong()
-    val refusedFiles = AtomicLong()
 
-    /** The catalog for the current pack files (keyed by their paths, sizes and mtimes). */
-    @Volatile private var cached: Pair<String, PackCatalog>? = null
-    @Volatile var catalogMs: Long? = null
-        private set
-
-    private val manager: PackManager get() = PackManager.get(app)
+    /** T586: the areas as they are shared. */
+    private val shelf = PeerShelf({ OnlineService.get(app).blocks }, Areas::all, givenUp = { MapFiles.files.isGivenUp(it) })
 
     fun handle(r: Request): Response? {
         requests.incrementAndGet()
@@ -104,18 +95,11 @@ class PeerServe(private val app: DystopoApp, private val publisher: () -> Map<St
                 f.name = (m["name"] as? String)?.take(60)
                 Response.json(publisher() + mapOf("ok" to true))
             }
-            p == "/peer/catalog" -> {
-                catalogs.incrementAndGet()
-                f.lastWhat = "catalog"
-                Response.json(catalog().json())
+            p == "/peer/catalog" -> { // T586: only an older app asks; without this answer it would not use this phone's tiles either
+                f.older = true
+                Response.json(PackCatalog(PackCatalog.VERSION, java.time.Instant.now().toString(), emptyList(), publisher()).json())
             }
-            p == "/peer/areas" -> Response.json(mapOf("publisher" to publisher(), "areas" to Areas.all().map { a -> a.json() - "area" + ("hasManifest" to (manifest(a.id) != null)) }))
-            p.startsWith("/peer/areas/") -> {
-                val m = manifest(p.removePrefix("/peer/areas/")) ?: return Response.json(mapOf("error" to "no such area"), 404)
-                f.lastWhat = "area ${m.name}"
-                Response.json(m.json())
-            }
-            p.startsWith(FILE_PREFIX) -> file(p.removePrefix(FILE_PREFIX), r.query, f)
+            p == "/peer/areas" || p.startsWith("/peer/areas/") -> areas(p, r.query, f)
             p.startsWith("/peer/contours/") -> contour(p.removePrefix("/peer/contours/"), r.query["key"], f)
             p == "/live/info" -> Response.json(mapOf("peer" to true) + publisher())
             p.startsWith("/dem/") || p.startsWith("/osm/") -> tile(p, f)
@@ -123,74 +107,31 @@ class PeerServe(private val app: DystopoApp, private val publisher: () -> Map<St
         }
     }
 
-    /** The current catalog (hashes computed the first time; minutes for big packs on a slow phone, so [warm] runs it at start). */
-    fun catalog(): PackCatalog {
-        val listed = manager.list().filter { it.info.dem != null || it.info.vector != null }
-        val key = listed.joinToString("|") { l -> (l.files.files + listOfNotNull(io.github.jasondorjeshort.dystopo.app.packs.ShippedGraphs.graphFileOf(l.files)?.takeIf { it.isFile })).joinToString(",") { "${it.path}:${it.length()}:${it.lastModified()}" } } // T189: and its graph
-        cached?.let { (k, c) -> if (k == key) return c.copy(publisher = publisher()) }
-        val t0 = System.currentTimeMillis()
-        val profiles = runCatching { app.tiles.packs.regions.associate { it.name to it.osmCoverage?.profile?.label } }.getOrDefault(emptyMap())
-        val packs = listed.mapNotNull { l ->
-            if (l.errors.isNotEmpty()) return@mapNotNull null
-            val inst = manager.catalogClient.installedNow(l.files)
-            val built = listOfNotNull(l.files.dem, l.files.vector).maxOf { it.lastModified() }
-            runCatching {
-                CatalogPack.of(
-                    l.info.name, l.info.dem, inst.sha256[PackRole.DEM], l.info.vector, inst.sha256[PackRole.VECTOR],
-                    profiles[l.info.name], emptyList(), java.time.Instant.ofEpochMilli(built).toString(), built, urlPrefix = FILE_PREFIX,
-                    derived = listOfNotNull(io.github.jasondorjeshort.dystopo.app.packs.ShippedGraphs.peerEntry(l.files, FILE_PREFIX)), // T189: its matching graph
-                )
-            }.onFailure { Log.w(TAG, "pack ${l.info.name} left out of the catalog: ${it.message}") }.getOrNull()
+    /**
+     * T586: `/peer/areas...`: this phone's areas and their blocks for an app that takes blocks. One that does not say so is older: it gets one row that is
+     * the sentence, whose Get is refused with the sentence again, and an empty catalog; tiles for its map go on as before.
+     */
+    private fun areas(p: String, q: Map<String, String>, f: Fetcher): Response {
+        if (q["blocks"] == null) {
+            f.older = true
+            if (p == "/peer/areas") return Response.json(mapOf("publisher" to publisher(), "areas" to listOf(mapOf("id" to UPDATE_HERE, "name" to UPDATE_HERE, "kind" to "box"))))
+            return Response.json(mapOf("error" to UPDATE_HERE), 404)
         }
-        val c = PackCatalog(PackCatalog.VERSION, java.time.Instant.now().toString(), packs, publisher())
-        cached = key to c
-        catalogMs = System.currentTimeMillis() - t0
-        return c
-    }
-
-    /** Computes the catalog (the archive hashes) now, off the caller's thread. */
-    fun warm() {
-        Thread({ runCatching { catalog() }.onFailure { Log.w(TAG, "catalog warm-up failed", it) } }, "peer-catalog").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }.start()
-    }
-
-    /** One area's manifest as published to a peer: the saved one, or for a pack-backed area its archives. */
-    private fun manifest(id: String): AreaManifest? {
-        val rec = Areas.get(id) ?: return null
-        val src = publisher()["name"] as? String
-        Areas.manifest(rec.id)?.let { return it.copy(source = src) }
-        val pack = rec.pack ?: return null
-        val entry = catalog().find(pack) ?: return null
-        val items = entry.files.map { cf ->
-            FileItem(if (cf.role == PackRole.DEM) "dem" else "outdoors", entry.name, cf.file, cf.url, cf.bytes, cf.sha256, cf.tileType, cf.minZoom, cf.maxZoom, cf.bounds?.toList())
+        f.older = false
+        if (p == "/peer/areas") return Response.json(mapOf("publisher" to publisher(), "blocks" to PeerBlocks.VERSION, "areas" to shelf.rows()))
+        val parts = p.removePrefix("/peer/areas/").split('/')
+        return when {
+            parts.size == 2 && parts[1] == "blocks" -> {
+                f.lastWhat = "a map area"
+                shelf.blocks(parts[0])?.let { Response.json(it) } ?: Response.json(mapOf("error" to "no such area"), 404)
+            }
+            parts.size == 6 && parts[1] == "block" -> shelf.block(parts[0], parts[2], parts.drop(3).map { it.toIntOrNull() }, q) { n ->
+                f.blockBytes.addAndGet(n.toLong())
+                if ((q["from"]?.toLongOrNull() ?: 0L) == 0L) f.blocks.incrementAndGet()
+                f.lastWhat = "a map area"
+            }
+            else -> Response.json(mapOf("error" to "not a part of an area"), 404)
         }
-        return AreaManifest(rec.id, rec.name, rec.area, AreaManifest.STATUS_READY, items, source = src, generatedAt = java.time.Instant.now().toString())
-    }
-
-    private fun file(name: String, q: Map<String, String>, f: Fetcher): Response {
-        // T189: a pack's graph listed under `derived` is served like its archives.
-        val graph = if ('/' in name || '\\' in name) null else manager.catalog().mapNotNull { io.github.jasondorjeshort.dystopo.app.packs.ShippedGraphs.graphFileOf(it) }.firstOrNull { it.name == name && it.isFile }
-        if (graph == null && (PackNames.parse(name) == null || '/' in name || '\\' in name)) return Response.json(mapOf("error" to "not a pack file"), 404)
-        val file = graph ?: manager.catalog().flatMap { it.files }.firstOrNull { it.name == name && it.isFile }
-        if (file == null) {
-            refusedFiles.incrementAndGet()
-            return Response.json(mapOf("error" to "no such pack file"), 404)
-        }
-        val total = file.length()
-        q["sha"]?.let { want ->
-            val entry = catalog().packs.flatMap { it.files }.firstOrNull { it.file == name }?.sha256 ?: catalog().packs.flatMap { it.derived }.firstOrNull { it.file == name }?.sha256
-            if (entry != null && !want.equals(entry, ignoreCase = true)) return Response.json(mapOf("error" to "file changed", "sha256" to entry), 409)
-        }
-        val from = q["from"]?.toLongOrNull()?.takeIf { it >= 0 } ?: 0L
-        if (from >= total) return Response(416, "application/octet-stream; first=$from; total=$total", ByteArray(0))
-        val len = (q["len"]?.toLongOrNull() ?: MAX_CHUNK.toLong()).coerceIn(1, MAX_CHUNK.toLong()).coerceAtMost(total - from).toInt()
-        val bytes = ByteArray(len)
-        RandomAccessFile(file, "r").use { raf ->
-            raf.seek(from)
-            raf.readFully(bytes)
-        }
-        f.fileBytes.getOrPut(name) { AtomicLong() }.addAndGet(len.toLong())
-        f.lastWhat = name
-        return Response(206, "application/octet-stream; first=$from; total=$total", bytes)
     }
 
     private fun tile(path: String, f: Fetcher): Response {
@@ -211,7 +152,7 @@ class PeerServe(private val app: DystopoApp, private val publisher: () -> Map<St
         } ?: run {
             val online = OnlineService.get(app)
             val ext = if (route == "dem") "png" else "pbf"
-            val copies = Areas.keyPrefixes(route)
+            val copies = Areas.keyPrefixes(route) + BothStores.any(route)
             online.heldReader.settled { copies.firstNotNullOfOrNull { c ->
                 online.heldReader.read(c, z, x, y, ext)?.also { schema = online.heldReader.schema(c, z, x, y, ext) ?: MapSchema.UNKNOWN }
             } }
@@ -236,14 +177,14 @@ class PeerServe(private val app: DystopoApp, private val publisher: () -> Map<St
     }
 
     fun json(): Map<String, Any?> = linkedMapOf(
-        "requests" to requests.get(), "bytesOut" to bytesOut.get(), "catalogs" to catalogs.get(), "catalogMs" to catalogMs,
-        "refusedFiles" to refusedFiles.get(), "packs" to cached?.second?.packs?.map { it.name },
-        "fetchers" to fetchers.values.sortedByDescending { it.lastAt }.map { it.json() },
+        "requests" to requests.get(), "bytesOut" to bytesOut.get(), "fetchers" to fetchers.values.sortedByDescending { it.lastAt }.map { it.json() },
     )
 
     companion object {
         const val TAG = "DystopoPeer"
-        const val FILE_PREFIX = "/peer/file/"
+
+        /** T586: what an older app shows of this phone, as a row of its list and in the refusal of that row's Get. */
+        const val UPDATE_HERE = "Update Dystopo on this phone to get maps from the other one"
 
         /** The largest file range one sealed reply carries (the reply is sealed and opened in memory). */
         const val MAX_CHUNK = 4 shl 20

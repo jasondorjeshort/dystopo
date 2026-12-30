@@ -107,6 +107,12 @@ sorted, at every level, so the same facts are the same bytes and one set, in wha
 | `owner` | The area an imported file or a peer's delivery was saved as |
 | `record` | An object with the dataset's own facts: `credits`, `licence`, `profile`, `name` |
 
+What another phone sends (T586) is the file of one block with `origin` `peer` and `dataset` `phone`, a name for the way only: no key of the sender's
+source and no `owner` goes. The receiving phone writes the block anew under its own names: `<its source>/<route>` when the block comes from the source
+it has itself, at whatever version, so that the source renews it like its own; else `phone-<8 hex digits>/<route>`, one such name per sending phone.
+`origin` stays `peer`. **No reader depends on the name:** after its own copies' names an area asks for `+any/<route>` (`BothStores.any`), every saved
+copy of the block, whoever brought it. That name is only asked by; nothing is written under it.
+
 ## The trunk file
 
 One a dataset: every tile an unpacked archive holds outside the blocks (z0 to z10 and past z15 of a map, z0 to z12 and past z15

@@ -5,10 +5,14 @@ import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.blocks.BlockGather
 import io.github.jasondorjeshort.dystopo.app.blocks.BlockRoutes
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
+import io.github.jasondorjeshort.dystopo.app.routing.Square
+import io.github.jasondorjeshort.dystopo.app.search.AreaTiles
+import io.github.jasondorjeshort.dystopo.app.search.WholeBlocks
 import io.github.jasondorjeshort.dystopo.areas.AreaAsk
 import io.github.jasondorjeshort.dystopo.areas.AreaDetail
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.BlockContent
+import io.github.jasondorjeshort.dystopo.areas.BlockKey
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
 import io.github.jasondorjeshort.dystopo.areas.BlockTile
 import io.github.jasondorjeshort.dystopo.areas.BlockTiles
@@ -59,10 +63,20 @@ internal object ManyBlocks {
             error = if (whole) null else RESUME_INTERRUPTED, autoResume = if (whole) null else AutoResume(failures = 3, stopped = AutoResume.STOP_FAILURES),
         )
         Areas.put(r)
-        val metas = BlockLayer.entries.associateWith { BlockGather.metaOf(source.prefix(it.route)) }
-        val tiles = BlockLayer.entries.associateWith { l -> BlockTile(BlockRoutes.loose(l, 14, x, y, 64), if (l == BlockLayer.MAP) MapSchema.OUTDOORS else MapSchema.UNKNOWN, type = if (l == BlockLayer.MAP) TileType.MVT else TileType.PNG) }
         val asked = AreaLoop.asked(AreaAsk.of(a)).walk().toList()
         val put = asked.take(asked.size * part / 100)
+        val (bytes, count) = write(put, x, y)
+        Areas.update(a.id) { it.copy(bytes = bytes, tiles = count) }
+        if (whole) Areas.markBlocks(a.id, looseLeft = false)
+        return linkedMapOf("id" to a.id, "asked" to asked.size, "blocks" to put.size, "tiles" to count, "bytes" to bytes, "blocksOnly" to (Areas.get(a.id)?.blocksOnly == true))
+    }
+
+    /** The blocks [put] with their depths, every tile the made-up one of [x]/[y]: their bytes and tiles. */
+    private fun write(put: List<Pair<BlockKey, Int>>, x: Int, y: Int): Pair<Long, Int> {
+        val service = OnlineService.get(DystopoApp.instance)
+        val source = service.fetcher?.sourceList?.firstOrNull() ?: throw IllegalStateException("no online source in use")
+        val metas = BlockLayer.entries.associateWith { BlockGather.metaOf(source.prefix(it.route)) }
+        val tiles = BlockLayer.entries.associateWith { l -> BlockTile(BlockRoutes.loose(l, 14, x, y, 64), if (l == BlockLayer.MAP) MapSchema.OUTDOORS else MapSchema.UNKNOWN, type = if (l == BlockLayer.MAP) TileType.MVT else TileType.PNG) }
         val bytes = AtomicLong()
         val count = AtomicInteger()
         val pool = Executors.newFixedThreadPool(WRITERS)
@@ -78,8 +92,31 @@ internal object ManyBlocks {
         } finally {
             pool.shutdown()
         }
-        Areas.update(a.id) { it.copy(bytes = bytes.get(), tiles = count.get()) }
-        if (whole) Areas.markBlocks(a.id, looseLeft = false)
-        return linkedMapOf("id" to a.id, "asked" to asked.size, "blocks" to put.size, "tiles" to count.get(), "bytes" to bytes.get(), "blocksOnly" to (Areas.get(a.id)?.blocksOnly == true))
+        return bytes.get() to count.get()
+    }
+
+    /**
+     * T620: what is missing of the next [squares] map blocks of area [id] lands, its record left alone as a download at work leaves it. The area is counted
+     * and each block of it asked for before and after: how many are whole, and the looks that took (`WholeBlocks.looks`).
+     */
+    fun more(id: String, squares: Int): Map<String, Any?> {
+        check(BuildConfig.DEBUG) { "debug builds only" }
+        val r = Areas.get(id) ?: throw NoSuchElementException("no area '$id'")
+        check(AreaTiles.isUnfinished(r)) { "not an unfinished area of tiles" }
+        val whole = AreaTiles.whole
+        val all = whole.all(r)
+        fun now() = all.filterTo(HashSet()) { whole.has(r, it, wait = true) == true }
+        whole.of(r, wait = true)
+        val before = now()
+        val looks = whole.looks.get()
+        val store = OnlineService.get(DystopoApp.instance).blocks
+        val put = if (squares == 0) emptyList() else AreaLoop.asked(AreaAsk.of(r.area)).walk().filter { (k, _) -> k.z == k.layer.root && store.files(k).isEmpty() }
+            .groupBy { (k, _) -> Square(k.x shr (k.z - WholeBlocks.ROOT), k.y shr (k.z - WholeBlocks.ROOT)) }.filterKeys { it in all && it !in before }.values.take(squares)
+        write(put.flatten(), X, Y)
+        val after = now()
+        return linkedMapOf(
+            "squares" to put.size, "blocks" to put.sumOf { it.size }, "of" to all.size,
+            "whole" to listOf(before.size, after.size), "looks" to listOf(looks, whole.looks.get()),
+        )
     }
 }

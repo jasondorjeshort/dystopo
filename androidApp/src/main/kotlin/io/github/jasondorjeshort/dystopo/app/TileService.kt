@@ -845,7 +845,7 @@ class TileService(
     }
 
     /** `GET /holdings` `picks`: the picks' figures and the tiles drawn again. */
-    fun picksJson(): Map<String, Any?> = picks.json() + ("served" to servedTiles.json()) + ("edges" to edgeTiming.json()) + ("looks" to looks.timing.json() + ("keptCliffs" to looks.kept))
+    fun picksJson(): Map<String, Any?> = picks.json() + ("served" to servedTiles.json()) + ("edges" to edgeTiming.json()) + ("looks" to looks.timing.json() + ("keptCliffs" to looks.kept)) + ("whole" to io.github.jasondorjeshort.dystopo.app.search.AreaTiles.whole.json())
 
     /** T600: each vector tile joined at a map's edge ([HeldTiles.drawn]), the two copies' reads apart. */
     private val edgeTiming = Timing(keepRecent = 40)

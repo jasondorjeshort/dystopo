@@ -2,17 +2,10 @@ package io.github.jasondorjeshort.dystopo.app.share
 
 import android.util.Log
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
-import io.github.jasondorjeshort.dystopo.app.areas.AreaDownload
-import io.github.jasondorjeshort.dystopo.app.areas.Areas
 import io.github.jasondorjeshort.dystopo.app.online.ConnectFailed
 import io.github.jasondorjeshort.dystopo.app.online.HttpGet
 import io.github.jasondorjeshort.dystopo.app.online.HttpReply
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
-import io.github.jasondorjeshort.dystopo.app.packs.PackDownloader
-import io.github.jasondorjeshort.dystopo.app.packs.PackManager
-import io.github.jasondorjeshort.dystopo.areas.AreaManifest
-import io.github.jasondorjeshort.dystopo.areas.FileItem
-import io.github.jasondorjeshort.dystopo.packs.PackCatalog
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
 import io.github.jasondorjeshort.dystopo.sync.crypto.SealedLink
 import java.io.File
@@ -23,22 +16,20 @@ import java.util.concurrent.TimeUnit
 /**
  * T78, the receiving side of peer sources: the nearby phones this phone uses as map sources ("one phone with the
  * sources serves the others", Design goals, principle 6). A peer is added with its address and share code
- * ([add]: hello, then its catalog and area list over the sealed link), or found by discovery: when NSD resolves a
+ * ([add]: hello, then its area list over the sealed link), or found by discovery: when NSD resolves a
  * phone ([PeerList.onResolved]) every code this phone knows ([knownCodes]: added with [learnCode], and every code a
- * peer was added with) is tried once on it, so a phone that has the trip's code sees a new phone's catalog seconds
- * after it appears (`discoveredAt` and `catalogAt` in [json]).
+ * peer was added with) is tried once on it, so a phone that has the trip's code sees a new phone's areas seconds
+ * after it appears (`discoveredAt` and `listedAt` in [json]).
  *
  * Each usable peer is a source of the online fetcher ([OnlineService.setPeers], URL `peer://<host:port>`, tried before
- * the network: [PeerHttpGet]); its packs download through [PackDownloader] with the same resume and SHA-256 checks as a
- * server's ([download]); its areas through [area].
+ * the network: [PeerHttpGet]); T586: its areas come by their blocks ([area], [PeerTransfers]).
  *
- * T90: peers are kept across restarts ([PeerStore], `files/share/peers.json`: address, name, code and the last catalog,
+ * T90: peers are kept across restarts ([PeerStore], `files/share/peers.json`: address, name and code,
  * plus the known codes and address overrides), read once when this object is first used. A restored peer is listed at
- * once (`state` `saved`, its packs from the kept catalog) and becomes a fetcher source again only after it answers: it is
- * retried in the background (at once, then after 15 s doubling to 5 min, [RETRY_MAX_MS]), on every download or refresh,
+ * once (`state` `saved`) and becomes a fetcher source again only after it answers: it is
+ * retried in the background (at once, then after 15 s doubling to 5 min, [RETRY_MAX_MS]), on every Get or refresh,
  * and whenever discovery resolves a phone at its address or with its NSD name; a peer that does not answer stays listed
- * (`unreachable`, with `lastSeenAt`) until it is removed. A download interrupted with the peer gone resumes from its part
- * file once the peer answers again, with the code the other phone still shows.
+ * (`unreachable`, with `lastSeenAt`) until it is removed.
  *
  * T96: which code goes to which phone unasked is [PeerCodes]' (a refused code is never sent to that phone again, by any
  * path; a phone gets at most one code kept from before per session; a kept peer's code goes only to that phone), so a
@@ -58,13 +49,17 @@ object PeerSources {
         @Volatile var resolvedAt: Long? = null
         @Volatile var addedAt = System.currentTimeMillis()
         @Volatile var helloAt: Long? = null
-        @Volatile var catalogAt: Long? = null
-        @Volatile var catalogMs: Long? = null
-        @Volatile var catalog: PackCatalog? = null
+        /** T586: when it last said what it has ([refresh]); since this process started. */
+        @Volatile var listedAt: Long? = null
+
+        /** T586: its app is from before the blocks: no map areas come from it, tiles for the map do. */
+        @Volatile var older = false
+
+        /** T586: its map areas as [PeerBlocks] lists them. */
         @Volatile var areas: List<Map<String, Any?>> = emptyList()
         @Volatile var error: String? = null
         @Volatile var auto = false
-        /** T90: the last time this peer answered a request (any: hello, catalog, a tile, a piece of a file). */
+        /** T90: the last time this peer answered a request (any: hello, a tile, a piece of a block). */
         @Volatile var lastSeenAt: Long? = null
         /** T90: read from [PeerStore] and not reached since this process started (listed, but not a fetcher source yet). */
         @Volatile var restored = false
@@ -72,6 +67,9 @@ object PeerSources {
         @Volatile var nextRetryAt: Long? = null
 
         val url: String get() = SCHEME + addr
+
+        /** T586: what [PeerTransfers] knows the phone by: the same when it comes back at another address. */
+        val id: String get() = device ?: addr
 
         /**
          * T90: `connected` (answered since the app started), `saved` (restored, being tried), `unreachable` (restored, did not
@@ -88,24 +86,17 @@ object PeerSources {
         /** T96: this peer as [PeerCodes] knows a phone (its address, NSD name and device id). */
         internal val phone: PeerCodes.Phone get() = PeerCodes.Phone(addr, nsdName, device)
 
-        /** T96: when [state] last changed; the Share screen does not show a download that failed before it. */
-        @Volatile var stateAt = System.currentTimeMillis()
-
-        /** T96: sets [error] and [restored], noting [stateAt] when that changes [state]. */
         internal fun setState(error: String?, restored: Boolean = this.restored) {
-            val before = state
             this.error = error
             this.restored = restored
-            if (state != before) stateAt = System.currentTimeMillis()
         }
 
         fun json(): Map<String, Any?> = linkedMapOf(
             "addr" to addr, "url" to url, "name" to name, "device" to device, "nsdName" to nsdName, "auto" to auto,
             "state" to state, "lastSeenAt" to lastSeenAt, "retries" to retries, "nextRetryAt" to nextRetryAt, // T90
-            "discoveredAt" to discoveredAt, "resolvedAt" to resolvedAt, "addedAt" to addedAt, "helloAt" to helloAt, "catalogAt" to catalogAt, "catalogMs" to catalogMs,
-            "catalogAfterDiscoveryMs" to discoveredAt?.let { d -> catalogAt?.let { it - d } },
-            "packs" to catalog?.packs?.map { mapOf("id" to it.id, "name" to it.name, "bytes" to it.bytes, "hash" to it.hash, "bounds" to it.bounds?.toList(), "files" to it.files.size) },
-            "areas" to areas.map { it.filterKeys { k -> k in setOf("id", "name", "kind", "content", "pack", "bytes", "tiles", "state") } },
+            "discoveredAt" to discoveredAt, "resolvedAt" to resolvedAt, "addedAt" to addedAt, "helloAt" to helloAt, "listedAt" to listedAt,
+            "listedAfterDiscoveryMs" to discoveredAt?.let { d -> listedAt?.let { it - d } },
+            "older" to older, "areas" to areas.map { it + ("number" to PeerTransfers.number(id, it["id"] as String)) },
             "error" to error,
         )
     }
@@ -201,7 +192,7 @@ object PeerSources {
     }
 
     /**
-     * T90: tries restored peer [p] again after [delayMs] (hello, catalog); on failure the next try is later, up to [RETRY_MAX_MS].
+     * T90: tries restored peer [p] again after [delayMs] (hello, areas); on failure the next try is later, up to [RETRY_MAX_MS].
      * T96: the try is one of [PeerCodes]' (its code counts as tried on that phone, so discovery does not send it again).
      */
     private fun scheduleRetry(p: Peer, delayMs: Long) {
@@ -263,8 +254,8 @@ object PeerSources {
         }
     }
 
-    /** The peers the online fetcher asks: those with a catalog that answered since the app started (T96: and whose code still opens). */
-    private fun updateSources() = OnlineService.get(app).setPeers(peers.values.filter { it.catalog != null && !it.restored && it.error != CODE_CHANGED }.map { it.url })
+    /** The peers the online fetcher asks: those that answered since the app started (T96: and whose code still opens). */
+    private fun updateSources() = OnlineService.get(app).setPeers(peers.values.filter { it.listedAt != null && !it.restored && it.error != CODE_CHANGED }.map { it.url })
 
     fun all(): List<Peer> = peers.values.sortedByDescending { it.addedAt }
 
@@ -329,7 +320,7 @@ object PeerSources {
 
     /**
      * Adds (or refreshes) the phone at [addr] (`host[:port]` or a share link) as a source: hello with its name, then its
-     * catalog and areas. Throws on a wrong code or no answer (also kept as the peer's `error`; T96: a wrong code typed for
+     * areas. Throws on a wrong code or no answer (also kept as the peer's `error`; T96: a wrong code typed for
      * a known peer leaves it as it was, and its own code refused makes it `codeChanged`).
      */
     fun add(addr: String, code: String?, nsdName: String? = null, discoveredAt: Long? = null, resolvedAt: Long? = null, auto: Boolean = false): Peer {
@@ -370,7 +361,7 @@ object PeerSources {
             if (oldCode != c) retireCode(oldCode)
             updateSources()
             save()
-            Log.i(TAG, "peer ${p.name} at $reach: ${p.catalog?.packs?.size} packs, ${p.areas.size} areas")
+            Log.i(TAG, "peer ${p.name} at $reach: ${if (p.older) "an older app" else "${p.areas.size} areas"}")
             return p
         } catch (e: Exception) {
             when {
@@ -381,23 +372,26 @@ object PeerSources {
         }
     }
 
-    /** Fetches [p]'s catalog and area list again. */
+    /** Fetches [p]'s area list again. T586: an app from before the blocks says so by its answer; it stays a source of tiles for the map. */
     fun refresh(p: Peer): Peer {
-        val t0 = System.currentTimeMillis()
-        val cat = request(p.addr, p.code, "GET", "/peer/catalog", readMs = 120_000)
-        if (cat.status != 200) throw java.io.IOException("${p.addr}: catalog HTTP ${cat.status}")
-        val skipped = ArrayList<String>()
-        p.catalog = PackCatalog.parse(MiniJson.parseObject(cat.body.decodeToString()), skipped)
-        p.catalogAt = System.currentTimeMillis()
-        p.catalogMs = p.catalogAt!! - t0
-        val areas = runCatching { request(p.addr, p.code, "GET", "/peer/areas") }.getOrNull()
-        @Suppress("UNCHECKED_CAST")
-        if (areas?.status == 200) p.areas = (MiniJson.parseObject(areas.body.decodeToString())["areas"] as? List<Map<String, Any?>>).orEmpty()
+        val r = request(p.addr, p.code, "GET", "/peer/areas?blocks=${PeerBlocks.VERSION}", readMs = 120_000) // T586: it may count its blocks first
+        if (r.status != 200 && r.status != 404) throw java.io.IOException("${p.addr}: areas HTTP ${r.status}")
+        val m = if (r.status == 200) MiniJson.parseObject(r.body.decodeToString()) else emptyMap()
+        p.older = m["blocks"] == null
+        p.areas = if (p.older) emptyList() else (m["areas"] as? List<*>).orEmpty().take(MAX_AREAS).mapNotNull { a ->
+            (a as? Map<*, *>)?.takeIf { (it["id"] as? String)?.matches(TOKEN) == true }?.entries?.mapNotNull { (k, v) -> (k as? String)?.takeIf { it in ROW }?.let { it to v } }?.toMap()
+        }
+        p.areas.forEach { PeerTransfers.number(p.id, it["id"] as String) }
+        p.listedAt = System.currentTimeMillis()
         return p
     }
 
+    private val TOKEN = Regex("[0-9a-f]{16}")
+    private val ROW = setOf("id", "bytes", "blocks", "detail", "dataMs", "whole")
+    private const val MAX_AREAS = 500
+
     /**
-     * T90: [refresh] for a peer that answered since the app started; a restored one is added again (hello, catalog, a source
+     * T90: [refresh] for a peer that answered since the app started; a restored one is added again (hello, areas, a source
      * again). T96: so is one whose code changed, which [request] answers at once (`codeChanged`, nothing sent).
      */
     fun reach(p: Peer): Peer = if (p.restored || p.error == CODE_CHANGED) add(p.addr, p.code, nsdName = p.nsdName, auto = p.auto) else refresh(p)
@@ -428,7 +422,7 @@ object PeerSources {
         val reach = via[hostPort] ?: hostPort
         val kept = peers.values.firstOrNull { d.device != null && it.device == d.device }
             ?: (listOfNotNull(peers[reach]) + peers.values.filter { it.nsdName == d.name }).firstOrNull { d.device == null || it.device == null || it.device == d.device }
-        if (kept != null && kept.addr == reach && kept.catalog != null && !kept.restored && kept.error == null) return // connected
+        if (kept != null && kept.addr == reach && kept.listedAt != null && !kept.restored && kept.error == null) return // connected
         val phone = PeerCodes.Phone(reach, d.name, d.device ?: kept?.device)
         val plan = codes.plan(phone, kept?.code, peers.values.filter { it !== kept }.map { it.code }.toSet())
         if (plan.isEmpty()) return
@@ -450,37 +444,11 @@ object PeerSources {
         }
     }
 
-    /** Downloads pack [id] of peer [key] (resumable, every archive checked against the peer's SHA-256). */
-    fun download(key: String, id: String, activate: Boolean = false): PackDownloader.Job {
+    /** T586: gets area [id] of peer [key] by its blocks ([PeerTransfers]); a restored peer is tried at once. */
+    fun area(key: String, id: String): PeerTransfers.Job {
         val p = find(key) ?: throw NoSuchElementException("no peer '$key'; POST /share/peers/add first")
-        // T90: a restored peer is tried at once; when it does not answer, its kept catalog plans the download, which then
-        // resumes or fails as usual. T96: a changed code fails here (`codeChanged`) instead of starting a download that cannot.
-        val c = try {
-            reach(p).catalog
-        } catch (e: ShareClient.WrongCodeException) {
-            throw e
-        } catch (e: Exception) {
-            null
-        } ?: p.catalog ?: throw IllegalStateException("no catalog from ${p.addr}")
-        return PackManager.get(app).catalogClient.downloadFrom(p.url, c, id, activate, label = "peer ${p.name ?: p.addr}")
-    }
-
-    /**
-     * Downloads area [id] of peer [key]: a pack-backed area as its pack (above), recorded as a pinned area; a corridor
-     * through [AreaDownload] (the peer is a fetcher source, so its tiles come from the peer). Returns what started.
-     */
-    fun area(key: String, id: String): Map<String, Any?> {
-        val p = find(key) ?: throw NoSuchElementException("no peer '$key'; POST /share/peers/add first")
-        val r = request(p.addr, p.code, "GET", "/peer/areas/$id")
-        if (r.status != 200) throw NoSuchElementException("${p.addr} has no area '$id' (HTTP ${r.status})")
-        val m = AreaManifest.parse(r.body.decodeToString())
-        val packItem = m.items.filterIsInstance<FileItem>().firstOrNull()
-        if (packItem != null) {
-            val job = download(key, packItem.pack)
-            Areas.put(Areas.Record(id = m.id, name = m.name, area = m.area, createdAt = System.currentTimeMillis(), pinned = true, state = "done", source = p.url, pack = packItem.pack, bytes = m.bytes, estimateBytes = m.bytes))
-            return linkedMapOf("kind" to "pack", "area" to m.id, "download" to job.json())
-        }
-        return linkedMapOf("kind" to "corridor", "area" to Areas.idOf(m.area), "manifestTiles" to m.tileCount) + AreaDownload.start(m.area, m.name)
+        if (p.restored || p.error == CODE_CHANGED) reach(p)
+        return PeerTransfers.start(p.id, id)
     }
 
     fun json(): Map<String, Any?> = linkedMapOf(
@@ -488,6 +456,7 @@ object PeerSources {
         "knownCodes" to knownCodes.size, "autoTries" to autoTries, "via" to via.toSortedMap(),
         "restoredPeers" to restoredPeers, "saves" to saves, "file" to STORE_FILE, // T90
         "codes" to codes.json(), // T96: known, fresh, refusals kept, tries sent and held back
+        "transfers" to PeerTransfers.all().map { it.json() }, // T586
     )
 }
 

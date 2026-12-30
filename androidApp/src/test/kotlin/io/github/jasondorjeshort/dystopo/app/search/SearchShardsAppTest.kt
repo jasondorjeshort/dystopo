@@ -619,9 +619,10 @@ class SearchShardsAppTest {
         val name = OnlineFetcher.VERSION_OF.getValue(AreaManifest.ROUTE_OSM)
         val r = Areas.Record("a1", "Paradise", AreaOfInterest(AreaShape.Box(-121.8, 46.7, -121.7, 46.8), 8, 14), 0, source = "https://maps.example.org", versions = mapOf(own to mapOf(name to "7"), "other" to mapOf(name to "9")))
         val route = AreaManifest.ROUTE_OSM
-        assertEquals(listOf("$own/$route@7", "$own/$route", "other/$route@9"), Areas.copiesOf(r, route, listOf("other/$route@9", "$own/$route")))
-        assertEquals(listOf("other/$route"), Areas.copiesOf(r.copy(source = null), route, listOf("other/$route")))
-        assertEquals(listOf("$own/$route"), Areas.copiesOf(r.copy(versions = emptyMap()), route, emptyList()))
+        val any = io.github.jasondorjeshort.dystopo.app.online.BothStores.any(route) // T586: then whatever else is saved there
+        assertEquals(listOf("$own/$route@7", "$own/$route", "other/$route@9") + any, Areas.copiesOf(r, route, listOf("other/$route@9", "$own/$route")))
+        assertEquals(listOf("other/$route") + any, Areas.copiesOf(r.copy(source = null), route, listOf("other/$route")))
+        assertEquals(listOf("$own/$route") + any, Areas.copiesOf(r.copy(versions = emptyMap()), route, emptyList()))
     }
 
     // ---- a query over the files ----

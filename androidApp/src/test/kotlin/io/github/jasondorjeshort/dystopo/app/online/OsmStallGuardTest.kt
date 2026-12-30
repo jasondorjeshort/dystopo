@@ -41,6 +41,6 @@ class OsmStallGuardTest {
         // A slow connect plus a stall leaves no room for a retry that could stall again.
         assertFalse(DirectSources.ofmRetries(1, DirectSources.OSM_CONNECT_MS + DirectSources.OSM_STALL_MS))
         val worstStall = 2 * DirectSources.OSM_STALL_MS + DirectSources.OSM_RETRY_DELAY_MS
-        assertTrue(worstStall <= DirectSources.OSM_GUARD_MS && DirectSources.OSM_GUARD_MS < 10_000, "MapLibre's client times out at 10 s")
+        assertTrue(worstStall <= DirectSources.OSM_GUARD_MS && DirectSources.OSM_GUARD_MS < 10_000, "a stalled tile is answered within 10 s")
     }
 }

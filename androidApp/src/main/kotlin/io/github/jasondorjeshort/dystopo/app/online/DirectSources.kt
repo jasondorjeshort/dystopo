@@ -850,8 +850,8 @@ class DirectSources(private val context: android.content.Context, private val ca
     @Volatile var onSourcesAnswered: (() -> Unit)? = null
 
     private fun renderAndRecord(t: TileId, wanted: (() -> Boolean)? = null): ByteArray {
-        // Renders take their own permits, so OpenFreeMap tiles never queue behind them (MapLibre gives up on a
-        // tile after its timeout, and the map then never counts as loaded).
+        // Renders take their own permits, so OpenFreeMap tiles never queue behind them (the map does not
+        // count as loaded before it has them).
         val coarse = t.z < COARSER_OVERVIEW_BELOW
         DirectTrace.mark("dem? ${t.z}/${t.x}/${t.y}")
         var started = 0L
@@ -1206,7 +1206,7 @@ class DirectSources(private val context: android.content.Context, private val ca
     /**
      * T123: an OpenFreeMap request (a tile or the TileJSON) with a stall guard: no connection within
      * [OSM_CONNECT_MS] or no byte for [OSM_STALL_MS] fails the attempt, and a second attempt is made only while it can
-     * still end within [OSM_GUARD_MS] ([ofmRetries]), below MapLibre's own 10 s timeout. It waited 30 s an attempt
+     * still end within [OSM_GUARD_MS] ([ofmRetries]). It waited 30 s an attempt
      * with two attempts before, holding the loopback request and the map's idle state for a minute
      * (finding 2026-10-16-cold-view-gap). Stalls are counted in `osmStalls` (`GET /firstrun/direct`).
      *
@@ -1626,14 +1626,20 @@ class DirectSources(private val context: android.content.Context, private val ca
          */
         fun decodedCapBytes(maxHeap: Long): Long = minOf(DECODED_CAP_BYTES, maxHeap / 8)
 
-        /** How long a map request waits for a tile being rendered before it is told to come back (OnlineTiles.answerWithinMs). */
+        /**
+         * How long a map request waits for a tile being rendered before it is told to come back (OnlineTiles.answerWithinMs).
+         *
+         * This, [CONTOUR_WAIT_MS] and [OSM_GUARD_MS] were chosen to end before the 10 s after which MapLibre's own client gave a
+         * request up. Since T586 it waits much longer ([io.github.jasondorjeshort.dystopo.app.MapHttp]), so the 10 s bind them no more. They are
+         * kept: an answer "not yet" frees the worker and starts the app's own recovery (the reload once the renders are done, the
+         * stall recovery of map tiles), where a longer wait would keep the map from coming to rest. What a longer one gains is not measured.
+         */
         const val ANSWER_WITHIN_MS = 9_000L
 
         /**
          * T85: how long a contour tile waits for its DEM tiles before it answers "not yet" (503). Shorter than
-         * [ANSWER_WITHIN_MS]: the tracing and the queue for a generation slot come on top, and a request MapLibre
-         * times out (10 s, OkHttp's read timeout in MapLibre's client) is never asked for again. T88: 7 s and 9 s,
-         * from 6 s and 8 s. A 503 costs a style reload once the renders are done, which blanks the map for 2 to 5 s
+         * [ANSWER_WITHIN_MS]: the tracing and the queue for a generation slot come on top, and the whole was to stay
+         * under the 10 s that MapLibre's client waited then. T88: 7 s and 9 s, from 6 s and 8 s. A 503 costs a style reload once the renders are done, which blanks the map for 2 to 5 s
          * on the emulator (MapLibre did not ask for a 503 tile again by itself in any T88 trace), while a cold
          * view's renders end 5 to 9 s after the request; with requests no longer queued behind the server's fixed
          * pools ([io.github.jasondorjeshort.dystopo.app.LocalServer] wait pool) the wait starts when the request
@@ -1651,7 +1657,7 @@ class DirectSources(private val context: android.content.Context, private val ca
         /**
          * T123: OpenFreeMap's stall guard ([ofmGet]): an attempt fails with no connection in [OSM_CONNECT_MS] or no byte
          * for [OSM_STALL_MS]; a second attempt, [OSM_RETRY_DELAY_MS] later, only when its stall would still end within
-         * [OSM_GUARD_MS] of the first (MapLibre's client gives up at 10 s). A host that accepts and never answers, or a
+         * [OSM_GUARD_MS] of the first (for the 9 s see [ANSWER_WITHIN_MS]). A host that accepts and never answers, or a
          * dropped connection, gives up after about 8.5 s; a tile answers in well under a second when the link is alive.
          */
         const val OSM_STALL_MS = 4_000L
@@ -2086,7 +2092,7 @@ class StallBreaker {
  * 429, or a 503 with `Retry-After`, holds the source until the time it names ([holdUntil]; [DEFAULT_RETRY_AFTER_MS]
  * without one, at most [MAX_RETRY_AFTER_MS]): before then a download waits ([call]; a hold longer than
  * [MAX_DOWNLOAD_WAIT_MS] fails its tile at once, and the download's own stall and resume rules take over) and a view is
- * answered 429 at once without a request (its stall guard, under the map's 10 s, would not outlast a hold). Counters for
+ * answered 429 at once without a request (its stall guard, [OSM_GUARD_MS], would not outlast a hold). Counters for
  * `GET /online` › `direct.publicVector`. Pure, tested (`OfmLimiterTest`).
  */
 class OfmLimiter(

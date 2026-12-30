@@ -85,6 +85,7 @@ class DystopoApp : Application(), androidx.work.Configuration.Provider {
         launch.run(Launch.MAPLIBRE) {
             StartupTrace.mark("MapLibre.getInstance")
             MapLibre.getInstance(this)
+            MapHttp.install() // T586: a tile this phone is slow to make is waited for
             MapLibre.setConnected(true) // T38: every tile comes from our loopback server; MapLibre's own offline check would stop even those
         }
         launch.run(Launch.SETTINGS) {

@@ -30,6 +30,9 @@ import java.io.File
  * - T229 `POST /debug/tracking/delay?ms=0..120000`: holds the tracker's construction ([Tracking.start]) that long in the
  *   next launch, once (a file, so a force-stop keeps it; `ms=0` forgets it), so the window before `GET /tracks` reads
  *   `ready: true` can be seen: the chips drawn without the tracker, "Starting" on the Record chip. Answers `pendingDelayMs`.
+ * - T586 `POST /debug/map/hold?ms=0..60000[&count=1..100][&kind=contours|dem|osm|shade][&z=]`: the next `count` answers to the map's requests of
+ *   that kind each wait `ms` in the server's worker, as on a phone too busy to answer; `ms=0` forgets it. `GET` the same: `left`,
+ *   `held`, `ended` (waited their whole time), `paths`.
  * - T242 `GET /debug/cache[?gc=1]`: the two tile caches' indexes ([io.github.jasondorjeshort.dystopo.app.online.TileCache.json]
  *   and its `index`: `state` indexing or ready, `partial`, `entries`, `bytes`, `walked`, `walkMs`, `heapBytes` (the index's
  *   heap, estimated from its arrays) and `heapBytesPerEntry`), the Java heap in use (`gc=1` collects first), and the last
@@ -98,6 +101,14 @@ object DebugRoutes {
                 io.github.jasondorjeshort.dystopo.app.tracking.Tracking.delayNextStart(app, ms)
                 Response.json(mapOf("pendingDelayMs" to io.github.jasondorjeshort.dystopo.app.tracking.Tracking.pendingDelayMs(app)))
             }
+            "POST" to "/debug/map/hold" -> { // T586
+                val ms = r.query["ms"]?.toLongOrNull()?.takeIf { it in 0..60_000 } ?: return Response.json(mapOf("error" to "ms must be 0..60000"), 400)
+                val count = (r.query["count"] ?: "1").toIntOrNull()?.takeIf { it in 1..100 } ?: return Response.json(mapOf("error" to "count must be 1..100"), 400)
+                val kind = (r.query["kind"] ?: "contours").takeIf { it in setOf("dem", "osm", "contours", "shade") } ?: return Response.json(mapOf("error" to "kind must be dem, osm, contours or shade"), 400)
+                io.github.jasondorjeshort.dystopo.app.MapHttp.hold = if (ms == 0L) null else io.github.jasondorjeshort.dystopo.app.MapHttp.Hold(kind, ms, count, r.query["z"]?.toIntOrNull())
+                Response.json(mapOf("hold" to io.github.jasondorjeshort.dystopo.app.MapHttp.hold?.json()))
+            }
+            "GET" to "/debug/map/hold" -> Response.json(mapOf("hold" to io.github.jasondorjeshort.dystopo.app.MapHttp.hold?.json()))
             "GET" to "/debug/cache" -> Response.json(cacheJson(app, gc = r.query["gc"] == "1")) // T242
             "POST" to "/debug/cache/fill" -> { // T242
                 val clear = r.query["clear"] == "1"

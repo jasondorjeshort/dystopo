@@ -3,9 +3,10 @@ package io.github.jasondorjeshort.dystopo.areas
 /**
  * T563 (ADR 0089 item 6): what the phone knows of the source for one block. [dataset] is the current source's; [version] what
  * it announces. [rank] is the rank its tiles would have where that is known: the public host's is always
- * [BlockPick.RANK_PUBLIC]; a server's is null until it lists its blocks, and then [listed] is set.
+ * [BlockPick.RANK_PUBLIC]; a server's is null until it lists its blocks, and then [listed] is set. [nearby] (T586): a phone nearby, the
+ * only source there is. It is asked for what is missing; nothing tells how old what it has is, so it is never newer than what is here.
  */
-data class SourceOffer(val dataset: String, val version: BlockVersion = BlockVersion(), val rank: Int? = null, val listed: Boolean = false)
+data class SourceOffer(val dataset: String, val version: BlockVersion = BlockVersion(), val rank: Int? = null, val listed: Boolean = false, val nearby: Boolean = false)
 
 /**
  * T563: "worse at version V": the block [dataset] gave at [version] was refused at [atMs], so it is not asked again before V
@@ -180,18 +181,24 @@ class BlockPlan(
         return when {
             !wins(key, coming, held, to) -> BlockState.MET
             gives != null && gives > pick.rank -> BlockState.BETTER
-            !since && !isProtected(key, pick) && newer(offer, pick, key) -> BlockState.STALE
+            !since && !offer.nearby && !isProtected(key, pick) && newer(offer, pick, key) -> BlockState.STALE
             else -> BlockState.MET
         }
     }
 
     /**
      * Whether [arrived] takes the place of [rivals]: the pick's steps, all of them, against other datasets; against older copies of
-     * its own only what the tiles are worth ([BlockPick.compareWorth]), and of two worth the same the one that arrived.
+     * its own only what the tiles are worth ([BlockPick.compareWorth]), and of two worth the same the one that arrived. T586: what another phone
+     * sends is no newer for arriving now, so against its own dataset too it is all the steps, the dates among them.
      */
     private fun wins(key: BlockKey, arrived: BlockCopy, rivals: List<BlockCopy>, depth: Int?): Boolean = rivals.all {
-        if (it.dataset == arrived.dataset) BlockPick.compareWorth(arrived, counted(key, it, depth), depth) >= 0 else (BlockPick.compare(arrived, it, depth)?.second ?: 0) > 0
+        if (it.dataset == arrived.dataset && arrived.origin != BlockOrigin.PEER) BlockPick.compareWorth(arrived, counted(key, it, depth), depth) >= 0
+        else beats(arrived, if (it.dataset == arrived.dataset) counted(key, it, depth) else it, depth)
     }
+
+    /** By the pick's steps; the last, by the names, says something only between two datasets: within one it would write the same again. */
+    private fun beats(a: BlockCopy, b: BlockCopy, depth: Int?): Boolean =
+        BlockPick.compare(a, b, depth)?.let { (step, by) -> by > 0 && (step != PickStep.KEY || a.dataset != b.dataset) } == true
 
     /**
      * [copy] of the source's as far as it counts against a newer one of its own dataset: by the levels wanted, [depth]. Deeper ones that
@@ -257,6 +264,10 @@ class BlockPlan(
      * user agreed to lose, as those [givenUp] are: they do not compete and go once this is written.
      *
      * T573a: complete enough is what is [asked]; what it has beyond that is kept as far as it is [wanted].
+     *
+     * T586: of two that other phones sent of one dataset only the better is kept, whichever area each came for: no source here brings either anew, so
+     * protection would keep both. What goes in any commit is never deeper than what takes its place, and an area reads every saved copy of its
+     * ground, so no area loses a tile by it.
      */
     fun commit(key: BlockKey, arrived: BlockCopy, replacing: Set<String> = emptySet()): CommitAct {
         if (wanted == null) return CommitAct.Wait
@@ -269,12 +280,14 @@ class BlockPlan(
         val kept = clock.of(if (file || had == null || depth == null) arrived else arrived.copy(depth = minOf(had, depth)))
         val (replaced, rivals) = all.map(clock::of).partition { it.id in replacing || goes(it, arrived.dataset) }
         val wins = wins(key, kept, rivals, depth)
+        val (worse, better) = rivals.filter { kept.origin == BlockOrigin.PEER && it.origin == BlockOrigin.PEER && it.dataset == kept.dataset }.partition { beats(kept, it, depth) }
+        if (better.isNotEmpty()) return CommitAct.Worse(null)
         if (!wins && !file && !isProtected(key, kept)) {
             return CommitAct.Worse(offer(key)?.takeIf { it.dataset == arrived.dataset }?.let { WorseNote(it.dataset, it.version, nowMs) })
         }
         val lost = if (wins && depth != null && (kept.completeTo(depth) || !file)) rivals.filterNot { isProtected(key, it) } else emptyList()
         // No block can be deleted from a mounted pack, and a file written over under its own name is not deleted after.
-        return CommitAct.Commit(if (file) null else kept.depth, (replaced + lost).filter { it.origin != BlockOrigin.PACK && it.id != arrived.id })
+        return CommitAct.Commit(if (file) null else kept.depth, (replaced + (lost + worse).distinct()).filter { it.origin != BlockOrigin.PACK && it.id != arrived.id })
     }
 
     /**

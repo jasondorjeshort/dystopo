@@ -33,6 +33,7 @@ Every task is done only when: (1) `./gradlew check` passes (existing tests plus 
 **Interacts with:** T584; T572a (`PeerServe.kt`); T589.
 **Done when:** the two-phone step passes blocks and the receiving phone draws, routes and searches them; a cut transfer resumes; an older app's ask gets the sentence and no crash; `check` green.
 **Checks:** `{"checks":[{"name":"peer-tests","run":["{wt}/gradlew.bat",":androidApp:testDebugUnitTest","--tests","*PeerSource*","--tests","*PeerBlocks*","--no-daemon"],"exit":0,"timeout":2400}]}`
+**Status:** merged 2026-12-29 (6c234d533), judge MERGE WITH NOTES. Follow-ups: the first contour tiles after a cold start offline can take over 10 s, probably because tiles of a view already left keep all three workers (finding `2026-12-29-no-tile-was-answered-for-11-s-after-a-cold-start-offline.md`); on 0.1.60 and 0.1.61 the sentence to update has a Get button that answers "HTTP 404"; an older app's phone once said "1 wrong code refused", the sender not proven; a faint step in the shading on a z13 tile border in the four `b-own-*` frames, perhaps the finding of 2026-12-26; the late-tile step was never shown red on a device; no test joins T587's areas made of files with a transfer to another phone.
 
 ### T620. Routes and search do not wait for a whole unfinished area [a bug, found in T618, 2026-12-29; before the last alpha]
 
@@ -42,6 +43,7 @@ Every task is done only when: (1) `./gradlew check` passes (existing tests plus 
 **Interacts with:** T618 (`AreaTiles.finished()`, the store of the step); T573b (what "whole" means stays as it is); T587 (every map pack becomes an area).
 **Done when:** in that store a route inside the area is planned, and a place in it found, with under 1 s spent in `WholeBlocks`, on a first ask after a start and while tiles land; the squares found are the same as before the change (a unit test compares both ways over random changes); no view over a saved area says that it has map tiles only while that is not known; step `whole-blocks` checks the first two; the idea named above is deleted if this was its cause, else it says what was ruled out.
 **Checks:** none beyond `check` and the step.
+**Status:** merged 2026-12-29 (5eb420697), judge MERGE WITH NOTES. Follow-ups: the idea `2026-12-28-search-denies-a-saved-area-when-zoomed-out.md` stays, its cause not proven; `list-opens` has little room under its 15 s limit (finding `2026-12-29-the-download-percent-stood-still-for-24-s.md`); `unfinished` was red on `main`'s APK and in two runs of the branch, green in the last; `tools/areas-scenario.ps1` run from a worktree has no road graph unless the Rainier pack and its side files are copied into that worktree's `out/`; the step's frames are taken before the map is drawn.
 
 ### T583b. A refresh fetches only what changed
 **Goal:** a refresh asks T581's listing, fetches the tiles that differ and rewrites the block; "unknown" refreshes the whole block when the version is newer. Savings only: with T581 the first to be dropped if the wave runs long.
