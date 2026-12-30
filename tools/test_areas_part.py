@@ -1318,6 +1318,27 @@ class Joined(unittest.TestCase):  # T578e
             self.assertEqual(len(got), 1, got)
             self.assertIn(says, got[0])
 
+    def test_a_drive_is_read_to_its_end(self):
+        """`long_drive` itself, on a phone that is played: the drive asked, planned, and at rest."""
+        plans, calls, built = [{"cost": None}, {"asked": 2, "rule": 4}, {"cost": 5.0}], [], iter([3])
+        cards = iter([{"ui": {"phase": "planning", "says": {"heading": "Route: planning", "line": "Planning the route..."}}}])
+        room = {"collections": 5, "refusedBytes": None}
+
+        def ask(path, method="GET", timeout=0):
+            if path == "/route/status":
+                return {"pieces": {"built": next(built, 7), "fetched": 1, "ask": None}, "planSteps": plans, "areaRouting": {"areas": [{"area": "a", "status": "ready"}, {"area": "b", "status": "ready"}]},
+                        "longRoutes": {"last": {"how": "joined", "routeMs": 1200, "room": room, "hope": {"ms": 9}, "join": {"straight": False, "handovers": []}}}}
+            if path == "/route?wait=0":
+                return next(cards, {"ui": {"phase": "route", "says": {"heading": None, "line": None}}, "route": {"distanceM": 1000600.0}})
+            calls.append((path, method))
+        ctx = type("C", (), {"ask": staticmethod(ask), "dev": type("D", (), {"call": staticmethod(lambda *a: calls.append(a[:2]))})()})()
+        x = part.long_drive(ctx, *part.JOINED_DRIVE, limit=20, quiet_s=0)
+        self.assertEqual(calls[0], ("/route/clear", "POST"))
+        self.assertEqual(calls[1:], [("/route?from=48.6,-113.889&to=46.75,-121.812&mode=drive&wait=120000", "POST")])
+        self.assertLess(x.pop("s"), 20)
+        self.assertEqual(x, {"distanceM": 1000600.0, "timedOut": False, "end": [None, None], "says": [["Route: planning", "Planning the route..."], [None, None]], "plans": plans, "how": "joined",
+                             "hope": {"ms": 9}, "routeMs": 1200, "room": room, "straight": False, "handovers": [], "built": 4, "areas": ["ready"]})
+
     def test_how_near_the_heap_s_end_a_drive_came(self):
         self.assertEqual(part.joined_heap({"room": {"questions": 900, "collections": 5, "freeBytes": 1, "refusedBytes": None}}), {"collections": 5, "limit": 32, "refusedBytes": None})
         self.assertEqual(part.joined_heap({"room": None}), {"collections": None, "limit": 32, "refusedBytes": None})

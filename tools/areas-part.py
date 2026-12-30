@@ -6322,6 +6322,11 @@ def joined_ground(ctx, fetch=fetched):
     return "; ".join(ground_problems(ctx.server, ["D", "W"], fetch) or between_problems(ctx.server, fetch)) or None
 
 
+def areas_routing(status):
+    """{area id: how its routes are}, of the app's `GET /route/status`."""
+    return {x.get("area"): x.get("status") for x in (status.get("areaRouting") or {}).get("areas") or []}
+
+
 def long_drive(ctx, a, b, limit=600, quiet_s=8):
     """The drive asked, and the card read until neither it nor a build has been at work for [quiet_s]."""
     def status():
@@ -6353,7 +6358,7 @@ def long_drive(ctx, a, b, limit=600, quiet_s=8):
     now = status()
     join = (now.get("longRoutes") or {}).get("last") or {}
     return {"distanceM": route.get("distanceM"), "s": round((rest or time.time()) - t0, 1), "timedOut": not over, "end": end, "says": says, "plans": now.get("planSteps") or [],
-            "how": join.get("how"), "hope": join.get("hope"), "routeMs": join.get("routeMs"), "room": join.get("room"), "straight": (join.get("join") or {}).get("straight"), "handovers": (join.get("join") or {}).get("handovers"), "built": made(now["pieces"]) - was, "areas": sorted(set(areas().values()), key=str)}
+            "how": join.get("how"), "hope": join.get("hope"), "routeMs": join.get("routeMs"), "room": join.get("room"), "straight": (join.get("join") or {}).get("straight"), "handovers": (join.get("join") or {}).get("handovers"), "built": made(now["pieces"]) - was, "areas": sorted(set(areas_routing(now).values()), key=str)}
 
 
 def joined_heap(x):
@@ -6421,18 +6426,11 @@ def joined_ready(ctx, *names):
     area = ctx.ask(f"/areas/download?parts=before&state=partial&ring={ring}&minZoom={ROADS_Z}&maxZoom={ROADS_Z}&name=T578e%20roads", "POST", 120)["id"]
     ctx.ask(f"/areas/{area}/retry", "POST", 120)
     roads = ctx.whole(area, "the major roads", 300)
-
-    def status():
-        return ctx.ask("/route/status")
-
-    def areas():
-        return {x.get("area"): x.get("status") for x in (status().get("areaRouting") or {}).get("areas") or []}
-
     ctx.ask("/route/areas/reset?files=1", "POST", 60)  # a piece of an earlier step would answer too
-    ctx.until("the graph of the major roads", lambda: (status().get("roads") or {}).get("state") == "held", 600, 1.0)
+    ctx.until("the graph of the major roads", lambda: (ctx.ask("/route/status").get("roads") or {}).get("state") == "held", 600, 1.0)
     for i in ids.values():
         ctx.ask(f"/areas/fixture/graph-stale?id={i}&holdMs=0&ask=1", "POST")
-    ctx.until("the routes of both circles", lambda: all(areas().get(i) == "ready" for i in ids.values()), 900, 1.0)
+    ctx.until("the routes of both circles", lambda: all(areas_routing(ctx.ask("/route/status")).get(i) == "ready" for i in ids.values()), 900, 1.0)
     ctx.ask("/settings?server=", "POST")  # the direct sources are off: the phone alone
     return ids, roads.get("planned")
 
