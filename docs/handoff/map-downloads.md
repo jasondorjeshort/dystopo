@@ -17,15 +17,15 @@ Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task
 ## Next
 
 1. T587b (a search compared before and after the conversion): being built on `task/T587b` with its own device run; a judge by reading, the merge. `JAVA_HOME` on this PC is `C:\Program Files\Java\jdk-21`.
-2. T589: the owner's answer to the two questions below goes to its implementer.
-3. T589 is being built on `task/T589`, cut from T587, which is merged now (code and CI only so far); T590, T591 in series, T578e if there is room (T583b and T578e may be dropped if late). One emulator run at a time.
+2. T589 (`task/T589`) is built and not yet run on a device: its implementer takes out "Download from a link", mends the scripts that call removed routes and runs its steps; then a verifier with the `upgrade` part, frames to the owner, the merge.
+3. T590, T591 in series, T578e if there is room (it may be dropped if late). T590 keeps what the server's catalogue needs.
 4. The closing sweep, whole, and v0.1.62-alpha. It adds: the update from v0.1.60, a graph rebuild on a device, a two-phone run, nav-landscape, summit-log, the checks in the board's Later that were made weaker, and `edit-shape` (T619's last fixes ran on the implementer's emulator only). `pieces-plan` was red in both whole `areas` runs (an idea of 2026-12-28); `startup` can be red by `tiles` alone.
 5. At the close: the update from the base (Hatchery `main` 8ff857e held both carry-backs) and T595's follow-ups carried back. T608 (another session's) stays off `main` until v0.1.62-alpha.
 6. Wave 63: the bugs (the ideas of 2026-12-26 to 2026-12-29, the route card's two gaps), the owner's two choices below, T604 and T623 (both in `SkyGround.kt`). Triage (the scan): predictions are due since 2026-12-01 (`docs/ideas/2026-12-11-adr-predictions-due-checklist.md`).
 
 ## For the owner
 
-- **Asked on 2026-12-29, for T589; both flows stay until they answer:** (1) "Download from a link" (paste the address of a map file): goes with the old downloader (recommended; the browser and Import do the same), or stays, rebuilt as a small fetch. (2) The ready-made maps of the user's own server ("From server", "Choose from server"): go, areas come from that server through the editor (recommended), or stay, and most of T589 waits.
+- Answered on 2026-12-29: "Download from a link" goes; the server's ready-made maps stay until named, shareable areas replace them. That is for wave 63, a proposal first: `docs/ideas/2026-12-29-an-area-can-be-shared-by-name-from-a-server-or-a-person.md`.
 - Chosen on 2026-12-29, for wave 63: a changed shape fetches only the new ground (`docs/ideas/2026-12-29-an-edit-of-the-shape-renews-map-tiles-old-by-age.md`), and an area shows its map data's date (`docs/ideas/2026-12-29-an-area-can-show-how-old-its-map-data-is.md`).
 - To send when they like: the letter to the map host (`docs/operator/2026-12-22-send-the-letter-to-the-map-host.md`, about 3 minutes); no bulk read of its planet file until it answers.
 - Issue #39 stays open until a long route build has run on their phone. `stash@{0}` is theirs to drop. The branches `task/T412` and `task/T402` stay unmerged on purpose.
