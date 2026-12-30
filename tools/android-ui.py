@@ -95,7 +95,8 @@ Parts:
                found by its name to the end; this build over it with 80 MB left on the phone (`packs-full`), killed five times (`packs-killed`), started
                again until the files are gone (`packs-gone`): every tile of every file is in the block store with its content, the truncated
                file is there and its row says so, the route is the same, and no routing piece or search shard was built again. T587b: the search box answers the same
-               names, kinds, distances and order, from two places, before, with the files unpacked and with them gone.
+               names, kinds, distances and order, from two places, before, with the maps unpacked and every file still there, with the files gone, and once more
+               with an index that the app built from the areas alone. The map "off" lies inside the ground of "rainier": no row can come from it alone.
   update       (T83) the in-app update by taps: --prev-apk (the published release) with the pack, a track and metric
                units, pointed at a mock releases API from its first start (update-api.txt in the app's external files
                dir; the mock on 127.0.0.1:--mock-port is 10.0.2.2 to the emulator; T99), whose own start-up check
@@ -4617,6 +4618,7 @@ PACK_LEAST = 48 << 20  # the least that may be free while the app works on such 
 PACK_ASKS = 100  # tiles the map may ask for itself after the upgrade that it did not ask for before; a map file brought anew is thousands
 PACK_TILE = re.compile(r"/[\w@.-]+/\d+/\d+/\d+(\.\w+)?")
 # T587b: the ground of each map file, as z11 columns or tiles of the sweep's map of Rainier: no two files are the same, and none but the switched-off one lies over another's ground.
+# "off" lies wholly inside the ground of "rainier", with its tiles: no search row can come from it alone, so none proves that its places are there.
 PACK_GROUND = {"rainier-outdoors.pmtiles": lambda x, y: x == 331, "paths-outdoors.pmtiles": lambda x, y: x == 330, "older-osm.pmtiles": lambda x, y: x in (332, 333),
                "off-outdoors.pmtiles": lambda x, y: (x, y) == (331, 720)}
 # {what is typed: the map that alone has it, None: several or none}. The last names nothing.
@@ -5043,6 +5045,25 @@ def upgraded_packs(dev, args, new_apk, names):
         at = f"{data}/no_backup/files-pause"
         su(dev, f"echo {step} > {at} && chown $(stat -c %u:%g {data}/files) {at} && chcon $(stat -c %C {data}/files) {at} && chmod 600 {at}" if step else f"rm -f {at}")
 
+    def accounts():
+        """{map file: (its first account's time, its second's)} by the notes; None: not made."""
+        return {x["copy"].rsplit("/", 1)[-1]: tuple(x[k] and x[k]["at"] for k in ("first", "second")) for n in notes() for x in n["archives"]}
+
+    def held(names, look):
+        """T587b: [look] with the work waiting at the delete, so with each of [names] unpacked and still on the phone, before and after it; (its answer, what was wrong, what was there)."""
+        dev.shell("am", "force-stop", PACKAGE)
+        pause_at("delete")
+        told = accounts()
+        had, t0 = on_phone(), phone_time()
+        out = look()
+        dev.shell("am", "force-stop", PACKAGE)
+        now, t1 = on_phone(), phone_time()
+        pause_at(None)
+        return out, held_problems(names, told, had, now), {"from": t0, "to": t1, "files": sorted(had), "filesAfter": sorted(now), "firstAccounts": {n: told[n][0] for n in names if n in told}}
+
+    def phone_time():
+        return int(dev.shell("date", "+%s").strip()) * 1000
+
     def killed_at(step, there):
         """Starts the app with the work waiting at [step], kills it there, and gives what went wrong; [there]: what is so by then."""
         here = on_phone()
@@ -5214,11 +5235,20 @@ def upgraded_packs(dev, args, new_apk, names):
                 "png": png, **({"stops": True} if lost else {}), **({"error": "; ".join(bad)} if bad else {})}
 
     def killed():
-        """Killed at growing times, then left alone until every file has its first account; no file goes in the start that unpacked it."""
+        """The searches and the lines while the maps are unpacked and every file is still on the phone. Then killed at growing times, and left alone until every file has its
+        first account; no file goes in the start that unpacked it. The large elevation file, for which there was no room before, has its own look at the lines, unpacked and there."""
         if st.get("skip"):
             return skipped()
+        dem = "rainier-dem.pmtiles"
+        # One thread does the work, area by area, so with the delete held the large file cannot be unpacked beside the others: two looks.
+        ((now, lined), (found, found_png)), bad, stored = held(list(PACK_GROUND), lambda: (lines("upgrade-packs-lines-stored"), searches("upgrade-packs-search-stored")))
+        if set(st["listed"]) - set(stored["filesAfter"]):
+            bad.append(f"files went while the delete was held: {sorted(set(st['listed']) - set(stored['filesAfter']))}")
+        bad += lines_problems(st["lines"], now) + search_problems(st["found"], found) + search_unfound(found)
         seen = []
         for s in PACK_KILLS:
+            if (accounts().get(dem) or (None,))[0]:
+                pause_at("delete")  # it stays for its look
             open_map(dev, *PARADISE, 13, cold=True)
             time.sleep(s)
             dev.shell("am", "force-stop", PACKAGE)
@@ -5228,15 +5258,39 @@ def upgraded_packs(dev, args, new_apk, names):
             if set(st["listed"]) - set(here) - gone:
                 return {**fail(f"killed after {s} s: {sorted(set(st['listed']) - set(here) - gone)} went before its second account"), "stops": True}
             aimed()
+        if (accounts().get(dem) or (None,))[0]:
+            pause_at("delete")
         open_map(dev, *PARADISE, 13, cold=True)
         want = len(st["made"]) + 1
         ends = lambda: (lambda l: len(l) >= want and all(x["first"] or x["stays"] == "damaged" for x in l))([x for n in notes() for x in n["archives"]])
         seconds = until("the first accounts", ends)
         r = map_settled(dev, "upgrade-packs-stored")
-        now, lined = lines("upgrade-packs-lines-stored")
-        found, found_png = searches("upgrade-packs-search-stored")
-        bad = lines_problems(st["lines"], now) + search_problems(st["found"], found) + search_unfound(found)
-        return {"ok": r["ok"] and not bad, "searches": found, **({"error": "; ".join(bad)} if bad else {}), "kills": seen, "seconds": seconds, "contourShare": contour_figures(st, r, now), "png": [r.get("png"), lined, found_png]}
+        (dem_lines, dem_png), wrong, dem_held = held([dem], lambda: lines("upgrade-packs-lines-stored-dem"))
+        bad += wrong + lines_problems(st["lines"], dem_lines)
+        return {"ok": r["ok"] and not bad, "searches": found, "held": stored, "heldDem": {**dem_held, "contourShare": dem_lines}, **({"error": "; ".join(bad)} if bad else {}), "kills": seen, "seconds": seconds, "contourShare": contour_figures(st, r, now), "png": [r.get("png"), lined, found_png, dem_png]}
+
+    def indexes():
+        """{search index file: (bytes, its time, its hash)}, wherever the app keeps one: the shards, and the files of a map or an area that older builds made."""
+        found = su(dev, f"cd {data} && find files no_backup cache {outside} -name \"*-search.idx\" -type f 2>/dev/null").split()
+        return {f: (*map(int, su(dev, f"cd {data} && stat -c %s:%Y {f}").strip().split(":")), su(dev, f"cd {data} && sha256sum {f}").split()[0]) for f in found}
+
+    def built_anew():
+        """T587b: the searches once more after the app has built its index from the areas' blocks alone. All others were answered from the one that the older build had made of the
+        map files. Taken away as root while the app is stopped, as the release build has no route for it; an index that is not there is built at the next use of the box."""
+        dev.shell("am", "force-stop", PACKAGE)
+        had, files = indexes(), on_phone()
+        su(dev, f"cd {data}/files/search/shards && rm -f *-search.idx *.sum blocks.sizes")
+        for f in had:
+            su(dev, f"cd {data} && rm -f {f}")
+        left, t0 = indexes(), phone_time() // 1000
+        log()
+        dev.adb("logcat", "-c", "-b", "main", check_ok=False)  # so that no line of an earlier building is taken for this one's
+        time.sleep(2)
+        out, png = searches("upgrade-packs-search-anew")
+        has = indexes()
+        told = [l.strip() for l in dev.shell("logcat", "-d", "-v", "threadtime", "-s", "DystopoSearch:I", timeout=60, check_ok=False).splitlines() if "built the search shard" in l]
+        bad = anew_problems(files, cut, had, left, t0, has, told) + [f"with the index built anew: {p}" for p in search_problems(st["found"], out) + search_unfound(out)]
+        return {"searches": out, "filesOnPhone": sorted(files), "removed": had, "removedAt": t0, "built": has, "log": told}, bad, png
 
     def gone():
         """The starts after it, one killed before the second account and one before a delete: the files go but the truncated one, every tile is in the store,
@@ -5244,6 +5298,7 @@ def upgraded_packs(dev, args, new_apk, names):
         if st.get("skip"):
             return skipped()
         dev.shell("am", "force-stop", PACKAGE)
+        pause_at(None)
         aimed()
         bad = list(st.get("aimed", ["no start was killed at a second account and at a delete"]))
         done = lambda: all(x["gone"] or x["stays"] == "damaged" for n in notes() for x in n["archives"])
@@ -5258,6 +5313,8 @@ def upgraded_packs(dev, args, new_apk, names):
         texts, png = rows("upgrade-packs-list-after")
         now, _ = all_built(timeout=600)
         again = sorted(st["built"] - now) + (sorted(now - st["built"]) if st["steady"] else [])
+        anew, wrong, anew_png = built_anew()
+        bad += wrong
         off = su(dev, f"cat {inside}/off /data/media/0/Android/data/{PACKAGE}/files/packs/off 2>/dev/null").split()
         wants = json.loads(su(dev, f"cat {data}/files/areas/wants.json"))["wants"]
         dev.shell("am", "force-stop", PACKAGE)
@@ -5290,8 +5347,8 @@ def upgraded_packs(dev, args, new_apk, names):
         bad += lines_problems(st["lines"], beside)
         unlooked = packs_unlooked(notes(), cut, st["steady"], asked)
         return {"ok": False if bad else None if unlooked else True, **({"skipped": "in part: " + "; ".join(unlooked)} if unlooked else {}),
-                "searches": found, "contourShare": contour_figures(st, r, beside), "maps": table, "builtAnew": again, "tiles": sum(len(t) for t in st["made"].values()), "files": here, "route": line,
-                "asked": None if asked is None else {"all": len(asked), "tiles": sum(bool(PACK_TILE.fullmatch(p)) for _, p in asked), "newTiles": sorted({p for _, p in asked if PACK_TILE.fullmatch(p)} - {p for _, p in st["asked"]}), "others": sorted({f"{m} {p}" for m, p in asked if not PACK_TILE.fullmatch(p)})}, "rows": sheet_rows(texts)[:40], "png": [r.get("png"), png, lined, found_png], **({"error": "; ".join(bad)} if bad else {})}
+                "searches": found, "searchesAnew": anew, "contourShare": contour_figures(st, r, beside), "maps": table, "builtAnew": again, "tiles": sum(len(t) for t in st["made"].values()), "files": here, "route": line,
+                "asked": None if asked is None else {"all": len(asked), "tiles": sum(bool(PACK_TILE.fullmatch(p)) for _, p in asked), "newTiles": sorted({p for _, p in asked if PACK_TILE.fullmatch(p)} - {p for _, p in st["asked"]}), "others": sorted({f"{m} {p}" for m, p in asked if not PACK_TILE.fullmatch(p)})}, "rows": sheet_rows(texts)[:40], "png": [r.get("png"), png, lined, found_png, anew_png], **({"error": "; ".join(bad)} if bad else {})}
 
     def alive():
         if not st.get("skip"):
@@ -5301,7 +5358,41 @@ def upgraded_packs(dev, args, new_apk, names):
         if st.get("asks"):
             st["asks"].server.shutdown()
         return alive_and_clean(dev)
-    return [("packs-previous", previous), ("packs-full", saying(full)), ("packs-killed", saying(killed, watch=True)), ("packs-gone", saying(gone, watch=True)), ("packs-alive", alive)]
+
+    def opened(name, fn):
+        """[fn]; by a red the phone's log of what was started and tapped is saved, as another app's page was found in front of the map once and nothing said what had opened it."""
+        def run():
+            r = {}
+            try:
+                r = fn()
+                return r
+            finally:
+                if (r or {}).get("ok") is False or not r:
+                    text = dev.adb("logcat", "-d", "-v", "threadtime", "-b", "system,events", check_ok=False)
+                    with open(os.path.join(dev.out, f"{name}-opened.log"), "w", encoding="utf-8") as f:
+                        f.write("\n".join(l for l in text.splitlines() if re.search(r"START u\d|wm_|notification_|sysui_|input_focus", l)))
+        return name, run
+    return [opened(*s) for s in (("packs-previous", previous), ("packs-full", saying(full)), ("packs-killed", saying(killed, watch=True)), ("packs-gone", saying(gone, watch=True)), ("packs-alive", alive))]
+
+
+def held_problems(names, accounts, had, now):
+    """T587b: what is wrong with a look at the maps [names] unpacked and with their files: {file: (first, second)}, the files before and after it."""
+    return [f"{n}: not unpacked before the look" for n in names if not (accounts.get(n) or (None,))[0]] + [
+        f"{n}: its file was not there {when} the look" for when, there in (("before", had), ("after", now)) for n in names if n not in there]
+
+
+def anew_problems(files, cut, had, left, since, has, told):
+    """T587b: what is wrong with an index said to be built from the areas alone: {index: (bytes, time in s, hash)} before it was taken away, then, and after the searches; [since]: the
+    phone's time when none was there; [told]: the app's log lines of building."""
+    out = [] if set(files) <= {cut} else [f"map files were there still: {sorted(set(files) - {cut})}"]
+    shards = lambda m: {f for f in m if "/shards/" in f}
+    if not shards(had) or left:
+        out.append(f"the index was not taken away: {sorted(had)}, then {sorted(left)}")
+    if shards(has) != shards(had) or any(has[f][1] <= since for f in shards(has)):
+        out.append(f"the index was not built after {since}: {has}")
+    if not told:
+        out.append("the app did not log that it built a search shard")
+    return out
 
 
 def contour_figures(st, r, beside):

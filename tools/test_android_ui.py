@@ -2391,6 +2391,15 @@ for _now, _says in (({**_was, "Lake from 1": _rows[::-1]}, "finds"), ({**_was, "
     _got = ui.search_problems(_was, _now)
     assert len(_got) == 1 and _says in _got[0], (_says, _got)
 assert len(ui.search_unfound({"Dege Peak from 1": [[*_rows[0][:2], "paths"]], "Lake from 1": [], "Qzzyx from 1": _rows})) == 3
+_acc = {"a": (5, None), "b": (6, 7), "c": (None, None)}
+assert ui.held_problems(["a", "b"], _acc, {"a": 1, "b": 1}, {"a": 1, "b": 1}) == []
+assert ui.held_problems(["a", "c", "d"], _acc, {"a": 1, "c": 1, "d": 1}, {"c": 1, "d": 1}) == ["c: not unpacked before the look", "d: not unpacked before the look", "a: its file was not there after the look"]
+_idx, _new, _built = {"files/search/shards/8-1-1-search.idx": (9, 100, "h")}, {"files/search/shards/8-1-1-search.idx": (9, 160, "h")}, ["built the search shard 8-1-1"]
+assert ui.anew_problems({"cut": 1}, "cut", _idx, {}, 150, _new, _built) == []
+for _a, _says in ((({"cut": 1, "a": 1}, "cut", _idx, {}, 150, _new, _built), "still"), (({}, "cut", _idx, _idx, 150, _new, _built), "taken away"), (({}, "cut", {}, {}, 150, {}, _built), "taken away"),
+                  (({}, "cut", _idx, {}, 150, _idx, _built), "not built after"), (({}, "cut", _idx, {}, 150, {}, _built), "not built after"), (({}, "cut", _idx, {}, 150, _new, []), "did not log")):
+    _got = ui.anew_problems(*_a)
+    assert len(_got) == 1 and _says in _got[0], (_says, _got)
 assert ui.packs_unlooked(_good[1], _good[4], True, []) == []
 assert [_s[:20] for _s in ui.packs_unlooked([_note("m-outdoors.pmtiles", metadata=None), _note("cut-outdoors.pmtiles", metadata=None)], _good[4], False, None)] == [
     "the previous release", "the requests were no", "no metadata in the n"]
