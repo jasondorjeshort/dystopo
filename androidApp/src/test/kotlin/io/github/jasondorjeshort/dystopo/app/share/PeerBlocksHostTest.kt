@@ -497,9 +497,14 @@ class PeerBlocksHostTest {
             p.fill(theirs)
             val gone = blocks()
             here = false
-            assertTrue(freeNamed(p.store, ReleaseLog.Entry("file", "file", 0L, 0L, "file", gone, "file"), { p.plan() }, p.lock) || server == null, "$what: the file's own go")
+            fun carried() = freeNamed(p.store, ReleaseLog.Entry("file", "file", 0L, 0L, "file", gone, "file"), { p.plan() }, p.lock)
+            carried() // what the received area reads of it stays, and keeps the entry open
             if (server != null) p.fill(theirs)
             p.wholeAndReadable(theirs, "$what, the file removed")
+
+            p.remove(theirs)
+            assertTrue(carried(), "$what: with nobody left the file's own go")
+            assertEquals(emptyList(), p.store.all().map { it.id }, "$what: nothing stays for nobody")
         }
     }
 
