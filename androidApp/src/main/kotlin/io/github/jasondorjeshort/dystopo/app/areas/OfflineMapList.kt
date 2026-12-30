@@ -17,7 +17,7 @@ import kotlin.math.floor
 /**
  * T234 (ADR 0056, proposal 0056's B1a and its L1 section): the one list of offline maps. Pure: [rows] joins the packs on the
  * phone with the area records, the downloads under way and the removals, so a map shows once however it arrived (imported,
- * from the server's catalog, from a link, from a nearby phone, a region download, a drawn area or a trip's corridor). It
+ * from the server's catalog, from a nearby phone, a region download, a drawn area or a trip's corridor). It
  * reads nothing itself: the Areas sheet's poll and `GET /areas/rows` gather the [Inputs] ([offlineMapInputs]).
  *
  * **The join**, one row per pack name and one per record without a pack:

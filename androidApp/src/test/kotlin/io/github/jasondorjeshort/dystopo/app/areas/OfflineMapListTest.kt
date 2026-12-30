@@ -18,7 +18,7 @@ import kotlin.test.fail
 
 /**
  * T234 (ADR 0056, B1a): the one list's join and state words ([OfflineMapList]), total over proposal 0056's two tables. Every way
- * a map arrives (imported, from the catalog, from a link, from a nearby phone, a drawn area, a disc, a
+ * a map arrives (imported, from the catalog, from a nearby phone, a drawn area, a disc, a
  * corridor, a trip's corridor, a record this build cannot read) is crossed with every pack state, download, record
  * state, error, pin, catalog status, removal, older version, queue and tile download; each input must give one row per map with
  * one word, the word the tables' first matching line names, and the Remove the join table's last column names. A failure prints

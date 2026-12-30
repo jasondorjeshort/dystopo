@@ -9,8 +9,6 @@ import io.github.jasondorjeshort.dystopo.app.packs.PacksUi
  *   header facts) and which one is active. T352: `notOpened`, each archive the last open left closed (`pack`, `archive`
  *   `dem` or `osm`, `file`, `reason`: the exception or `short: <bytes> of <expected> bytes`, `dropped`: the whole pack left
  *   out), also one logcat line `PackSet.open: ...` under the tag `Dystopo` at each open.
- * - `POST /packs/download?url=[&name=][&activate=true]`: start (or resume) downloading a pack pair from
- *   a static host; `url` names `<name>-dem.pmtiles`, `<name>-outdoors.pmtiles` or the `<name>` prefix.
  * - `GET /packs/download`: download progress (bytes, percent, rate, resume offsets, HTTP responses); T222: `freeBytes` (usable now, or the figure below; the check itself also counts cached files the system would clear), and per job
  *   what its row says: `word` (`waiting`, `downloading`, `paused`, `stopped`), `sentence`, `actions` (their labels), `failure`
  *   (`connection`, `server`, `notFound`, `damaged`, `refused`, `space`, `other`), `shortBytes`, `resumedAtLaunch`; `error` stays the raw text.
@@ -39,11 +37,6 @@ object PacksRoutes {
         return try {
             when {
                 r.method == "GET" && r.path == "/packs" -> Response.json(m.json() + ("notOpened" to app.tiles.packs.notOpened.map { it.json() })) // T352
-                r.method == "POST" && r.path == "/packs/download" -> {
-                    val url = r.query["url"] ?: r.bodyText.trim().takeIf { it.startsWith("http") } ?: return bad("url required")
-                    val job = m.downloads.start(url, r.query["name"], activate = r.query["activate"] == "true")
-                    Response.json(job.json())
-                }
                 r.method == "GET" && r.path == "/packs/download" -> Response.json(m.downloads.json())
                 r.method == "POST" && r.path == "/packs/download/retry" -> Response.json(m.downloads.retry(r.query["name"] ?: return bad("name required")).json()) // T222
                 r.method == "POST" && r.path == "/packs/download/free" -> { // T222

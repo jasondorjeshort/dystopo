@@ -291,7 +291,8 @@ class PackDownloadResumeTest {
         savesFail()
         val d = downloader().apply { log = { _, _ -> } }
         val url = "http://127.0.0.1/t-dem.pmtiles"
-        runCatching { d.start(url) }
+        val files = mapOf(io.github.jasondorjeshort.dystopo.packs.PackRole.DEM to Triple(url, "00", 1L))
+        runCatching { d.startCatalog("t", files, emptySet(), update = false, activate = false, catalog = emptyMap()) }
         val job = d.job("t")!!
         assertTrue(ran(job), "a new download runs")
         job.state = "failed"

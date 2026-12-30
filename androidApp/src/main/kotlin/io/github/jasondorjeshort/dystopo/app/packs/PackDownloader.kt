@@ -29,7 +29,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Downloads pack pairs over HTTP(S) from a plain static host, one pack at a time, with resume.
+ * Downloads pack pairs over HTTP(S) from the server's catalog, one pack at a time, with resume.
  *
  * Each file streams into `<file>.part`; the part file's length is the resume point, so a download
  * survives a network error, an app kill or a reboot: the job is recorded in `packs/.downloads/<name>.json`
@@ -68,7 +68,8 @@ import java.util.concurrent.atomic.AtomicLong
  * default network appears ([watchNetwork]) or on Resume now ([retry]). A job that fails in a running session is `failed`, with
  * Retry ([retry]) and Remove. Before bytes are written the known sizes are checked against the free space ([freeBytes]; a plain
  * URL's size is known at the first response), which fails the job with [NotEnoughSpace].
- * T589: a state file from before may carry a `region` block, the wrap-up of a map built from a box; it is ignored, and the map gets its record as
+ * T589: the download from an address the user typed is gone; one that an older app began still goes on from its state file, without a hash to check.
+ * A state file from before may carry a `region` block, the wrap-up of a map built from a box; it is ignored, and the map gets its record as
  * any other does.
  */
 class PackDownloader(private val manager: PackManager, private val dir: File) {
@@ -87,7 +88,7 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
         val part = File(target.parentFile, target.name + ".part")
         /** T189: why a derived file was left out (`skipped`, `failed`), for the job's JSON and the planner's status. */
         @Volatile var reason: String? = null
-        /** T53: the SHA-256 and size the catalog promises (null for a plain URL download). */
+        /** T53: the SHA-256 and size the catalog promises (null for a download that an older app began from an address). */
         @Volatile var expectSha256: String? = null
         @Volatile var expectBytes: Long? = null
         /** T53: the SHA-256 of the verified file. */
@@ -199,14 +200,6 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
                 "graph" to graph?.json(), "graphOnly" to graphOnly, // T189
             )
         }
-    }
-
-    /** Starts (or resumes) downloading the pack [url] names. */
-    fun start(url: String, name: String? = null, activate: Boolean = false): Job {
-        val source = PackDownload.resolve(url.trim(), name)
-            ?: throw IllegalArgumentException("not the address of a map: '$url' (want http(s)://host/path/<name>-dem.pmtiles or .../<name>)")
-        io.github.jasondorjeshort.dystopo.app.firstrun.CleartextPolicy.problem(url)?.let { throw IllegalArgumentException(it) } // T79: refuse at once, not after retries
-        return enqueue(source) { Job(source, activate, System.currentTimeMillis()) }
     }
 
     /**

@@ -25,7 +25,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -133,7 +132,6 @@ object PacksUi {
     const val FROM_SERVER = "From server"
     const val EMPTY = "No offline maps yet. Choose a country or draw an area."
     const val FULL_LIST = "Full list"
-    const val LINK_LINE = "Download from a link (the address of <name>-dem.pmtiles)"
     const val IMPORT_LINE = "Or import <name>-dem.pmtiles (and -outdoors.pmtiles) from this phone"
     const val IMPORT = "Import"
 }
@@ -235,7 +233,7 @@ private const val ITEMS_BEFORE_ROWS = 2
  * drawn by [MapRow]: a tap opens its details and actions) or the empty line; the trip width row; T421 (ADR 0075): the heading
  * "Downloaded by the app · <total>" and the app's own rows (the sky views' kept reads, the trip's stretch, the world overview),
  * always shown; the fold "More ways to add a map" with the server's catalog under
- * "From server" (its outlines and fit as T53 made them), the link box and Import. The rows are T234's poll, every 1.5 s (0.7 s
+ * "From server" (its outlines and fit as T53 made them), and Import. The rows are T234's poll, every 1.5 s (0.7 s
  * while one is busy), with the outlines of every row on the map. T226's tap guard on both heights.
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -246,7 +244,6 @@ private fun OfflineMapsScreen(manager: PackManager, close: () -> Unit) {
     var inputs by remember { mutableStateOf(AreaCounts.last?.let { OfflineMapList.reopened(it, Areas.list).copy(areaJob = areaJobNow()) }) }
     var refresh by remember { mutableStateOf(0) } // bumped when a row's action ends, so the list reads again at once
     var removing by remember { mutableStateOf<Set<String>>(emptySet()) } // rows whose Remove runs (a pack has no T221 removal)
-    var url by remember { mutableStateOf("") }
     var message by remember { mutableStateOf<String?>(null) }
     // T53: the server's catalog
     val client = manager.catalogClient
@@ -472,23 +469,8 @@ private fun OfflineMapsScreen(manager: PackManager, close: () -> Unit) {
                     )
                 }
             }
-            // The link box and Import, while the catalog is closed (at the lower height the catalog keeps the room, as before).
+            // Import, while the catalog is closed (at the lower height the catalog keeps the room, as before).
             if (foldShown && !catalogOpen) {
-                item(key = "link") {
-                    Column(Modifier.padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        BasicText(PacksUi.LINK_LINE, style = TextStyle(color = Muted, fontSize = 13.sp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            BasicTextField(
-                                url, { url = it },
-                                singleLine = true,
-                                textStyle = TextStyle(color = Ink, fontSize = 14.sp),
-                                modifier = Modifier.weight(1f).border(1.dp, Line, RoundedCornerShape(6.dp)).padding(10.dp),
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Chip("Download") { if (url.isNotBlank()) background("Starting download") { manager.downloads.start(url) } }
-                        }
-                    }
-                }
                 // T79: map files already on the phone (Downloads, a USB stick, a cloud drive) through the system file picker.
                 item(key = "import") {
                     Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
