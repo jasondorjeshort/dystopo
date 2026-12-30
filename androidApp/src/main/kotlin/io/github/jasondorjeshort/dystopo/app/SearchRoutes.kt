@@ -195,8 +195,8 @@ object SearchRoutes {
      */
     private fun seedViewed(app: DystopoApp, q: Map<String, String>): Map<String, Any?> {
         val t0 = System.currentTimeMillis()
-        val name = q["pack"] ?: throw IllegalArgumentException("pack=<name> (GET /areas/rows: pack:<name>)")
-        val vector = io.github.jasondorjeshort.dystopo.app.packs.PackManager.get(app).find(name)?.files?.vector ?: throw NoSuchElementException("no pack '$name' with a vector archive")
+        val name = q["pack"] ?: throw IllegalArgumentException("pack=<name> (its files in fixture/packs of the app's external folder)")
+        val vector = io.github.jasondorjeshort.dystopo.app.packs.PackManager.get(app).fixtureFiles(name)?.vector ?: throw NoSuchElementException("no pack '$name' with a vector archive")
         val b = q["bbox"]?.split(',')?.map { it.trim().toDouble() }?.takeIf { it.size == 4 } ?: throw IllegalArgumentException("bbox=minLon,minLat,maxLon,maxLat")
         val zooms = q["zooms"]?.split(',')?.map { it.trim().toInt() } ?: (10..14).toList()
         val service = io.github.jasondorjeshort.dystopo.app.online.OnlineService.get(app)

@@ -177,6 +177,8 @@ import urllib.request
 import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)  # python -I leaves the script's folder off the path
+import device_maps  # noqa: E402  (T589)
 REPO = os.path.dirname(HERE)
 
 
@@ -7106,33 +7108,29 @@ def _free_port():
         return s.getsockname()[1]
 
 
-def _paradise_pack(srv):
-    """The name of the pack on the debug build whose box holds Paradise (`GET /areas/rows`), or None."""
-    _, rows = srv.call("GET", "/areas/rows")
-    lat, lon = SEARCH_TILES_AT
-    names = []
-    for r in (rows or {}).get("rows") or []:
-        b = r.get("bounds")
-        if r.get("pack") and isinstance(b, list) and len(b) == 4 and b[0] <= lon <= b[2] and b[1] <= lat <= b[3]:
-            names.append(r["pack"])
-    return next((n for n in names if n == "rainier"), names[0] if names else None)
+def _paradise_map(srv):
+    """The name of the map on the debug build whose box holds Paradise (T589: an area made of files, or a pack not moved yet), or None."""
+    names = _maps_over(srv, *SEARCH_TILES_AT)
+    return next((n for n in names if n.split(" ")[0] == "rainier"), names[0] if names else None)
 
 
-def _packs_over(srv, lat, lon):
-    """T559: the packs in use (not switched off) whose box holds (lat, lon), from `GET /areas/rows`."""
-    _, rows = srv.call("GET", "/areas/rows")
-    out = []
-    for r in (rows or {}).get("rows") or []:
-        b = r.get("bounds")
-        if r.get("pack") and r.get("off") is not True and isinstance(b, list) and len(b) == 4 and b[0] <= lon <= b[2] and b[1] <= lat <= b[3]:
-            out.append(r["pack"])
-    return out
+def _maps_over(srv, lat, lon):
+    """T559, T589: the names of the maps in use whose box holds (lat, lon)."""
+    return device_maps.maps_over(srv.call, lat, lon)
 
 
-def _switch_packs(srv, packs, off):
-    """T559: each of [packs] switched off or on (`POST /areas/rows/off`)."""
-    for name in packs:
-        srv.call("POST", f"/areas/rows/off?id=pack:{urllib.parse.quote(name)}&off={1 if off else 0}")
+def _aside(dev):
+    """T589: the debug build's own maps and areas, to be taken away for a step and put back after it."""
+    return device_maps.Aside(_device_adb(dev), debug.DEBUG_PACKAGE)
+
+
+def _device_adb(dev):
+    return lambda *a, timeout=60: dev.adb(*a, timeout=timeout, check_ok=False) or ""
+
+
+def _map_files(dev, args, name=device_maps.FIXTURE):
+    """T589: the part's Rainier files in the debug build's fixture folder; their paths on the device."""
+    return device_maps.push_fixture(_device_adb(dev), debug.DEBUG_PACKAGE, args.dem, args.osm, name)
 
 
 def _area_status(srv, area_id, timeout=180):
@@ -7150,14 +7148,15 @@ def _area_status(srv, area_id, timeout=180):
 
 def tile_area_fixture(dev, args, body, skip_open_case=None, seed_query=""):
     """T377: the wave's fixture for "an area kept as tiles", for T378 and T386 too. On the debug build beside the release
-    one: brought to the front at Paradise, `body(fx)` runs with the Rainier pack OFF (`POST /areas/rows/off`, T342) and a
-    drawn area around Paradise recorded as a finished tile area from the pack's own vector tiles (`POST
-    /areas/fixture/tiles`, no network). `fx` is a dict: `srv` (DebugServer), `pack`, `area` (the seeding's answer, `id`
-    among it) and `dev`. With `skip_open_case(fx)` given, it runs first with the pack ON and the area seeded as a download
-    beside an open map would be (`skipOpen=1`: the tiles the pack answers are left out), before the pack goes off and the
-    area is seeded whole. Always after: the area deleted, the pack on again, the debug build stopped if it was not running,
-    the release build back at Paradise. Returns body's result. T432: [seed_query] (`&ring=...&detail=full&dem=1`) is added to
-    the seeding's query."""
+    one: T589: the phone's own maps and areas taken aside (device_maps.Aside: no map can be switched off), the app brought to the
+    front at Paradise, `body(fx)` runs with a drawn area around Paradise recorded as a finished tile area from the vector tiles of
+    the part's Rainier files (`POST /areas/fixture/tiles`, no network) and no other map there. `fx` is a dict: `srv` (DebugServer),
+    `pack` (what the fixture routes call the Rainier files), `files` (the Rainier files' paths on the device, for device_maps.import_map), `area` (the seeding's answer, `id` among it) and
+    `dev`. With `skip_open_case(fx)` given, it runs first with those files opened as a map (`map`: its name) and the area seeded as
+    a download beside an open map would be (`skipOpen=1`: the tiles the map answers are left out), before the map is removed and the
+    area is seeded whole. Always after: what the step made gone, the phone's maps and areas back, the debug build stopped if it was
+    not running, the release build back at Paradise. Returns body's result. T432: [seed_query] (`&ring=...&detail=full&dem=1`) is
+    added to the seeding's query."""
     pkg = debug.DEBUG_PACKAGE
     if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
         return fail(f"the debug build ({pkg}) is not installed on {args.serial}: the step seeds its fixture through debug routes")
@@ -7165,13 +7164,13 @@ def tile_area_fixture(dev, args, body, skip_open_case=None, seed_query=""):
     was_running = debug.app_pid(exe, args.serial, pkg) is not None
     lat, lon = SEARCH_TILES_AT
     uri = f"'dystopo://map?lat={lat}&lon={lon}&z=13'"
-    # A cold start: the part cleared logcat (release_with_pack), so a running debug build's port line is gone.
-    dev.shell("am", "force-stop", pkg, check_ok=False)
+    aside = _aside(dev)
+    aside.take()  # stops the app; so a cold start: the part cleared logcat (release_with_pack), a running debug build's port line is gone
     dev.shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", uri, "-n", debug.activity(pkg), timeout=60)
     port = args.port or _free_port()
     srv = DebugServer(port, args.serial)
-    fx = {"srv": srv, "dev": dev, "pack": None, "area": None}
-    pack = None
+    fx = {"srv": srv, "dev": dev, "pack": device_maps.FIXTURE, "map": None, "area": None}
+    seed = f"/areas/fixture/tiles?pack={device_maps.FIXTURE}"
     result = None
     found = None
     try:
@@ -7179,13 +7178,14 @@ def tile_area_fixture(dev, args, body, skip_open_case=None, seed_query=""):
         fx["server"] = {"pinned": FIXTURE_SERVER, "found": found["server"], "foundDirect": found["direct"]}
         if not pinned:
             return fail(f"the debug build did not take the fixture's server {FIXTURE_SERVER} (found {found})")
-        pack = _paradise_pack(srv)
-        if not pack:
-            return fail("no pack on the debug build covers Paradise (GET /areas/rows): the fixture copies its tiles")
-        fx["pack"] = pack
+        fx["files"] = _map_files(dev, args)
+        left = _maps_over(srv, lat, lon)
+        if left:
+            return fail(f"maps over Paradise that were to be aside: {left}")
         if skip_open_case is not None:
-            srv.call("POST", f"/areas/rows/off?id=pack:{urllib.parse.quote(pack)}&off=0")
-            code, seeded = srv.call("POST", f"/areas/fixture/tiles?pack={urllib.parse.quote(pack)}&skipOpen=1")
+            opened = device_maps.import_map(srv.call, fx["files"])
+            fx["map"] = opened["map"]
+            code, seeded = srv.call("POST", f"{seed}&skipOpen=1")
             if code != 200:
                 return fail(f"POST /areas/fixture/tiles?skipOpen=1: {code} {seeded}")
             fx["area"] = seeded
@@ -7193,22 +7193,15 @@ def tile_area_fixture(dev, args, body, skip_open_case=None, seed_query=""):
             fx["skipOpenCase"] = r
             if not (r or {}).get("ok", True):
                 return r
-        code, off = srv.call("POST", f"/areas/rows/off?id=pack:{urllib.parse.quote(pack)}&off=1")
-        if code != 200:
-            return fail(f"POST /areas/rows/off: {code} {off}")
-        code, seeded = srv.call("POST", f"/areas/fixture/tiles?pack={urllib.parse.quote(pack)}{seed_query}", timeout=300)
+            srv.call("DELETE", f"/areas/{seeded['id']}")
+            device_maps.remove_map(srv.call, opened["area"])
+        code, seeded = srv.call("POST", seed + seed_query, timeout=300)
         if code != 200:
             return fail(f"POST /areas/fixture/tiles: {code} {seeded}")
         fx["area"] = seeded
         result = body(fx)
     finally:
         try:
-            if fx.get("area") and fx["area"].get("id"):
-                srv.call("DELETE", f"/areas/{fx['area']['id']}")
-            if pack:
-                srv.call("POST", f"/areas/rows/off?id=pack:{urllib.parse.quote(pack)}&off=0")
-                _, rows = srv.call("GET", "/areas/rows")
-                fx["packsOffAfter"] = [x.get("pack") for x in (rows or {}).get("rows") or [] if x.get("off") is True]
             srv.call("POST", "/areas/picker/close")
             srv.call("POST", "/areas/ui?open=0")
             srv.call("POST", "/search/clear")
@@ -7216,26 +7209,23 @@ def tile_area_fixture(dev, args, body, skip_open_case=None, seed_query=""):
                 _restore_server(srv, found)  # T391
         except Exception as e:  # the cleanup is reported by the step's own checks; never raised over its result
             print(f"[ui] tile area fixture cleanup: {type(e).__name__}: {e}", file=sys.stderr)
-        if not was_running:
-            dev.shell("am", "force-stop", pkg, check_ok=False)
+        aside.back()  # raises: a map that is not back is no detail
+        if was_running:
+            dev.shell("am", "start", "-W", "-n", debug.activity(pkg), timeout=60)
         if not args.port:
             dev.adb("forward", "--remove", f"tcp:{port}", check_ok=False)
         open_map(dev, *PARADISE, 13)  # the release build in front again
     if isinstance(result, dict):
-        result["packsOffAfter"] = fx.get("packsOffAfter")
         result["server"] = fx.get("server")  # T391
-        if fx.get("packsOffAfter"):
-            result.update(ok=False, error=f"maps left off after the step: {fx['packsOffAfter']}")
     return result
 
 
 def search_tiles_step(dev, args):
-    """T377: search inside an area kept as tiles. With the pack on and the area seeded as a download beside it (skipOpen),
-    `GET /search/status` names the area's tiles missing; then, the pack off and the area seeded whole: `GET /search` at
+    """T377: search inside an area kept as tiles. With the Rainier files opened as a map and the area seeded as a download beside it (skipOpen),
+    `GET /search/status` names the area's tiles missing; then, that map removed and the area seeded whole: `GET /search` at
     Paradise answers `found` from the area, the status shows it ready with no tile missing, a route there no longer answers
     `tiles-only` (T432: it routes on the area's own network; `area-routes` checks the routes); frames of the search box
-    (`search-tiles-box`), the Offline maps row (`search-tiles-row`) and Draw an area (`search-tiles-draw`). The pack is on
-    again after it."""
+    (`search-tiles-box`), the Offline maps row (`search-tiles-row`) and Draw an area (`search-tiles-draw`)."""
     lat, lon = SEARCH_TILES_AT
 
     def missing_case(fx):
@@ -7247,7 +7237,7 @@ def search_tiles_step(dev, args):
         return {"ok": ok, "searchCode": code, "reason": (r or {}).get("reason"), "searchFrom": (r or {}).get("searchFrom"),
                 "skipped": fx["area"].get("skippedOpenMap"), "status": entry and {k: entry.get(k) for k in (
                     "status", "tilesPlanned", "tilesPresent", "tilesMissing", "missingByZoom", "deepestZoom")},
-                **({} if ok else {"error": f"with the pack on, the area seeded beside it names no tiles missing: {entry}"})}
+                **({} if ok else {"error": f"beside an open map the area names no tiles missing: {entry}"})}
 
     def body(fx):
         srv, area = fx["srv"], fx["area"]
@@ -7256,7 +7246,7 @@ def search_tiles_step(dev, args):
                "missingCase": fx.get("skipOpenCase")}
         errors = []
         code, r = srv.call("GET", f"/search?q=Paradise&lat={lat}&lon={lon}")
-        if code == 503:  # no index ready yet: the area's is the only one with the pack off
+        if code == 503:  # no index ready yet: the area's is the only one
             time.sleep(2)
         entry, index = _area_status(srv, aid)
         code, r = srv.call("GET", f"/search?q=Paradise&lat={lat}&lon={lon}")
@@ -7429,7 +7419,7 @@ def _card_line_at_font2(dev, args, srv, line, button, shot):
 
 
 def area_routes_step(dev, args):
-    """T432 (ADR 0073, layer A): routes in an area kept as tiles with no pack (the Rainier pack off, the area seeded from its
+    """T432 (ADR 0073, layer A): routes in an area kept as tiles with no pack (no map there, the area seeded from its
     tiles at full detail with its elevation). Paradise to Longmire by car and on foot and the edge pair route on the area's
     own graph (`GET /route/status` `areaRouting.last.ends` layer `area`; the area's `buildMs`, `peakHeapBytes`, `tiles`,
     `nodes`; T472: `build` `partitioned`, read on demand, `partitions`, `peakPartitionBytes`); T472: with `POST
@@ -7846,7 +7836,7 @@ def kept_folder_step(dev):
 
 # T378
 # --- features-sky: peak names inside an area kept as tiles (T378), on the wave's fixture (T377's) -----------------------
-# The sky views read an area's cached vector tiles for peak names (HorizonData.inDoorOrder), so with the Rainier pack off and
+# The sky views read an area's cached vector tiles for peak names (HorizonData.inDoorOrder), so with no map there and
 # the area at Paradise kept as tiles, the Horizon view, the Panorama and the List name the peaks of the area's tiles, and
 # the names line says the area's name. Like search-tiles, the step drives the debug build beside the release one.
 PEAKS_TILES_LINE = r"Names from the downloaded area Paradise tiles( and the map viewed earlier)?\."  # HorizonData.namesFrom on the area's row name (T396: its kind)
@@ -7872,13 +7862,13 @@ PEAKS_TILES_RANGE_KM = 10  # T454b: the View range peaks-tiles pins (Viewshed.RA
 
 
 def peaks_tiles_step(dev, args):
-    """T378: peak names inside an area kept as tiles. On the fixture (the Rainier pack off, the area at Paradise kept as
+    """T378: peak names inside an area kept as tiles. On the fixture (no map there, the area at Paradise kept as
     tiles): `GET /horizon` at Paradise names peaks from the area (`maps` the area's name first, then optionally the map
     cache "viewed earlier" (T425), `sources` kind `area` and optionally `cache`), the
     Horizon view's names line reads "Names from the downloaded area Paradise tiles[ and the map viewed earlier]." (`peaks-tiles-horizon`), the Panorama's
     route names the area as its peaks' map (`peaks-tiles-panorama`) and the List names the same peaks
-    (`peaks-tiles-list`); then the pack on beside the area: each peak named once, the pack's own count reported. The pack
-    is on again after it (the fixture). The area is seeded with its elevation too (`dem=1`) and the reads run in airplane
+    (`peaks-tiles-list`); then the Rainier files opened as a map beside the area: each peak named once, and the
+    map alone, its own count reported. The area is seeded with its elevation too (`dem=1`) and the reads run in airplane
     mode, so the terrain and the names come from the phone whatever the sweep's server mode; the step first asserts a
     terrain horizon read from the area (`terrainPackOff`). T454b: the View range is pinned to PEAKS_TILES_RANGE_KM for the
     step and put back after (`viewRange`: was, pinned, restored)."""
@@ -7952,10 +7942,10 @@ def peaks_tiles_step(dev, args):
                                      "fetcherDelta": net, "recentErrors": [e for e in (f1.get("recentErrors") or []) if e not in (f0.get("recentErrors") or [])],
                                      "read": {k: v for k, v in terrain.items() if k not in ("text",)}}
             if not hz:
-                errors.append(f"with the pack off and no network, no terrain horizon at Paradise: {out['terrainPackOff']}; {out['demHere']}")
+                errors.append(f"with no map and no network, no terrain horizon at Paradise: {out['terrainPackOff']}; {out['demHere']}")
                 return {"ok": False, **out, "error": "; ".join(errors)}
             if terrain.get("complete") is not True:
-                errors.append(f"with the pack off and no network, the terrain horizon is not complete: {out['terrainPackOff']}")
+                errors.append(f"with no map and no network, the terrain horizon is not complete: {out['terrainPackOff']}")
             # A request to the network: a server's fetch (with a server set a fetch is an HTTP request), any fetch error or miss,
             # or a direct source's HTTP range request or offline failure. With the direct sources a fetch renders a tile from
             # their range blocks kept on the phone, which needs no network, so it is reported, not counted.
@@ -7972,7 +7962,7 @@ def peaks_tiles_step(dev, args):
             # T425: the map cache ("viewed earlier", kind "cache") may read beside the area, after it.
             offmaps = off.get("maps") or []
             if offmaps[:1] != [TILE_AREA_NAME] or "area" not in kinds or not kinds <= {"area", "cache"} or not off.get("names"):
-                errors.append(f"with the pack off, GET /horizon names no peak from the area: {off}")
+                errors.append(f"with no map there, GET /horizon names no peak from the area: {off}")
             # The Peaks section with its line is below the controls: scrolled to as a swipe would.
             n, nodes = dev.wait_for(PEAKS_TILES_LINE, 3)
             for _ in range(8):
@@ -8006,17 +7996,17 @@ def peaks_tiles_step(dev, args):
                 errors.append(f"the List shows no peak row: {out['list']}")
             time.sleep(1.0)
             out["listPng"] = dev.screencap("peaks-tiles-list")[0]
-            # The pack on beside the area: one read over both, each peak once, from the source the lookup ranks first.
-            srv.call("POST", f"/areas/rows/off?id=pack:{urllib.parse.quote(fx['pack'])}&off=0")
+            # A map beside the area: one read over both, each peak once, from the source the lookup ranks first.
+            opened = device_maps.import_map(srv.call, fx["files"])
             time.sleep(2)
             on = _peaks_of(_open_sky_at(srv, lat, lon))
             out["horizonPackOn"] = on
             dup = sorted({x for x in on.get("names") or [] if (on.get("names") or []).count(x) > 1})
             if dup:
-                errors.append(f"with the pack and the area, peaks named twice: {dup}")
-            if fx["pack"] not in (on.get("maps") or []):
-                errors.append(f"with the pack on, its peaks are not read: {on}")
-            # The pack's own count: the area removed, the pack alone 330 m north (a horizon of its own: a kept horizon keeps
+                errors.append(f"with the map and the area, peaks named twice: {dup}")
+            if opened["map"] not in (on.get("maps") or []):
+                errors.append(f"the peaks of the map {opened['map']!r} are not read: {on}")
+            # The map's own count: the area removed, the map alone 330 m north (a horizon of its own: a kept horizon keeps
             # its peaks; the fixture's delete then finds none).
             srv.call("DELETE", f"/areas/{area['id']}")
             time.sleep(1)
@@ -8047,7 +8037,7 @@ def peaks_tiles_step(dev, args):
 # --- features-sky: "What can I see from here" on a summit with no DEM pack (T396), on the wave's fixture (T377's) -------
 # The viewshed reads its names where the Horizon view does (the packs and the areas kept as tiles, HorizonData.readPeaksAt),
 # its elevation by the merged read with the online source (TerrainRead, as the Panorama), and a press on a named feature
-# stands there under T397's summit rule. With the Rainier pack off: (1) an area around the summit kept as tiles with its
+# stands there under T397's summit rule. With no map there: (1) an area around the summit kept as tiles with its
 # elevation (`dem=1`, named as the finding's case B): the viewshed at Liberty Cap stands on it, lists peaks from the area
 # (Columbia Crest among them) and its sheet says "downloaded area" (frame `viewshed-summit`); (2) no area and the direct
 # sources: the viewshed answers from online elevation (its bytes and seconds reported) and (T403) reads the names online
@@ -8103,7 +8093,7 @@ def _use_direct(srv, timeout=30):
 
 
 def viewshed_step(dev, args):
-    """T396: the viewshed on a summit with no DEM pack. On the fixture (the Rainier pack off): an area around the summit kept
+    """T396: the viewshed on a summit with no DEM pack. On the fixture (no map there): an area around the summit kept
     as tiles with its elevation; `POST /viewshed` near Liberty Cap stands on the named feature (`point.name`, its tag, the
     summit rule on), lists peaks from the area (`peakTiles` > 0, Columbia Crest in view, `peakSources` kind `area`), and the
     sheet reads "Names from the downloaded area Summit tiles." (`viewshed-summit`; the fixture's Paradise area is deleted
@@ -8900,7 +8890,8 @@ def sky_agree_fixture_off(dev, srv, fixture):
         return
     ext = f"/sdcard/Android/data/{debug.DEBUG_PACKAGE}/files/packs"
     dev.shell("rm", "-f", *[f"{ext}/{f}" for f in SKY_AGREE_FIXTURE], check_ok=False)
-    srv.call("POST", "/reload")
+    if srv is not None:  # None: the app is stopped
+        srv.call("POST", "/reload")
 
 
 def sky_agree_step(dev, args):
@@ -9667,7 +9658,7 @@ def settings_mirrors_step(dev, args):
 
 # T439
 # --- features: place search reads the map viewed earlier, the tile cache (T439, ADR 0077; the owner's "Add tiles from browsing") --
-# On the wave's fixture (T377's: the Rainier pack off, a drawn area around Paradise kept as tiles, the online source a server that
+# On the wave's fixture (T377's: no map there, a drawn area around Paradise kept as tiles, the online source a server that
 # never answers): the pack's vector tiles of a box in the north-west of areas.json `rainier`, outside the fixture's area, are put
 # in the tile cache as the map keeps the tiles it showed (`POST /search/fixture/viewed`, nothing fetched); in airplane mode
 # `GET /search` there finds a place from them with `source: cache` while the coverage stays `tiles-only` (a cache hit does not
@@ -9798,7 +9789,7 @@ def search_cache_step(dev, args):
 
 # T434
 # --- features: the roads rows and the B file (T434, ADR 0073 "Its data, the roads rows"; ADR 0075) -----------------------------
-# On the wave's fixture (T377's: the Rainier pack off, a drawn area around Paradise recorded as a finished tile area, as an area
+# On the wave's fixture (T377's: no map there, a drawn area around Paradise recorded as a finished tile area, as an area
 # held from before T434 is; the online source a server that never answers): (1) Offline maps offers the United States' roads row
 # ("Roads for long routes, United States of America" with "Get (about N MB)", frame `roads-row-offer`) and nothing is started
 # without that tap (`GET /areas/download` runs nothing, `GET /areas/roads` records no row), `GET /route/status` `roads` reads
@@ -9958,7 +9949,7 @@ def roads_row_step(dev, args):
 
 # T448
 # --- features: a long drive across layer B on the phone (T448, ADR 0073 "What the user sees", "Navigation on B") ------------
-# On the wave's fixture (T377's: the Rainier pack off, Paradise kept as tiles, no network), the United States' roads row from the
+# On the wave's fixture (T377's: no map there, Paradise kept as tiles, no network), the United States' roads row from the
 # pack's own z7 tile (T434's fixture) and two more areas kept as tiles from the pack, each on a major road: on SR 706 at the
 # Nisqually entrance and on US 12 by the Ohanapecosh junction, about 70 mi apart by road. (1) Nisqually to US 12 is a drive across
 # B (`route.layers` has `b`, `GET /route/status` `longRoutes.last.how` one of LONG_HOW): the card's first line is ADR 0073's ("Detailed for
@@ -10531,8 +10522,10 @@ def route_build_notified_step(dev, args):
         return launch()
 
     errors, out = [], {"frames": {}}
+    aside = _aside(dev)
+    aside.take()  # T589: no map of the phone's answers the routes before the area does (T559: not one of them, whatever a step left)
     srv = restart()
-    found, packs, area = None, [], None
+    found, area = None, None
     try:
         found, pinned = _pin_server(srv, args.server)
         if not pinned:
@@ -10543,10 +10536,6 @@ def route_build_notified_step(dev, args):
         out["leftovers"] = [a.get("id") for a in (held or {}).get("areas") or [] if a.get("name") == RB_NAME]
         for old in out["leftovers"]:
             srv.call("DELETE", f"/areas/{old}", timeout=120)
-        # T559: every pack over Paradise, not one: another left on (an interrupted two-maps part's) answers the routes before the area
-        packs = _packs_over(srv, *PARADISE)
-        out["packsOff"] = packs
-        _switch_packs(srv, packs, off=True)
         srv.call("POST", f"/areas/fixture/graph-stale?holdMs={RB_HOLD_MS}")
         dev.shell("logcat", "-c", check_ok=False)
 
@@ -10696,7 +10685,7 @@ def route_build_notified_step(dev, args):
         if w["last"].get("state") != "done" or (home.get("foreground") or {}).get("started") is not False or len(w["counts"]) < 2:
             errors.append(f"(5) in the background: {home} {w['states']} {w['counts']}")
 
-        srv = t559_scenarios(dev, srv, area, packs, launch, launch_now, out, errors)  # T559: an upgraded graph's build; a route re-planned when ready
+        srv = t559_scenarios(dev, srv, area, args, launch, launch_now, out, errors)  # T559: an upgraded graph's build; a route re-planned when ready
 
         # (6) a start without a screen: killed with a graph owed, the work run by JobScheduler, no activity
         srv = launch()  # on screen, so the build runs under its notification until the kill (off the screen the ask is refused)
@@ -10822,11 +10811,11 @@ def route_build_notified_step(dev, args):
                 srv.call("DELETE", f"/areas/{area}", timeout=120)
             for row in _roads_rows(srv).get("rows") or []:  # the country's roads row a new area's tap queues (T434)
                 srv.call("DELETE", f"/areas/{row['id']}", timeout=120)
-            _switch_packs(srv, packs, off=False)
             if found:
                 _restore_server(srv, found)
         except Exception as e:
             print(f"[ui] route-build-notified cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+        aside.back()
         dev.shell("svc", "wifi", "enable", check_ok=False)
         dev.shell("svc", "data", "enable", check_ok=False)
         if not was_running:
@@ -11071,7 +11060,7 @@ def _t559_check(what, r, ident, errors):
         errors.append(f"({what}) the upgraded graph's build did not end done: {up['last']}")
 
 
-def t559_scenarios(dev, srv, area, packs, launch, launch_now, out, errors):
+def t559_scenarios(dev, srv, area, args, launch, launch_now, out, errors):
     """T559: the scenarios (a) to (c) of the block's comment, inside route-build-notified; returns the server to go on with."""
     r = {}
     try:
@@ -11134,28 +11123,26 @@ def t559_scenarios(dev, srv, area, packs, launch, launch_now, out, errors):
         errors += t559_taken_faults((nav.get("before") or {}).get("routeId"), rep)
         srv.call("POST", "/route/clear")
 
-        if not packs:
-            errors.append("(T559 c) no pack on the debug build covers Paradise: a pack's graph was not tried")
-        # (c) a pack's graph, as (a): the pack on again, its graph built if it had none, made old, then an opening on screen
-        if packs:
-            srv.call("POST", "/areas/fixture/graph-stale?holdMs=0")
-            _switch_packs(srv, packs[:1], off=False)
-            try:
-                srv.call("POST", "/route/build", timeout=120)
-                entry, until = {}, time.time() + 180
-                while time.time() < until and entry.get("status") not in ("ready", "error", "refused"):
-                    time.sleep(1)
-                    _, st = srv.call("GET", "/route/status")
-                    entry = next((p for p in (st or {}).get("packs") or [] if p.get("pack") == packs[0]), {})
-                if entry.get("status") != "ready":
-                    errors.append(f"(T559 c) the graph of pack {packs[0]} was not built: {entry.get('status')} {entry.get('error')}")
-                else:
-                    r["pack"], srv = _t559_opening(dev, srv, launch_now, f"pack={packs[0]}")
-                    _t559_check("T559 c", r["pack"], f"pack:{packs[0]}", errors)
-                    srv = launch()
-            finally:
-                _switch_packs(srv, packs[:1], off=True)
-                srv.call("POST", f"/areas/fixture/graph-stale?holdMs={RB_HOLD_MS}")
+        # (c) a map's graph, as (a): the Rainier files opened beside the area, the map's graph built, made old, then an opening on screen
+        srv.call("POST", "/areas/fixture/graph-stale?holdMs=0")
+        opened = device_maps.import_map(srv.call, _map_files(dev, args))
+        name = opened["map"]
+        try:
+            srv.call("POST", "/route/build", timeout=120)
+            entry, until = {}, time.time() + 180
+            while time.time() < until and entry.get("status") not in ("ready", "error", "refused"):
+                time.sleep(1)
+                _, st = srv.call("GET", "/route/status")
+                entry = next((p for p in (st or {}).get("packs") or [] if p.get("pack") == name), {})
+            if entry.get("status") != "ready":
+                errors.append(f"(T559 c) the graph of the map {name} was not built: {entry.get('status')} {entry.get('error')}")
+            else:
+                r["pack"], srv = _t559_opening(dev, srv, launch_now, f"pack={urllib.parse.quote(name)}")
+                _t559_check("T559 c", r["pack"], f"pack:{name}", errors)
+                srv = launch()
+        finally:
+            device_maps.remove_map(srv.call, opened["area"])
+            srv.call("POST", f"/areas/fixture/graph-stale?holdMs={RB_HOLD_MS}")
     except Exception as e:
         errors.append(f"(T559) {type(e).__name__}: {e}")
     out["t559"] = r
@@ -11218,12 +11205,11 @@ def _around_case(dev, srv, q, want_held, shot, out, errors):
 
 
 def around_held_step(dev, args):
-    """T475: on the debug build at Paradise with the Rainier pack on (full detail: vector and elevation to z14), a chosen
+    """T475: on the debug build at Paradise with the Rainier map there (full detail: vector and elevation to z14), a chosen
     result whose "Download around" circle the pack holds shows the muted "Already on this phone" in the offer's place (frame
     `around-held`), and one outside the pack's box (found in its coarser tiles) shows "Download around <name>" (frame
     `around-held-offer`); `GET /search/status` `ui.offer` held then around, `ui.aroundHeld` and each hit's `GET /search`
-    `aroundHeld` true then false. It adds no area; a pack left off by a killed run of another step is turned on first. The
-    search box cleared before and after, the debug build stopped if it was not running, the release build back at Paradise."""
+    `aroundHeld` true then false. It adds no area. The search box cleared before and after, the debug build stopped if it was not running, the release build back at Paradise."""
     t0 = time.time()
     pkg = debug.DEBUG_PACKAGE
     if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
@@ -11238,14 +11224,9 @@ def around_held_step(dev, args):
     errors, out = [], {}
     try:
         srv.call("POST", "/search/clear")
-        pack = _paradise_pack(srv)
-        out["pack"] = pack
-        if not pack:
-            return fail("no pack on the debug build covers Paradise (GET /areas/rows)")
-        _, rows = srv.call("GET", "/areas/rows")
-        out["packWasOff"] = any(x.get("pack") == pack and x.get("off") is True for x in (rows or {}).get("rows") or [])
-        if out["packWasOff"]:
-            srv.call("POST", f"/areas/rows/off?id=pack:{urllib.parse.quote(pack)}&off=0")
+        out["map"] = _paradise_map(srv)
+        if not out["map"]:
+            return fail("no map on the debug build covers Paradise (GET /areas/files)")
         _around_case(dev, srv, AROUND_INSIDE_Q, True, "around-held", out, errors)
         srv.call("POST", "/search/clear")
         _around_case(dev, srv, AROUND_OUTSIDE_Q, False, "around-held-offer", out, errors)
@@ -11288,12 +11269,12 @@ def drive_names_texts(directions):
 
 
 def drive_names_step(dev, args):
-    """T476: on the debug build, the drive Longmire to Box Canyon planned on the OpenMapTiles-schema Rainier pack (pushed to
-    the debug build's packs folder, the part's Rainier pack off so the drive plans on it), and the route card's directions
+    """T476: on the debug build, the drive Longmire to Box Canyon planned on the OpenMapTiles-schema Rainier pack (T589: pushed
+    to the debug build's packs folder with the phone's own maps aside, so that it is the one map there; a map alone, no terrain), and the route card's directions
     list opened (`POST /nav/directions?open=1`, frame `drive-names`): `GET /nav/directions` names every step (no "the road"
     or "the highway"), `GET /route/status` `roadNames` the lookup's counters (lookups, named, tile reads). Without the pack
-    (--names-osm) the drive plans on the part's Rainier pack and `note` says so. Always after: the list closed, the route
-    cleared, the pushed pack removed, the Rainier pack on again, the debug build stopped if it was not running, the release
+    (--names-osm) the drive plans on the part's Rainier map and `note` says so. Always after: the list closed, the route
+    cleared, the phone's own maps back and the pushed one gone, the debug build stopped if it was not running, the release
     build back at Paradise."""
     t0 = time.time()
     pkg = debug.DEBUG_PACKAGE
@@ -11302,40 +11283,30 @@ def drive_names_step(dev, args):
     exe = debug.adb_path()
     was_running = debug.app_pid(exe, args.serial, pkg) is not None
     lat, lon = DRIVE_NAMES_FROM
+    osm = getattr(args, "names_osm", None)
+    omt = bool(osm and os.path.isfile(osm))
+    aside = _aside(dev)
+    if omt:
+        aside.take()
+        ext = f"/sdcard/Android/data/{pkg}/files/packs"
+        dev.shell("mkdir", "-p", ext, check_ok=False)
+        dev.adb("push", osm, f"{ext}/{DRIVE_NAMES_FILE}", timeout=600)
+        dev.shell(f"chmod a+rw {ext}/*", check_ok=False)
     dev.shell("am", "force-stop", pkg, check_ok=False)
     dev.shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", f"'dystopo://map?lat={lat}&lon={lon}&z=11'", "-n", debug.activity(pkg), timeout=60)
     port = args.port or _free_port()
     srv = DebugServer(port, args.serial)
-    ext = f"/sdcard/Android/data/{pkg}/files/packs"
-    osm = getattr(args, "names_osm", None)
-    errors, out = [], {"from": DRIVE_NAMES_FROM, "to": DRIVE_NAMES_TO}
-    pushed = False
-    rainier = None
+    errors, out = [], {"from": DRIVE_NAMES_FROM, "to": DRIVE_NAMES_TO, "omt": omt}
     try:
         srv.call("POST", "/route/clear")
-        rainier = _paradise_pack(srv)
-        out["rainierPack"] = rainier
-        if osm and os.path.isfile(osm):
-            def ready():  # a vector-only pack is in use, never "usable" (that needs its DEM)
-                p = pack_state(srv, DRIVE_NAMES_PACK) or {}
-                return bool(p.get("usable") or p.get("inUse"))
-            if not ready():
-                dev.shell("mkdir", "-p", ext, check_ok=False)
-                dev.adb("push", osm, f"{ext}/{DRIVE_NAMES_FILE}", timeout=600)
-                dev.shell(f"chmod a+rw {ext}/*", check_ok=False)
-                pushed = True
-                srv.call("POST", "/reload")
-            deadline = time.time() + 120
-            while not ready() and time.time() < deadline:
-                time.sleep(2)
-            out["omt"] = ready()
-            if not out["omt"]:
-                errors.append(f"{DRIVE_NAMES_FILE} pushed but not usable: {pack_state(srv, DRIVE_NAMES_PACK)}")
-            elif rainier and rainier != DRIVE_NAMES_PACK:
-                srv.call("POST", f"/areas/rows/off?id=pack:{urllib.parse.quote(rainier)}&off=1")
-        else:
-            out["omt"] = False
-            out["note"] = f"no {DRIVE_NAMES_FILE} (--names-osm; `devtool route omt-pack --area rainier-park`): the drive plans on the Rainier pack, whose graph has names"
+        deadline = time.time() + 120  # a pack, or an area made of it by then
+        while not _maps_over(srv, lat, lon) and time.time() < deadline:
+            time.sleep(2)
+        out["maps"] = _maps_over(srv, lat, lon)
+        if omt and [m.split(" ")[0] for m in out["maps"]] != [DRIVE_NAMES_PACK]:
+            errors.append(f"{DRIVE_NAMES_FILE} pushed, but the maps there are {out['maps']}")
+        if not omt:
+            out["note"] = f"no {DRIVE_NAMES_FILE} (--names-osm; `devtool route omt-pack --area rainier-park`): the drive plans on the Rainier map, whose graph has names"
         a, b = DRIVE_NAMES_FROM, DRIVE_NAMES_TO
         code, r = srv.call("POST", f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode=drive&wait=180000", timeout=300)
         rt = (r or {}).get("route") or {}
@@ -11365,20 +11336,16 @@ def drive_names_step(dev, args):
         try:
             srv.call("POST", "/nav/directions?open=0")
             srv.call("POST", "/route/clear")
-            if pushed:
-                dev.shell("rm", "-f", f"{ext}/{DRIVE_NAMES_FILE}", check_ok=False)
-                srv.call("POST", "/reload")
-            if rainier and rainier != DRIVE_NAMES_PACK:
-                srv.call("POST", f"/areas/rows/off?id=pack:{urllib.parse.quote(rainier)}&off=0")
         except Exception as e:
             print(f"[ui] drive-names cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+        if omt:
+            aside.back()
         if not was_running:
             dev.shell("am", "force-stop", pkg, check_ok=False)
         if not args.port:
             dev.adb("forward", "--remove", f"tcp:{port}", check_ok=False)
         if f"package:{PACKAGE}" in dev.shell("pm", "list", "packages", PACKAGE, check_ok=False).split():
             open_map(dev, *PARADISE, 13)
-    out["pushed"] = pushed
     out["seconds"] = round(time.time() - t0, 1)
     return {"ok": not errors, **out, **({"error": "; ".join(errors)} if errors else {})}
 # end T476
@@ -12027,7 +11994,7 @@ def panorama_1x_step(dev, args):
 # own Clear (T517: tapped, `GET /route` phase `idle`); the compact
 # card's More and a drag up on its top each expand it, Less and a drag down fold it. Then a route network building: an area of
 # the pack's tiles around Paradise (`POST /areas/fixture/tiles`), its graph dropped and held (T473's
-# `POST /areas/fixture/graph-stale`), the Rainier pack off, and a walk asked in it: the compact card with "Building routes for
+# `POST /areas/fixture/graph-stale`), no map there, and a walk asked in it: the compact card with "Building routes for
 # <area>" (frame `route-screen-building`). A build before T479 (no `ui.layout.card`) only gets the frames and shares, named
 # `...-before`, for the before and after pictures. Always after: the font scale and density put back, the area removed, the
 # pack on again, the route cleared, the debug build stopped if it was not running.
@@ -12096,13 +12063,14 @@ def route_screen_step(dev, args):
     density720 = int(round(w * 160 / 720))
     errors, notes, out = [], [], {"frames": {}, "mapShare": {}}
     fixture, rainier, area, direct = None, None, None, None
+    aside, taken = _aside(dev), False
     old = None
     try:
         srv.call("POST", "/route/clear")
-        rainier = _paradise_pack(srv)
+        rainier = _paradise_map(srv)
         out["rainierPack"] = rainier
         if not rainier:
-            return fail("no pack on the debug build holds Paradise (the rainier pack)")
+            return fail("no map on the debug build holds Paradise (the Rainier map)")
         fixture = sky_agree_fixture(dev, srv, args)
         walk = RS_WALK_MB if fixture.get("ready") else RS_WALK_RAINIER
         if not fixture.get("ready"):
@@ -12210,18 +12178,24 @@ def route_screen_step(dev, args):
         srv.call("POST", "/route/clear")
         srv.call("POST", "/search/clear")
         if not old:
-            # the compact card with T473's build line: an area of the pack's tiles, its graph dropped and held, a walk asked in it
-            code, seeded = srv.call("POST", f"/areas/fixture/tiles?pack={urllib.parse.quote(rainier)}&name={urllib.parse.quote(RS_AREA)}&ring={RS_RING}&detail=full", timeout=300)
+            # the compact card with T473's build line: an area of the Rainier files' tiles, its graph dropped and held, a walk asked in
+            # it with no map there (T589: the phone's own aside)
+            _map_files(dev, args)
+            aside.take()
+            taken = True
+            dev.shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", f"'dystopo://map?lat={lat}&lon={lon}&z=12'", "-n", debug.activity(pkg), timeout=60)
+            time.sleep(3)
+            srv = DebugServer(port, args.serial)
+            code, seeded = srv.call("POST", f"/areas/fixture/tiles?pack={device_maps.FIXTURE}&name={urllib.parse.quote(RS_AREA)}&ring={RS_RING}&detail=full", timeout=300)
             if code == 409:  # no online source in use: the direct sources, put back after
                 _, dd0 = srv.call("GET", "/firstrun/direct")
                 direct = bool((dd0 or {}).get("enabled"))
                 srv.call("POST", "/firstrun/direct?on=1")
-                code, seeded = srv.call("POST", f"/areas/fixture/tiles?pack={urllib.parse.quote(rainier)}&name={urllib.parse.quote(RS_AREA)}&ring={RS_RING}&detail=full", timeout=300)
+                code, seeded = srv.call("POST", f"/areas/fixture/tiles?pack={device_maps.FIXTURE}&name={urllib.parse.quote(RS_AREA)}&ring={RS_RING}&detail=full", timeout=300)
             area = (seeded or {}).get("id")
             if code != 200 or not area:
                 errors.append(f"POST /areas/fixture/tiles: {code} {str(seeded)[:200]}")
             else:
-                srv.call("POST", f"/areas/rows/off?id=pack:{urllib.parse.quote(rainier)}&off=1")
                 srv.call("POST", f"/areas/fixture/graph-stale?id={area}&holdMs={RB_HOLD_MS}&ask=1")
                 import threading
                 res = {}
@@ -12243,15 +12217,15 @@ def route_screen_step(dev, args):
             srv.call("POST", "/areas/fixture/graph-stale?holdMs=0")
             srv.call("POST", "/route/clear")
             srv.call("POST", "/search/clear")
-            if area:
-                srv.call("DELETE", f"/areas/{area}", timeout=120)
-            if rainier:
-                srv.call("POST", f"/areas/rows/off?id=pack:{urllib.parse.quote(rainier)}&off=0")
             if direct is not None:
                 srv.call("POST", f"/firstrun/direct?on={1 if direct else 0}")
-            sky_agree_fixture_off(dev, srv, fixture)
+            if not taken:
+                sky_agree_fixture_off(dev, srv, fixture)
         except Exception as e:
             print(f"[ui] route-screen cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+        if taken:
+            aside.back()
+            sky_agree_fixture_off(dev, None, fixture)
         if not was_running:
             dev.shell("am", "force-stop", pkg, check_ok=False)
         if not args.port:
@@ -12267,14 +12241,14 @@ def route_screen_step(dev, args):
 
 # T478
 # --- features: what the app is doing, said in a release build (T478, the idea of 2026-12-10) ------------------------------
-# On the debug build against the sweep's server (--server), the Paradise pack off: the public `rainier` box downloaded as a drawn
+# On the debug build against the sweep's server (--server), no map there (T589: the phone's own aside): the public `rainier` box downloaded as a drawn
 # area at Full detail and its route network built (T473's stage); then (1) the row's status line "Routes: ready" (frame
 # `background-work-row-ready`) and Settings › Data and storage's "Background work" list (frame `background-work-settings-ready`);
 # (2) the graph dropped (`POST /areas/fixture/graph-stale`): "Routes: not built" on the row (`GET /areas/rows`); (3) asked again
 # with a hold before each partition: "Routes: building N %" on the row (frame `background-work-row-building`) and "Routes:
 # building N % for <area>" in the list (frame `background-work-settings-building`), `GET /diagnostics` `backgroundWork` and the
 # dump's `work` section (`GET /debug/dump`) carrying it; (4) built: "Routes: ready" on the row and in the list again (frame
-# `background-work-settings-done`). Always after: the area removed, the hold ended, the pack on, the server put back.
+# `background-work-settings-done`). Always after: the area removed, the hold ended, the phone's own maps back, the server put back.
 BW_NAME = "Rainier work"
 BW_HOLD_MS = 4000
 BW_ROW_BUILDING = r"^Routes: building \d+ %$"
@@ -12315,13 +12289,13 @@ def background_work_step(dev, args):
     was_running = debug.app_pid(exe, args.serial, pkg) is not None
     port = args.port or _free_port()
     lat, lon = PARADISE
-    dev.shell("am", "force-stop", pkg, check_ok=False)
-    time.sleep(1)
+    aside = _aside(dev)
+    aside.take()  # stops the app
     dev.shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", f"'dystopo://map?lat={lat}&lon={lon}&z=12'", "-n", debug.activity(pkg), timeout=60)
     time.sleep(3)
     srv = DebugServer(port, args.serial)
     errors, out = [], {"frames": {}}
-    found, pack, area = None, None, None
+    found, area = None, None
 
     def rows_line():
         return bw_row_line(srv.call("GET", "/areas/rows", timeout=60)[1], area)
@@ -12355,9 +12329,6 @@ def background_work_step(dev, args):
         _, held = srv.call("GET", "/areas", timeout=60)
         for old in [a.get("id") for a in (held or {}).get("areas") or [] if a.get("name") == BW_NAME]:
             srv.call("DELETE", f"/areas/{old}", timeout=120)
-        pack = _paradise_pack(srv)
-        if pack:
-            srv.call("POST", f"/areas/rows/off?id=pack:{urllib.parse.quote(pack)}&off=1")
         srv.call("POST", "/areas/fixture/graph-stale?holdMs=0")
         srv.call("DELETE", "/areas/download")  # T489: a download still running from an earlier step would answer 409 'already running'
         code, started = srv.call("POST", f"/areas/download?ring={RB_RING}&detail=full&name={urllib.parse.quote(BW_NAME)}", timeout=120)
@@ -12434,12 +12405,11 @@ def background_work_step(dev, args):
                 srv.call("DELETE", f"/areas/{area}", timeout=120)
             for row in _roads_rows(srv).get("rows") or []:  # the country's roads row a new area's tap queues (T434)
                 srv.call("DELETE", f"/areas/{row['id']}", timeout=120)
-            if pack:
-                srv.call("POST", f"/areas/rows/off?id=pack:{urllib.parse.quote(pack)}&off=0")
             if found:
                 _restore_server(srv, found)
         except Exception as e:
             print(f"[ui] background-work cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+        aside.back()
         if not was_running:
             dev.shell("am", "force-stop", pkg, check_ok=False)
         if not args.port:
@@ -12545,9 +12515,9 @@ def route_fit_step(dev, args):
     fixture = None
     try:
         srv.call("POST", "/route/clear")
-        rainier = _paradise_pack(srv)
+        rainier = _paradise_map(srv)
         if not rainier:
-            return fail("no pack on the debug build holds Paradise (the rainier pack)")
+            return fail("no map on the debug build holds Paradise (the Rainier map)")
         fixture = sky_agree_fixture(dev, srv, args)
         walk = RS_WALK_MB if fixture.get("ready") else RS_WALK_RAINIER
         if not fixture.get("ready"):
@@ -12709,14 +12679,19 @@ def route_avoided_step(dev, args):
     port = args.port or _free_port()
     srv = DebugServer(port, args.serial)
     errors, out = [], {"from": AV_FROM, "to": AV_TO, "frames": {}}
-    others = []
+    aside, taken = _aside(dev), False
     try:
-        # T559: the route is planned on one pack: any other in use there joins its network and lengthens the route (each holds its
-        # own copy of the roads), so every other one is off for the step
-        keep = _paradise_pack(srv)
-        others = [p for p in dict.fromkeys(_packs_over(srv, *AV_FROM) + _packs_over(srv, *AV_TO) + _packs_over(srv, *PARADISE)) if p != keep]
-        out["pack"], out["packsOff"] = keep, others
-        _switch_packs(srv, others, off=True)
+        # T559: the route is planned on one map: any other in use there joins its network and lengthens the route (each holds its
+        # own copy of the roads). T589: where there is another, the phone's own go aside and the Rainier files are opened alone.
+        out["maps"] = sorted(set(_maps_over(srv, *AV_FROM) + _maps_over(srv, *AV_TO) + _maps_over(srv, *PARADISE)))
+        if len(out["maps"]) != 1:
+            files = _map_files(dev, args)
+            aside.take()
+            taken = True
+            dev.shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", f"'dystopo://map?lat={lat}&lon={lon}&z=12'", "-n", debug.activity(pkg), timeout=60)
+            time.sleep(3)
+            srv = DebugServer(port, args.serial)
+            out["alone"] = device_maps.import_map(srv.call, files)["map"]
         srv.call("POST", "/route/clear")
         a, b = AV_FROM, AV_TO
         code, r = srv.call("POST", f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode=bike&wait=240000", timeout=300)
@@ -12765,12 +12740,13 @@ def route_avoided_step(dev, args):
         errors.append(f"{type(e).__name__}: {e}")
     finally:
         try:
-            _switch_packs(srv, others, off=False)
             srv.call("POST", "/help/close")
             srv.call("POST", "/route/card?expanded=0")
             srv.call("POST", "/route/clear")
         except Exception as e:
             print(f"[ui] route-avoided cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+        if taken:
+            aside.back()
         if not was_running:
             dev.shell("am", "force-stop", pkg, check_ok=False)
         if not args.port:
@@ -12783,15 +12759,16 @@ def route_avoided_step(dev, args):
 
 
 # T578a
-# --- features: a map switched off, on again and deleted while routes are built ------------------------------------------------
-# On the debug build. Any switch opens every map anew and closes the files read so far, so a build under way must go on from the
-# new ones. A copy of the Paradise map (MS_NAME, the primary) beside it; every other map off; each piece held MS_HOLD_MS. Round
-# `build`: no piece there, the copy's build under way: the copy off (its own build ends, the first map's goes on), on again, and
-# deleted. Round `takeover`: both maps with the last release's one graph file (`POST /areas/fixture/old-graph?pack=`), the copy
-# deleted while its file is taken over, routes asked one after the other all the while. After each change a route on the map left
-# is the one it had before; at the end that map is ready, every piece finished before a change is still there, no more were made
-# than its blocks and one in work a change, nothing is built or read again afterwards, and `DystopoRouting` logged no failed build
-# and no ClosedChannelException. Other tags' ClosedChannelException lines are listed in `closedElsewhere`, not judged.
+# --- features: a map removed, added and removed again while routes are built --------------------------------------------------
+# On the debug build. Any change of the maps opens every map anew and closes the files read so far, so a build under way must go on
+# from the new ones. T589: no map can be switched off or made the first, so the change is a map's area deleted or its file opened,
+# on the Rainier files and a copy of them (MS_NAME, a byte longer: a map of its own), the phone's own maps aside; each piece held
+# MS_HOLD_MS. Round `build`: no piece there, one map's build under way: that map removed (its own build ends, the other's goes on),
+# added again, and removed. Round `takeover`: both maps with the last release's one graph file (`POST /areas/fixture/old-graph?pack=`),
+# one removed while its file is taken over, routes asked one after the other all the while. After each change a route on the map
+# left is the one it had before; at the end that map is ready, every piece finished before a change is still there, no more were
+# made than its blocks and one in work a change, nothing is built or read again afterwards, and `DystopoRouting` logged no failed
+# build and no ClosedChannelException. Other tags' ClosedChannelException lines are listed in `closedElsewhere`, not judged.
 MS_NAME = "switch-copy"
 MS_HOLD_MS = 700
 MS_WAIT_S = 240
@@ -12824,7 +12801,7 @@ def map_switch_errors(what, r):
 
 
 def route_map_switch_step(dev, args):
-    """T578a: maps switched off, on and deleted under a running build (see the block's comment)."""
+    """T578a: maps removed and added under a running build (see the block's comment)."""
     import threading
     t0 = time.time()
     pkg = debug.DEBUG_PACKAGE
@@ -12847,9 +12824,10 @@ def route_map_switch_step(dev, args):
     def log(tag="DystopoRouting"):
         return dev.shell("logcat", "-d", "-s", f"{tag}:*", check_ok=False) or ""
 
-    dev.shell("am", "force-stop", pkg, check_ok=False)
+    aside = _aside(dev)
+    aside.take()
     srv = launch()
-    errors, out, others, keep = [], {"from": a, "to": b}, [], None
+    errors, out = [], {"from": a, "to": b}
 
     def route(wait=MS_WAIT_S):
         t = time.time()
@@ -12863,29 +12841,29 @@ def route_map_switch_step(dev, args):
     def made(p):
         return (p.get("built") or 0) + (p.get("adopted") or 0)
 
-    def under_way(n, name):
-        """Asks for a route, which begins the build, and waits until [name]'s is at work and [n] pieces are there."""
+    def under_way(n, names):
+        """Asks for a route, which begins the build, and waits until one of [names]' is at work and [n] pieces are there: its name."""
         end = time.time() + 90
         srv.call("POST", f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode=bike&wait=1", timeout=60)
         while time.time() < end:
             st, _ = states()
-            if (st.get(name) or {}).get("status") == "building" and len(pieces()) >= n:
-                return True
+            at_work = next((x for x in names if (st.get(x) or {}).get("status") == "building"), None)
+            if at_work and len(pieces()) >= n:
+                return at_work
             time.sleep(0.3)
-        errors.append(f"no build of {name} with {n} pieces under way: {[(k, v.get('status'), v.get('progress')) for k, v in st.items()]}, {len(pieces())} pieces")
-        return False
+        errors.append(f"no build of {names} with {n} pieces under way: {[(k, v.get('status'), v.get('progress')) for k, v in st.items()]}, {len(pieces())} pieces")
+        return None
 
-    def copy_in():
-        _, l = srv.call("GET", "/packs")
-        files = next((p.get("files") or [] for p in (l or {}).get("packs") or [] if p.get("name") == keep), [])
-        for f in files:
-            role = "dem" if f.endswith("-dem.pmtiles") or f.endswith("/dem.pmtiles") else "outdoors"
-            sh("cp", f, f"files/packs/{MS_NAME}-{role}.pmtiles")
-        srv.call("POST", "/reload")
-        srv.call("POST", f"/packs/activate?name={MS_NAME}")
-        return files
+    def add(files):
+        t = time.time()
+        r = device_maps.import_map(srv.call, files)
+        out.setdefault("addedS", []).append(round(time.time() - t, 1))
+        return {"files": files, "area": r["area"], "map": r["map"]}
 
-    def finish(name, r, want, made0):
+    def remove(m):
+        device_maps.remove_map(srv.call, m["area"])
+
+    def finish(name, r, want, made0, keep):
         end = time.time() + MS_WAIT_S
         while time.time() < end:
             st, p = states()
@@ -12905,19 +12883,20 @@ def route_map_switch_step(dev, args):
         out[name] = {**{k: v for k, v in r.items() if k not in ("log", "later", "before", "after")}, "before": [len(x) for x in r["before"]], "after": len(r["after"]), "log": [x[-170:] for x in r["log"].splitlines() if re.search(r"again|cancelled|failed|pieces,", x)][-12:]}
 
     try:
-        srv.call("POST", f"/packs/delete?name={MS_NAME}")  # left by a run stopped before its cleanup
-        on = list(dict.fromkeys(_packs_over(srv, *a) + _packs_over(srv, *PARADISE)))
-        keep = "rainier" if "rainier" in on else (on or [None])[0]
-        others = [p for p in on if p != keep]
-        _switch_packs(srv, others, off=True)
+        files = _map_files(dev, args)
+        copy = {k: v.replace(f"/{device_maps.FIXTURE}-", f"/{MS_NAME}-") for k, v in files.items()}
+        for k, v in copy.items():
+            dev.shell(f"cp {files[k]} {v} && printf x >> {v} && chmod a+rw {v}", timeout=120)
+        one = add(files)
         first = route()
         want = first["distanceM"]
-        out["pack"], out["packsOff"], out["alone"] = keep, others, first
+        out["alone"] = first
         if first["code"] != 200 or not want:
-            return fail(f"the bike route on {keep} alone: {first}")
+            return fail(f"the bike route on {one['map']} alone: {first}")
 
-        # Round 1: no piece there, the copy (the primary) is built first
-        out["copied"] = copy_in()
+        # Round 1: no piece there; the map built first is the one removed, added and removed
+        two = add(copy)
+        out["maps"] = [one["map"], two["map"]]
         dev.shell("am", "force-stop", pkg, check_ok=False)
         sh("rm", "-rf", MS_DIR)
         srv = launch()
@@ -12925,24 +12904,33 @@ def route_map_switch_step(dev, args):
         dev.shell("logcat", "-c", check_ok=False)
         made0 = made(states()[1])
         r = {"routes": [], "before": [], "changes": 3}
-        if under_way(2, MS_NAME):
+        at_work = under_way(2, out["maps"])
+        left, gone = (two, one) if at_work == one["map"] else (one, two)
+        out["removed"] = gone["map"]
+        if at_work:
             r["before"].append(pieces())
-            _switch_packs(srv, [MS_NAME], off=True)  # no request holds the maps now: their files close under the build
-            asked = threading.Thread(target=lambda: r["routes"].append(route()))  # asked at the moment of the switch
+            asked = threading.Thread(target=lambda: (time.sleep(0.2), r["routes"].append(route())))  # asked while the map is removed
             asked.start()
-            if under_way(len(r["before"][-1]) + 2, keep):
+            remove(gone)
+            if under_way(len(r["before"][-1]) + 2, [left["map"]]):
                 r["before"].append(pieces())
-                _switch_packs(srv, [MS_NAME], off=False)
+                gone = add(gone["files"])
                 time.sleep(3 * MS_HOLD_MS / 1000)
                 r["before"].append(pieces())
-                srv.call("POST", f"/packs/delete?name={MS_NAME}")
+                r["buildingAtLast"] = [k for k, v in states()[0].items() if v.get("status") == "building"]
+                if not r["buildingAtLast"]:
+                    errors.append("build: nothing was built any more when the map was removed the second time (the scenario did not happen)")
+                remove(gone)
             asked.join(MS_WAIT_S + 40)
             r["routes"].append(route())
-            finish("build", r, want, made0)
+            finish("build", r, want, made0, left["map"])
 
-        # Round 2: both maps with the last release's graph, the copy deleted while its own is taken over, routes asked all the while
-        copy_in()
-        for n in (keep, MS_NAME):
+        # Round 2: both maps with the last release's graph, one removed while its own is taken over, routes asked all the while. Both
+        # opened anew: the graph is made from the map's file, which goes at the next start.
+        for x in device_maps.files_of(srv.call):
+            device_maps.remove_map(srv.call, x["id"])
+        left, gone = add(files), add(copy)
+        for n in (left["map"], gone["map"]):
             code, g = srv.call("POST", f"/areas/fixture/old-graph?pack={urllib.parse.quote(n)}", timeout=180)
             if code != 200:
                 errors.append(f"old-graph of {n}: {code} {g}")
@@ -12957,16 +12945,19 @@ def route_map_switch_step(dev, args):
                 time.sleep(0.5)
 
         had = len(pieces())
-        if under_way(had + 2, MS_NAME):
+        at_work = under_way(had + 2, [left["map"], gone["map"]])
+        if at_work == left["map"]:
+            left, gone = gone, left
+        if at_work:
             asker = threading.Thread(target=ask)
             asker.start()
             time.sleep(1.5)
             r["before"].append(pieces())
-            srv.call("POST", f"/packs/delete?name={MS_NAME}")
+            remove(gone)
             time.sleep(6)
             stop.set()
             asker.join(MS_WAIT_S + 40)
-            finish("takeover", r, want, made0)
+            finish("takeover", r, want, made0, left["map"])
         srv.call("POST", "/areas/fixture/graph-stale?holdMs=0")
         out["png"] = dev.screencap("route-map-switch")[0]
     except Exception as e:  # reported like Run.step does, after the cleanup
@@ -12974,13 +12965,11 @@ def route_map_switch_step(dev, args):
     finally:
         try:
             srv.call("POST", "/areas/fixture/graph-stale?holdMs=0")
-            srv.call("POST", f"/packs/delete?name={MS_NAME}")
-            if keep:
-                srv.call("POST", f"/packs/activate?name={urllib.parse.quote(keep)}")
-            _switch_packs(srv, others, off=False)
             srv.call("POST", "/route/clear")
         except Exception as e:
             print(f"[ui] route-map-switch cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+        dev.shell(f"rm -f {aside.external}/fixture/packs/{MS_NAME}-*", check_ok=False)
+        aside.back()
         if not was_running:
             dev.shell("am", "force-stop", pkg, check_ok=False)
         if not args.port:
@@ -14438,8 +14427,8 @@ def nav_drive_time_step(dev, args):
     try:
         srv.call("POST", "/nav/stop", timeout=60)
         srv.call("POST", "/route/clear")
-        if not _paradise_pack(srv):
-            return fail("no pack on the debug build holds Paradise (the rainier pack)")
+        if not _paradise_map(srv):
+            return fail("no map on the debug build holds Paradise (the Rainier map)")
         _name, a, b, mode = RS_DRIVE
         code, r = srv.call("POST", f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode={mode}&wait=240000", timeout=300)
         if code != 200:
@@ -14685,8 +14674,8 @@ def nav_landscape_step(dev, args):
     try:
         srv.call("POST", "/nav/stop", timeout=60)
         srv.call("POST", "/route/clear")
-        if not _paradise_pack(srv):
-            return fail("no pack on the debug build holds Paradise (the rainier pack)")
+        if not _paradise_map(srv):
+            return fail("no map on the debug build holds Paradise (the Rainier map)")
         _name, a, b, mode = RS_DRIVE
         code, r = srv.call("POST", f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode={mode}&wait=240000", timeout=300)
         if code != 200:
@@ -14977,8 +14966,8 @@ def nav_reroute_step(dev, args):
     try:
         srv.call("POST", "/nav/stop", timeout=60)
         srv.call("POST", "/route/clear")
-        if not _paradise_pack(srv):
-            return fail("no pack on the debug build holds Paradise (the rainier pack)")
+        if not _paradise_map(srv):
+            return fail("no map on the debug build holds Paradise (the Rainier map)")
         kept_before = kept()
         _name, a, b, mode = RS_DRIVE
         code, r = srv.call("POST", f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode={mode}&wait=240000", timeout=300)
@@ -15248,8 +15237,8 @@ def summit_log_step(dev, args):
         raise RuntimeError(f"no {pattern!r} on screen (texts: {dev.texts(nodes)[:30]})")
 
     try:
-        if not _paradise_pack(srv):
-            return fail("no pack on the debug build holds Paradise (the rainier pack)")
+        if not _paradise_map(srv):
+            return fail("no map on the debug build holds Paradise (the Rainier map)")
         sort_before = tui().get("sort")
         gpx = summit_log_gpx(int((time.time() - 6 * 3600) * 1000))
         code, r = srv.call("POST", "/tracks/import?name=" + urllib.parse.quote(SL_CREST_NAME), body=gpx.encode("utf-8"), timeout=120)

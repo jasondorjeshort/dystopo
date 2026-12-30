@@ -118,6 +118,13 @@ class PackManager private constructor(private val app: DystopoApp) {
 
     fun find(name: String): Listed? = list().firstOrNull { it.info.name == name }
 
+    /**
+     * T589: the map files [name] that a debug fixture copies tiles from: those in `fixture/packs` of the app's external folder, which the app never
+     * opens as a map nor makes an area of, else a map file of the phone's.
+     */
+    internal fun fixtureFiles(name: String): PackFiles? =
+        app.getExternalFilesDir(null)?.let { d -> PackSet.catalog(listOf(File(d, "fixture"))).firstOrNull { it.name == name } } ?: find(name)?.files
+
     fun json(): Map<String, Any?> {
         val active = activeName()
         val used = inUse().toSet()

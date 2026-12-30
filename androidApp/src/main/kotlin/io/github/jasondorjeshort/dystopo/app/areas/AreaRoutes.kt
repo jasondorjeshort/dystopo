@@ -191,7 +191,7 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   records a drawn area as a finished tile area from tiles already on the phone, with no request to the network: the area
  *   (a polygon `ring=lat,lon;...`, by default a ring around Paradise on Mount Rainier; `detail=full|medium|less`, medium by
  *   default; `name=`, "Paradise tiles" by default) gets the vector tiles of its download's rows that the pack <name>'s vector
- *   archive holds, copied into the online cache under the keys an area download writes (`Areas.keyPrefixes`, the current
+ *   archive holds (T589: its files in the external folder's `fixture/packs`, never opened as a map, else the map <name>'s), copied into the online cache under the keys an area download writes (`Areas.keyPrefixes`, the current
  *   version), a manifest of those rows (the vector item only: tiles the pack lacks are left out, the elevation is not
  *   seeded) and a record `done`, pinned, from the online source in use (409 without one). `skipOpen=1` copies as a download
  *   does next to an open map ([Reconciler]): a tile an open map answers is left out of the cache but stays in the
@@ -622,9 +622,9 @@ object AreaRoutes {
      */
     private fun seedTileArea(app: DystopoApp, q: Map<String, String>): Map<String, Any?> {
         val t0 = System.currentTimeMillis()
-        val packName = q["pack"] ?: throw IllegalArgumentException("pack=<name> (GET /areas/rows: pack:<name>)")
-        val listed = io.github.jasondorjeshort.dystopo.app.packs.PackManager.get(app).find(packName) ?: throw NoSuchElementException("no pack '$packName' on the phone")
-        val vector = listed.files.vector ?: throw IllegalArgumentException("pack '$packName' has no vector archive")
+        val packName = q["pack"] ?: throw IllegalArgumentException("pack=<name> (its files in fixture/packs of the app's external folder)")
+        val files = io.github.jasondorjeshort.dystopo.app.packs.PackManager.get(app).fixtureFiles(packName) ?: throw NoSuchElementException("no pack '$packName' on the phone")
+        val vector = files.vector ?: throw IllegalArgumentException("pack '$packName' has no vector archive")
         val service = OnlineService.get(app)
         val fetcher = service.fetcher ?: throw IllegalStateException("no online source in use (an area's tiles are kept under its keys)")
         val ring = (AreaOfInterest.fromQuery(mapOf("ring" to (q["ring"] ?: FIXTURE_RING))).shape as io.github.jasondorjeshort.dystopo.areas.AreaShape.Polygon).rings.single()
@@ -669,7 +669,7 @@ object AreaRoutes {
         val demCopied = sortedMapOf<Int, Int>()
         var demBytes = 0L
         val demItem = if (q["dem"] != "1") null else {
-            val dem = listed.files.dem ?: throw IllegalArgumentException("pack '$packName' has no elevation archive")
+            val dem = files.dem ?: throw IllegalArgumentException("pack '$packName' has no elevation archive")
             val want = AreaDownload.localManifest(area, fetcher.server).items.filterIsInstance<io.github.jasondorjeshort.dystopo.areas.TilesItem>()
                 .firstOrNull { it.route == io.github.jasondorjeshort.dystopo.areas.AreaManifest.ROUTE_DEM } ?: throw IllegalStateException("the area's manifest has no elevation item")
             val demPrefix = Areas.keyPrefixes(want.route, fetcher.server, held = false).first()
@@ -734,9 +734,9 @@ object AreaRoutes {
      */
     private fun seedRoadsRow(app: DystopoApp, q: Map<String, String>): Map<String, Any?> {
         val t0 = System.currentTimeMillis()
-        val packName = q["pack"] ?: throw IllegalArgumentException("pack=<name> (GET /areas/rows: pack:<name>)")
-        val listed = io.github.jasondorjeshort.dystopo.app.packs.PackManager.get(app).find(packName) ?: throw NoSuchElementException("no pack '$packName' on the phone")
-        val vector = listed.files.vector ?: throw IllegalArgumentException("pack '$packName' has no vector archive")
+        val packName = q["pack"] ?: throw IllegalArgumentException("pack=<name> (its files in fixture/packs of the app's external folder)")
+        val files = io.github.jasondorjeshort.dystopo.app.packs.PackManager.get(app).fixtureFiles(packName) ?: throw NoSuchElementException("no pack '$packName' on the phone")
+        val vector = files.vector ?: throw IllegalArgumentException("pack '$packName' has no vector archive")
         val fetcher = OnlineService.get(app).fetcher ?: throw IllegalStateException("no online source in use (a row's tiles are kept under its keys)")
         val country = io.github.jasondorjeshort.dystopo.boundaries.Countries.byCode(q["country"] ?: "USA") ?: throw NoSuchElementException("no country '${q["country"]}'")
         val area = io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsArea(country) ?: throw IllegalArgumentException("no area holds ${country.name}")

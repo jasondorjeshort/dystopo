@@ -1242,7 +1242,7 @@ _dip = {"a": [1, 0, 3]}
 assert ui._rb_dips(_dip) == _dip  # a real dip within one key still fails
 _one = {"a": [0, 1, 2]}
 assert ui._rb_top_series(_one) == [0, 1, 2] and ui._rb_top_series({}) == []  # one key: counts unchanged
-# T578a: a map switched under a running build (route-map-switch): green, then each fault the step must see
+# T578a: a map removed and added under a running build (route-map-switch): green, then each fault the step must see
 _ms = {"log": "I DystopoRouting: routes for m: block 11/331/722 read again, the maps were opened anew (ClosedChannelException)", "routes": [{"code": 200, "distanceM": 7465.4}] * 3, "wantM": 7465.4,
        "status": "ready", "before": [["a"], ["a", "b"]], "after": ["a", "b", "c"], "made": 4, "changes": 2, "later": ""}
 assert ui.map_switch_errors("x", _ms) == []
@@ -1319,21 +1319,19 @@ _taken = {"replan": {"card": {"did": "planned"}}, "routeId": "r2"}
 assert ui.t559_taken_faults("r1", _taken) == []
 for _bad in ({**_taken, "routeId": "r1"}, {**_taken, "routeId": None}, {**_taken, "replan": {"card": {"did": "held"}}}, {}):
     assert len(ui.t559_taken_faults("r1", _bad)) == 1, _bad
-_noPack = []  # (c) without a pack over Paradise is a red, not a pass
+_noPack = []  # (c) a map that does not open is a red, not a pass
 _quiet = types.SimpleNamespace(call=lambda *a, **k: (200, {}))
-_keep = {k: getattr(ui, k) for k in ("_t559_opening", "_t559_check", "_rb_watch", "_t559_nav_state")}
+_keep = {k: getattr(ui, k) for k in ("_t559_opening", "_t559_check", "_rb_watch", "_t559_nav_state", "_map_files")}
 ui._t559_opening, ui._t559_check = (lambda *a, **k: ({}, _quiet)), (lambda *a, **k: None)
 ui._rb_watch, ui._t559_nav_state = (lambda *a, **k: {"last": {}}), (lambda *a, **k: {})
+ui._map_files = lambda *a, **k: {"dem": "d", "osm": "o"}
 _time, ui.time = ui.time, types.SimpleNamespace(sleep=lambda s: None, time=iter(range(0, 10**6, 100)).__next__)
-ui.t559_scenarios(types.SimpleNamespace(screencap=lambda n: (n,)), _quiet, "a1", [], lambda: _quiet, None, {"frames": {}}, _noPack)
+ui.t559_scenarios(types.SimpleNamespace(screencap=lambda n: (n,)), _quiet, "a1", None, lambda: _quiet, None, {"frames": {}}, _noPack)
 ui.time = _time
 for _k, _v in _keep.items():
     setattr(ui, _k, _v)
-assert any("(T559 c) no pack" in e for e in _noPack), _noPack
+assert any("POST /packs/import: 200" in e for e in _noPack), _noPack
 assert ui.t559_cpu((100, 200), (150, 400)) == 75 and ui.t559_cpu(None, (1, 2)) is None and ui.t559_cpu((1, 2), (1, 2)) is None
-_rows = {"rows": [{"pack": "default", "bounds": [-122, 46, -121, 47], "off": False}, {"pack": "wide", "bounds": [-122, 46, -121, 47], "off": None},
-                  {"pack": "gone", "bounds": [-122, 46, -121, 47], "off": True}, {"pack": "far", "bounds": [6, 45, 7, 46]}, {"id": "area:1", "bounds": [-122, 46, -121, 47]}]}
-assert ui._packs_over(types.SimpleNamespace(call=lambda *a, **k: (200, _rows)), 46.78, -121.73) == ["default", "wide"]
 # A watch for an area ends on that area's build, not on the pack's `done` that was the last build before it.
 _seq = [{"area": "pack:default", "state": "done", "done": 480, "of": 480}, {"area": "a1", "state": "running", "done": 1, "of": 9}, {"area": "a1", "state": "done", "done": 9, "of": 9}]
 _srv = types.SimpleNamespace(call=lambda *a, **k: (200, {"build": _seq.pop(0)}))
@@ -1478,7 +1476,7 @@ _UI_FIRST = ("dev.tap(", "dev.tap_text(", "tracks_list(", "open_settings(", "clo
 def _cold_first(src):
     if "tile_area_fixture(" in src:
         return True
-    i = src.find('"force-stop"')
+    i = min((src.find(u) for u in ('"force-stop"', "aside.take()") if src.find(u) >= 0), default=-1)  # T589: Aside.take stops the app
     taps = [src.find(u) for u in _UI_FIRST if src.find(u) >= 0]
     return i >= 0 and i < min(taps or [len(src)])
 

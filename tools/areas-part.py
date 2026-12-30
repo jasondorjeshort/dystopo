@@ -16,12 +16,12 @@ What is pinned, since an earlier part or the clock could move a figure (`setup` 
 be is put back at the end):
 - the source: --server, the direct sources off (`POST /firstrun/direct?on=0`) before it is set. No server is an error: the
   part never reads the public map host. `grant` (T573b) has them on, each address pointed at a stand-in on this PC before that.
-- the maps over Rainier are switched off (a tile a map holds is not fetched), the trips' corridor width is 0 (a corridor is
-  a pinned area too) and other tile areas are removed; the tile cache is emptied, pinned tiles too, before each circle.
+- the phone's own maps and areas are moved aside with the app stopped (T589, tools/device_maps.py: a tile a map holds is not fetched)
+  and back at the end, after a run that was killed too (`python -I tools/device_maps.py back --serial S`); a step that needs a map
+  opens the fixture's Rainier files (--dem, --osm). The trips' corridor width is 0 (a corridor is a pinned area too); the tile cache is emptied, pinned tiles too, before each circle.
 - the clock: an opening may refresh offline maps by itself, by the day's count (`keepMapsUpToDate`), which would fetch or load the
   phone during a figure: set to `tap`. Nothing else in the steps reads the date.
-- the ground: `route-pieces` (T578c) also downloads circle D, at Lake McDonald in the public area `glacier-park`, when an offline map
-  lies over circle W; `search-lakes` needs the vector tiles there too. Before anything is deleted the server is asked which vector
+- the ground: `search-lakes` needs the vector tiles of circle D too, at Lake McDonald in the public area `glacier-park`. Before anything is deleted the server is asked which vector
   and elevation tiles it holds for the step's circles (`GET /live/sources`, which fetches none), and when one is lacking that step is
   skipped, with what is lacking as its reason. `server-pieces` (T583a) needs an offline map with elevation on the
   server whose box holds circle S's two blocks whole (that of Rainier, `docs/reference/machines.md`) and its routing pieces built, which the
@@ -79,6 +79,8 @@ def _load(name, file):
 
 
 fx = _load("two_maps_fixture", "two-maps-fixture.py")
+import device_maps  # noqa: E402  (T589)
+
 emu_reboot = _load("android_emu_reboot", "android_emu_reboot.py")
 frames = _load("android_check", "android-check.py")  # T572b: its pictures' reader
 standin = _load("osm_standin", "osm-standin.py")  # T573b
@@ -311,11 +313,36 @@ class Ctx:
         self.dev, self.server, self.out_dir, self.circle_runs, self.open_runs = dev, server, out_dir, circle_runs, open_runs
         self.other = other  # T580: a second server, for `search-other-server`
         self.old_apk, self.long = old_apk, long  # T572b: `blocks-move`, `blocks-move-long`
-        self.orphans, self.maps_off = [], []
+        self.orphans, self.map = [], None  # T589: the area of the map a step opened (add_map)
+        self.map_files = {}  # T589: "dem", "osm": the fixture map's files on this PC
+        self.aside = dev and device_maps.Aside(self._adb, fx.PACKAGE)
         self.keep = None  # T572b: why the phone must stay as it is
         self.names = dev and fx.ad.NamesOff(dev.exe, dev.serial)  # T573b: off before --old-apk is started (Move.install)
         self.older = False  # --old-apk is the app on the phone
         self.half = ""  # T573b: the one half of a step to run (HALVES); all without it
+
+    def _adb(self, *args, timeout=60):
+        return self.dev.adb(*args, timeout=timeout)[1]
+
+    def add_map(self):
+        """T589: the fixture's Rainier map opened as a user opens a file, the one map there beside the step's areas (the phone's own are aside,
+        setup): its name. It goes with the next [clear], as all areas do."""
+        self.drop_map()
+        r = device_maps.import_map(lambda m, path, timeout=60: self.dev.call(path, m, timeout)[:2], self.fixture_files())
+        self.map = r["area"]
+        return r["map"]
+
+    def fixture_files(self):
+        missing = [f for f in (self.map_files.get(k) for k in ("dem", "osm")) if not f or not os.path.isfile(f)]
+        if missing:
+            raise RuntimeError(f"setup, not the app: no map file {missing} on this PC (--dem, --osm)")
+        return device_maps.push_fixture(self._adb, fx.PACKAGE, self.map_files["dem"], self.map_files["osm"])
+
+    def drop_map(self):
+        if self.map:
+            self.dev.call(f"/areas/{self.map}", "DELETE", 300)
+            self.until("the map gone", lambda: all(a["id"] != self.map for a in self.ask("/areas/files")["areas"]), 60)
+            self.map = None
 
     def ask(self, path, method="GET", timeout=60):
         """The route's JSON; an error is raised, never read as an empty answer."""
@@ -450,6 +477,7 @@ class Ctx:
                 raise RuntimeError(f"removing area {r['id']}: {err}")
         for f in (self.dev.call("/areas/files", "GET", 60)[1] or {}).get("areas") or []:  # T585: opened files' areas; an older app has none
             self.dev.call(f"/areas/{f['id']}", "DELETE", 300)
+        self.map = None
         self.until("every tile area gone", lambda: not self.tile_areas(), 60)
         self.until("the loop's deletes", lambda: at_rest(self.ask("/areas/download")), 300, 0.5)
         self.ask("/online/cache/clear?pinned=1", "POST", 300)
@@ -497,10 +525,6 @@ class Ctx:
     def key(self):
         """The name the pinned server's copies start with."""
         return next(s["key"] for s in (self.ask("/online").get("fetcher") or {}).get("sources") or [] if s.get("url") == self.server) + "/"
-
-    def maps_here(self):
-        """The offline maps setup switched off: those over circle A, whose box holds Paradise too where they are Rainier's."""
-        return list(self.maps_off)
 
     def query(self, name, detail=DETAIL):
         lat, lon = CIRCLES[name]
@@ -600,7 +624,7 @@ def setup(ctx, found):
     settings, direct = ctx.ask("/settings"), ctx.ask("/firstrun/direct")
     code, night = ctx.dev.shell("cmd uimode night", timeout=30)
     found.update({"server": settings.get("server") or "", "direct": bool(direct.get("enabled")), "tripCorridorM": settings.get("tripCorridorM"),
-                  "keepMapsUpToDate": settings.get("keepMapsUpToDate") or "auto", "night": night.strip().rsplit(" ", 1)[-1], "maps": [], "areas": []})
+                  "keepMapsUpToDate": settings.get("keepMapsUpToDate") or "auto", "night": night.strip().rsplit(" ", 1)[-1], "areas": []})
     ctx.dev.shell("cmd uimode night no", timeout=30)
     ctx.ask("/settings?keepMapsUpToDate=tap", "POST")
     net = fx.network(ctx.dev, True)
@@ -611,14 +635,10 @@ def setup(ctx, found):
     if found["tripCorridorM"]:
         ctx.ask("/settings?tripCorridorM=0", "POST")
         ctx.ask("/areas/trips?wait=60000", "POST", 90)
-    lat, lon = CIRCLES["A"]
-    for r in ctx.ask("/areas/rows").get("rows") or []:
-        b = r.get("bounds")
-        if r.get("pack") and r.get("off") is False and isinstance(b, list) and len(b) == 4 and b[0] <= lon <= b[2] and b[1] <= lat <= b[3]:
-            ctx.ask(f"/areas/rows/off?id=pack:{urllib.parse.quote(r['pack'])}&off=1", "POST")
-            found["maps"].append(r["pack"])
-            ctx.maps_off.append(r["pack"])
     found["areas"] = [r.get("name") for r in ctx.tile_areas()]
+    found["aside"] = True  # T589: no map can be switched off: all the phone holds of maps and areas is moved aside, and back at the end
+    ctx.aside.take()
+    ctx.dev.restart()
     ctx.clear()
     ctx.wipe()  # every step from a process that began with these settings, over a store made new
 
@@ -641,9 +661,9 @@ def restore(ctx, found):
     if not found:
         return problems
     tried("the app", lambda: attach(ctx.dev))  # a step that failed in a start leaves the token of the process before
-    tried("areas", ctx.clear)
-    for p in found["maps"]:
-        tried(f"map {p}", lambda p=p: ctx.ask(f"/areas/rows/off?id=pack:{urllib.parse.quote(p)}&off=0", "POST"))
+    if found.get("aside"):  # what the steps left is deleted with it
+        tried("the phone's maps and areas", ctx.aside.back)
+        tried("the app", ctx.dev.restart)
     if found["tripCorridorM"]:
         tried("corridor width", lambda: ctx.ask(f"/settings?tripCorridorM={found['tripCorridorM']}", "POST"))
     tried("automatic refresh", lambda: ctx.ask(f"/settings?keepMapsUpToDate={found['keepMapsUpToDate']}", "POST"))
@@ -951,7 +971,6 @@ def step_area_readers(ctx):
 
     ctx.clear()
     key = ctx.key()  # before a case unsets the source
-    maps = ctx.maps_here()
     try:
         with open(READERS_TRACK, "rb") as fh:
             st, j, err = dev.call("/tracks/import?name=T567", "POST", 120, fh.read())
@@ -1010,14 +1029,12 @@ def step_area_readers(ctx):
         look(READERS, 13)
         credit("browsed-offline", of="")
         about("browsed-offline")
-        for m in maps:
-            ctx.ask(f"/areas/rows/off?id=pack:{urllib.parse.quote(m)}&off=0", "POST")
-        if maps:
-            ctx.ask("/settings?server=", "POST")
-            look(READERS, 14)
-            credit("map", of="map:")
-            read("map", "map:")
-            map_to_area(maps[0])
+        opened = ctx.add_map()
+        ctx.ask("/settings?server=", "POST")
+        look(READERS, 14)
+        credit("map", of="map:")
+        read("map", "map:")
+        map_to_area(opened)
     except Exception as e:  # what was read before it stays in the report
         bad.append(f"stopped: {type(e).__name__}: {e}"[:300])
     finally:
@@ -1026,7 +1043,7 @@ def step_area_readers(ctx):
         for what, f in {"the source": lambda: pin_server(ctx, ctx.server), "the route": lambda: ctx.ask("/route/clear", "POST"), "the open Trip details row": lambda: row_open and ctx.ask("/route/details?open=1", "POST"),
                         "the track": lambda: track and ctx.ask(f"/tracks/{track}", "DELETE"),
                         "the summits": lambda: ctx.ask("/beenthere/run?force=1", "POST", 600),
-                        "the maps": lambda: [ctx.ask(f"/areas/rows/off?id=pack:{urllib.parse.quote(m)}&off=1", "POST") for m in maps]}.items():
+                        "the map": ctx.drop_map}.items():
             try:
                 f()
             except Exception as e:
@@ -1042,7 +1059,6 @@ def step_area_readers(ctx):
 # A hike from circle A's middle to circle B's: the trail crosses the overlap, and the two circles are downloads of their own.
 PIECES_HOLD_MS = 1500
 PIECES_E = {"331/721", "331/722", "332/721", "332/722"}  # T578c: the blocks of circle E
-SWEEP_CIRCLES = ("W", "D")  # T578c: the first with a block that no offline map on the phone covers is removed under a roads row
 GROUND_ZOOMS = range(8, 15)  # T578c: the vector zooms of a circle's download
 GROUND_DEM_ZOOMS = range(6, 16)  # the elevation zooms of the deepest detail
 CELL_Z, CELL = 10, {"osm": 8, "dem": 4}  # T578c: from this zoom a download takes its tiles by whole cells, so many tiles a side (shared Cells.kt)
@@ -1063,9 +1079,8 @@ def blocks_under(box):
 
 
 def own_blocks(box, others):
-    """T578c: the blocks of an area's [box] that none of [others] touches, whose pieces go with the area. The box of every offline map on
-    the phone is one of them, switched off or not: the app keeps a piece as long as any map lies over it. None: a box that is not
-    known, which may lie over all of them."""
+    """T578c: the blocks of an area's [box] that none of [others] touches, whose pieces go with the area. None: a box that is not known,
+    which may lie over all of them."""
     if box is None or any(o is None for o in others):
         return set()
     return blocks_under(box) - set().union(*map(blocks_under, others))
@@ -1077,11 +1092,6 @@ def circle_box(name):
     dy = RADIUS_M / 111_200
     dx = dy / math.cos(math.radians(lat))
     return [lon - dx, lat - dy, lon + dx, lat + dy]
-
-
-def free_circle(others):
-    """T578c: the first of SWEEP_CIRCLES with a block that none of the boxes [others] touches, or None."""
-    return next((c for c in SWEEP_CIRCLES if own_blocks(circle_box(c), others)), None)
 
 
 def fetched(url):
@@ -1226,11 +1236,7 @@ def ground_problems(server, names, fetch=fetched):
 
 def pieces_ground(ctx, fetch=fetched):
     """T578c: why `route-pieces` is skipped here, or None: asked before the part deletes anything."""
-    boxes = [m.get("bounds") for m in ctx.ask("/areas/rows").get("rows") or [] if m.get("pack")]
-    name = free_circle(boxes + [circle_box("E")])
-    if name is None:
-        return f"every one of the circles {', '.join(SWEEP_CIRCLES)} lies under an offline map, which keeps its pieces"
-    return "; ".join(ground_problems(ctx.server, sorted({"W", "E", name}), fetch)) or None
+    return "; ".join(ground_problems(ctx.server, ["E", "W"], fetch)) or None
 
 
 def pieces_problems(r):
@@ -1275,10 +1281,9 @@ def made(p):
 def step_route_pieces(ctx):
     """One routing piece a map block, shared: a hike from one downloaded area into another; the last release's graph taken over
     with no piece built; a stop in the middle of a build, which loses at most the piece in work; and one circle removed with the
-    country's roads row on the phone (T578c): its pieces go, those of the other stay. That is asked of blocks no offline map on the
-    phone lies over, switched off or not, as such a map keeps them: those of circle W, or of circle D at Lake McDonald, far from
-    Rainier (SWEEP_CIRCLES). So the server must hold the vector tiles there too: [pieces_ground] looks before setup, without a
-    request that could make it fetch one from the public map host (the head's `the public map host` says how to start it)."""
+    country's roads row on the phone (T578c): its pieces go, those of the other stay. T589: no offline map lies over them (setup puts
+    the phone's own aside). The server must hold the circles' vector tiles: [pieces_ground] looks before setup, without a request that
+    could make it fetch one from the public map host (the head's `the public map host` says how to start it)."""
     ids = ctx.only("W", "E")
     a, b = PIECES_HIKE
 
@@ -1335,34 +1340,22 @@ def step_route_pieces(ctx):
         code, names = ctx.dev.runas(f"ls {status()['pieces']['dir']}", timeout=30)
         return sorted(piece_blocks(names.split()))
 
-    def free(box):
-        return own_blocks(box, [m.get("bounds") for m in ctx.ask("/areas/rows").get("rows") or [] if m.get("pack")] + [bounds("E")])
-
     def bounds(name):
         return next(x for x in ctx.tile_areas() if x["id"] == ids[name]).get("bounds")
-    gone, own = next((c for c in SWEEP_CIRCLES if free(circle_box(c))), None) if ctx.maps_here() else None, set()
-    if gone:
-        if gone not in ids:
-            ids[gone] = ctx.download(gone)[0]
-            ctx.ask(f"/areas/fixture/graph-stale?id={ids[gone]}&holdMs=0&ask=1", "POST")
-        own = free(bounds(gone))
-    if not ctx.maps_here():
-        r["swept"] = {"setup": "no offline map over Rainier is on the phone, whose tiles make the roads row"}
-    elif not own:
-        r["swept"] = {"setup": f"every one of the circles {', '.join(SWEEP_CIRCLES)} lies under an offline map, which keeps its pieces"}
-    else:
-        settled("E")
-        settled(gone)
-        row = ctx.ask(f"/areas/fixture/roads?pack={urllib.parse.quote(ctx.maps_here()[0])}&country=USA", "POST", 300)["id"]
-        had = blocks()
-        ctx.ask(f"/areas/{ids[gone]}", "DELETE", 300)
-        (c, d) = PIECES_HIKE[1], USE_HIKE[1]
-        inside = ctx.ask(f"/route?from={c[0]},{c[1]}&to={d[0]},{d[1]}&mode=hike&wait=300000", "POST", 330)
-        settled("E")
-        time.sleep(3)
-        r["swept"] = {"circle": gone, "own": sorted(own), "row": any(x.get("id") == row for x in ctx.tile_areas()), "before": had, "after": blocks(), "distanceM": (inside.get("route") or {}).get("distanceM")}
-        ctx.ask("/route/clear", "POST")
-        ctx.ask(f"/areas/{row}", "DELETE", 300)
+    gone, own = "W", own_blocks(bounds("W"), [bounds("E")])
+    ctx.fixture_files()
+    settled("E")
+    settled(gone)
+    row = ctx.ask(f"/areas/fixture/roads?pack={device_maps.FIXTURE}&country=USA", "POST", 300)["id"]
+    had = blocks()
+    ctx.ask(f"/areas/{ids[gone]}", "DELETE", 300)
+    (c, d) = PIECES_HIKE[1], USE_HIKE[1]
+    inside = ctx.ask(f"/route?from={c[0]},{c[1]}&to={d[0]},{d[1]}&mode=hike&wait=300000", "POST", 330)
+    settled("E")
+    time.sleep(3)
+    r["swept"] = {"circle": gone, "own": sorted(own), "row": any(x.get("id") == row for x in ctx.tile_areas()), "before": had, "after": blocks(), "distanceM": (inside.get("route") or {}).get("distanceM")}
+    ctx.ask("/route/clear", "POST")
+    ctx.ask(f"/areas/{row}", "DELETE", 300)
     bad = pieces_problems(r)
     return {**r, "error": "; ".join(bad) or None, "ok": not bad}
 # end T578a
@@ -2391,7 +2384,7 @@ def typed(ctx, find, old):
 
 
 def map_problems(r):
-    """What search got wrong over an offline map: after the update, and switched off and on under a build."""
+    """What search got wrong over an offline map: after the update, and removed and added again under a build."""
     out = []
     f = r["first"]
     if f["cutShort"] or f["top"] != SHARDS_NAMES["E"]:
@@ -2411,7 +2404,7 @@ def map_problems(r):
         out.append(f"the second start looked at {r['blocksCounted']} blocks in {r['lookMs']} ms again: {a}")
     s = r["switched"]
     if not s["under"] or s["failed"] or s["error"] or s["top"] != SHARDS_NAMES["E"]:
-        out.append(f"the map switched off and on under a build: {s}")
+        out.append(f"the map removed and added under a build: {s}")
     return out
 
 
@@ -2420,28 +2413,18 @@ SHARDS_SLACK_MS = 500  # the summaries read, and a chunk begun before the time w
 
 
 def step_search_map(ctx):
-    """The largest offline map here with the index file the last release kept of it: the first query after a start is whole; the file
-    read through, as with no memory for it, answers in time at each letter typed; the shards take the file's place; the next start
-    counts no block again; and the map switched off and on under a build is searched at its end."""
+    """An offline map (T589: a file opened, the only map there) with the index file the last release kept of it: the first query over
+    that file is whole; the file read through, as with no memory for it, answers in time at each letter typed; the shards take the
+    file's place; the next start counts no block again; and the map removed and added again under a build is searched at its end. The
+    file lies beside the map's copy, which goes at the next start: so both are asked in the process that opened the map."""
     ctx.clear()
-    lat, lon = CIRCLES["A"]
-    rows = [r for r in ctx.ask("/areas/rows").get("rows") or [] if r.get("pack") and isinstance(r.get("bounds"), list) and r["bounds"][0] <= lon <= r["bounds"][2] and r["bounds"][1] <= lat <= r["bounds"][3]]
-    if not rows:
-        raise RuntimeError("no offline map over Rainier on this phone")
-    row = max(rows, key=lambda r: r.get("bytes") or 0)
-    pack = urllib.parse.quote(row["pack"])
-
-    def switch(off):
-        ctx.ask(f"/areas/rows/off?id=pack:{pack}&off={off}", "POST")
+    name = ctx.add_map()
     find = Search(ctx)
-    switch(0)
     try:
-        find.as_before(f"pack={pack}")
+        find.as_before(f"pack={urllib.parse.quote(name)}")
         size = sum(o["bytes"] for o in find.index()["old"] or [])
-        ctx.dev.restart()
-        ctx.ready()
         first = find.query(SHARDS_NAMES["E"]) or {}
-        r = {"map": row["pack"], "mapBytes": row.get("bytes"), "oldIndexBytes": size,
+        r = {"map": name, "mapBytes": os.path.getsize(ctx.map_files["osm"]), "oldIndexBytes": size,
              "first": {"top": ((first.get("hits") or [{}])[0]).get("name"), "cutShort": first.get("cutShort", True), "queryMs": first.get("queryMs"), "rebuilt": find.index()["shards"]["rebuilt"]}}
         x = find.settled(maps=1)
         s = x["shards"]
@@ -2451,17 +2434,18 @@ def step_search_map(ctx):
         ctx.ready()
         s = find.settled(maps=1)["shards"]
         r["again"] = {k: s[k] for k in ("blocksCounted", "lookMs", "rebuilt")}
-        r["typed"] = typed(ctx, find, f"pack={pack}")
+        name = ctx.add_map()  # opened anew: its copy is there again for the old file
+        find.settled(maps=1)
+        r["typed"] = typed(ctx, find, f"pack={urllib.parse.quote(name)}")
         find.ran("the run with memory")
         r["files"] += len(find.settled(maps=1)["old"] or [])
         ctx.ask("/search/build", "POST")
         under = ctx.until("a build", lambda: find.index()["shards"]["building"], 120, 0.1)
-        switch(1)
-        switch(0)
+        ctx.add_map()  # the one there removed first
         x = find.settled(maps=1)
         r["switched"] = {"under": under, "failed": x["shards"]["failed"], "error": x["shards"]["error"], "top": find.top("E")["E"]}
     finally:
-        switch(1)
+        ctx.drop_map()
     bad = map_problems(r)
     return {**r, "error": "; ".join(bad) or None, "ok": not bad}
 
@@ -3444,24 +3428,19 @@ def step_reconcile(ctx):
     r["kill"] = {"tiles": len(less(both, alone)), "leftAtKill": len(less(at_kill, alone)), "lost": len(less(alone, after)), "left": len(less(after, alone)), "freed": len(less(both, after)),
                  "seconds": seconds, "trouble": loop().get("trouble"), "listed": any(x["id"] == b for x in ctx.tile_areas()), "keptShare": (ctx.ask(f"/areas/{a}").get("coverage") or {}).get("share")}
 
-    r["map"] = {"maps": ctx.maps_here(), "state": None, "fetched": None}
-    if r["map"]["maps"]:
-        def on_the_map(name):
-            ctx.clear()
-            ctx.look(14, name)
-            ctx.still()
-            area = ctx.ask("/areas/download?parts=before&made=1&state=partial&" + ctx.query(name, "less"), "POST", 120)["id"]
-            ctx.ask(f"/areas/{area}/retry", "POST", 120)
-            d = ctx.ended(area, f"circle {name} on the map's ground", 300)
-            return {**{k: d.get(k) for k in ("state", "fetched", "planned", "missing", "error")}, "share": (ctx.ask(f"/areas/{area}").get("coverage") or {}).get("share")}
+    r["map"] = {"maps": [], "state": None, "fetched": None}
+    def on_the_map(name):
         ctx.clear()
-        switch = lambda off: [ctx.ask(f"/areas/rows/off?id=pack:{urllib.parse.quote(m)}&off={off}", "POST") for m in ctx.maps_here()]
-        try:
-            switch(0)
-            r["map"].update(on_the_map("S"))
-            r["rim"] = on_the_map("A")
-        finally:
-            switch(1)
+        r["map"]["maps"] = [ctx.add_map()]
+        ctx.look(14, name)
+        ctx.still()
+        area = ctx.ask("/areas/download?parts=before&made=1&state=partial&" + ctx.query(name, "less"), "POST", 120)["id"]
+        ctx.ask(f"/areas/{area}/retry", "POST", 120)
+        d = ctx.ended(area, f"circle {name} on the map's ground", 300)
+        return {**{k: d.get(k) for k in ("state", "fetched", "planned", "missing", "error")}, "share": (ctx.ask(f"/areas/{area}").get("coverage") or {}).get("share")}
+    r["map"].update(on_the_map("S"))
+    r["rim"] = on_the_map("A")
+    ctx.drop_map()
     bad = reconcile_problems(r)
     return {**r, "error": "; ".join(bad) or None, "ok": not bad}
 # end T573a
@@ -6411,6 +6390,9 @@ def main(argv=None):
     ap.add_argument("--server", required=True, help="the server the phone downloads from, as the phone names it (http://10.0.2.2:<port>)")
     ap.add_argument("--other-server", default="", help="a second server with other tiles, for search-other-server")
     ap.add_argument("--old-apk", default="", help="a debug APK of the last published release, for blocks-move and parts-older")
+    repo_out = os.path.join(os.path.dirname(HERE), "out")
+    ap.add_argument("--dem", default=os.path.join(repo_out, "rainier-dem.pmtiles"), help="T589: the map file the steps over an offline map open, its elevation")
+    ap.add_argument("--osm", default=os.path.join(repo_out, "rainier-outdoors.pmtiles"), help="its map tiles")
     ap.add_argument("--long", action="store_true", help="run blocks-move-long too (half an hour)")
     ap.add_argument("--steps", default="", help="comma-separated; default all: " + ", ".join(STEPS))
     ap.add_argument("--half", default="", help="with one step of " + ", ".join(HALVES) + ": the one half of it to run: " + "; ".join(f"{k}: {', '.join(v)}" for k, v in HALVES.items()))
@@ -6439,6 +6421,7 @@ def main(argv=None):
         attach(dev)
         ctx = Ctx(dev, a.server, out_dir, a.circle_runs, a.open_runs, a.other_server, a.old_apk, a.long)
         ctx.half = a.half
+        ctx.map_files = {"dem": a.dem, "osm": a.osm}
         rep = run(ctx, names)
     except Exception as e:
         rep = {"schema": 1, "part": "areas", "steps": [], "error": f"{type(e).__name__}: {e}"[:500]}

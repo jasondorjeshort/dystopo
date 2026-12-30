@@ -136,8 +136,8 @@ bad = [srow("on", "outside", "online source", None, pr="No elevation data here",
 assert sorted(f["what"] for f in part.assertions({"rows": bad})) == sorted([
     "T340:same-source", "T340:outside-online", "T340:peaks-unfinished", "T340:same-sentence", "T340:panorama-empty"]), part.assertions({"rows": bad})
 
-# T352's block: peaks and a skyline in every row inside a map; its three rows (each map primary, an activate with the
-# Panorama open) read, with peaks, the same whichever map is primary, and no ClosedChannelException.
+# T352's block: peaks and a skyline in every row inside a map; its row (a map removed and opened
+# again with the Panorama open) read, with peaks and no ClosedChannelException.
 sm = part.summarize({"horizon": {"peaks": {"candidates": 5, "tilesRead": 9, "maps": ["rainier-wide"], "reason": None}},
                      "panorama": {"candidates": 4, "work": {"sweeps": [{}], "peaks": {"tiles": 12, "maps": ["rainier-fine"]}}}})
 assert sm["horizon"]["peakCandidates"] == 5 and sm["horizon"]["peakMaps"] == ["rainier-wide"] and sm["horizon"]["peakTiles"] == 9
@@ -149,57 +149,53 @@ def prow(net, place, inside, hc, pc, sweeps=2):
         "horizon": {"source": "2 offline maps", "peakCandidates": hc}, "panorama": {"source": "2 offline maps", "candidates": pc, "sweeps": sweeps}}}
 
 
-def t352(kind, name, hc=5, pc=4, closed=0, ok=True, source="2 offline maps"):
-    r = {"kind": kind, "ok": ok, "summary": {"horizon": {"peakCandidates": hc, "source": source}, "panorama": {"candidates": pc, "sweeps": 2}}}
-    r["primary" if kind == "primary" else "activated"] = name
-    if kind == "activate-open":
-        r["logcat"] = {"closedChannel": closed}
-    return r
+def t352(hc=5, pc=4, closed=0, ok=True):
+    return {"kind": "reopened-open", "reopened": "rainier-fine", "ok": ok, "logcat": {"closedChannel": closed},
+            "summary": {"horizon": {"peakCandidates": hc}, "panorama": {"candidates": pc, "sweeps": 2}}}
 
 
 good_rows = [prow("off", "inside-both", ["rainier-wide", "rainier-fine"], 5, 4), prow("off", "outside", [], 0, 0)]
-good_extra = {"rows": [t352("primary", "rainier-wide"), t352("primary", "rainier-fine"), t352("activate-open", "rainier-wide")]}
+good_extra = {"rows": [t352()]}
 assert part.assertions({"rows": good_rows, "t352": good_extra}) == [], part.assertions({"rows": good_rows, "t352": good_extra})
 assert part.assertions({"rows": good_rows}) == [], "a table without T352's rows from a run that did not install asserts nothing more"
 assert [f["what"] for f in part.assertions({"rows": good_rows, "install": {"ok": True}})] == ["T352:rows-missing"]
 bad_rows = [prow("on", "wide-only", ["rainier-wide"], 0, 3), prow("off", "fine-edge", ["rainier-wide", "rainier-fine"], 2, 0, 0)]
-bad_extra = {"rows": [t352("primary", "rainier-wide", hc=5), t352("primary", "rainier-fine", hc=0, source="offline map"),
-                      t352("activate-open", "rainier-wide", closed=2, ok=False)]}
+bad_extra = {"rows": [t352(hc=0, closed=2, ok=False)]}
 got = sorted(f["what"] for f in part.assertions({"rows": bad_rows, "t352": bad_extra}) if f["what"].startswith("T352"))
-assert got == sorted(["T352:horizon-peaks", "T352:panorama-peaks", "T352:horizon-peaks", "T352:unread", "T352:closed-channel",
-                      "T352:primary-matters"]), got
-assert [f["what"] for f in part.assertions({"rows": [], "t352": {"rows": good_extra["rows"][:2]}})] == ["T352:rows"]
+assert got == sorted(["T352:horizon-peaks", "T352:panorama-peaks", "T352:horizon-peaks", "T352:unread", "T352:closed-channel"]), got
+assert [f["what"] for f in part.assertions({"rows": [], "t352": {"rows": []}})] == ["T352:rows"]
 # end T352
 
-# T342's block: with the fine map off every reader is on the wide one, on again (no restart) it is read again, both off the
-# outside message with its action; the rows' switches and Storage's bytes in every case.
+# T342's block: with the fine map removed every reader is on the wide one, opened again (no restart) it is read again, both gone the
+# outside message with its action.
 W, F = fx.MAPS[0]["name"], fx.MAPS[1]["name"]
-def t342_row(case, in_use, hm, pm, off, pid=4242, message="none", action=False):
-    return {"case": case, "ok": True, "pid": pid, "horizonMaps": hm, "panoramaMaps": pm, "off": off, "storageBytes": {W: 10, F: 5},
+def t342_row(case, in_use, hm, pm, pid=4242, message="none", action=False):
+    return {"case": case, "ok": True, "pid": pid, "horizonMaps": hm, "panoramaMaps": pm,
             "summary": {"maps": {"inUse": in_use}, "map": {"mapMessage": message, "actionShown": action, "noPack": False, "cardVisible": False}}}
-t342_good = {"switches": [{"name": F, "off": True}], "rows": [
-    t342_row("fine-off", [W], [W], [W], {W: False, F: True}),
-    t342_row("fine-on-again", [W, F], [F, W], [F, W], {W: False, F: False}),
-    t342_row("both-off", [], None, None, {W: True, F: True}, pid=4343, message="outside", action=True)]}
+t342_good = {"changes": [{"name": F, "ok": True, "error": None}], "rows": [
+    t342_row("fine-removed", [W], [W], [W]),
+    t342_row("fine-opened-again", [W, F], [F, W], [F, W]),
+    t342_row("both-removed", [], None, None, pid=4343, message="outside", action=True)]}
 assert part.t342_assertions({"t342": t342_good}) == [], part.t342_assertions({"t342": t342_good})
 assert part.t342_assertions({}) == [], "a table without the block's rows asserts nothing"
-t342_bad = {"switches": [{"name": F, "off": True, "error": "HTTP 500"}], "rows": [
-    t342_row("fine-off", [W, F], [F, W], [W], {W: False, F: False}),
-    t342_row("fine-on-again", [W], [W], [W], {W: False, F: False}, pid=1),
-    t342_row("both-off", [], None, None, {W: True, F: True}, message="nothingHeld")]}
-t342_bad["rows"][0]["storageBytes"] = {W: 10, F: None}
+t342_bad = {"changes": [{"name": F, "ok": False, "error": "HTTP 500"}], "rows": [
+    t342_row("fine-removed", [W, F], [F, W], [W]),
+    t342_row("fine-opened-again", [W], [W], [W], pid=1),
+    t342_row("both-removed", [], None, None, message="nothingHeld")]}
 assert sorted(f["what"] for f in part.t342_assertions({"t342": t342_bad})) == sorted([
-    "T342:switch", "T342:rows-off", "T342:storage", "T342:fine-off-inUse", "T342:fine-off-horizon", "T342:on-again-inUse",
-    "T342:on-again-horizon", "T342:on-again-panorama", "T342:restarted", "T342:both-off-message"]), part.t342_assertions({"t342": t342_bad})
+    "T342:change", "T342:fine-removed-inUse", "T342:fine-removed-horizon", "T342:opened-again-inUse",
+    "T342:opened-again-horizon", "T342:opened-again-panorama", "T342:restarted", "T342:both-removed-message"]), part.t342_assertions({"t342": t342_bad})
 # T418: where tiles viewed earlier draw (`blank` false) the outside message has no line; a line there is the bug.
-def t418_both_off(blank, action):
-    r = t342_row("both-off", [], None, None, {W: True, F: True}, pid=4343, message="outside", action=action)
+def t418_both_gone(blank, action):
+    r = t342_row("both-removed", [], None, None, pid=4343, message="outside", action=action)
     r["summary"]["map"]["blank"] = blank
-    return {"t342": {"switches": [], "rows": t342_good["rows"][:2] + [r]}}
-assert part.t342_assertions(t418_both_off(False, None)) == []
-assert part.t342_assertions(t418_both_off(True, "Offline maps")) == []
-assert [f["what"] for f in part.t342_assertions(t418_both_off(False, "Offline maps"))] == ["T342:both-off-message"]
-assert [f["what"] for f in part.t342_assertions(t418_both_off(True, None))] == ["T342:both-off-message"]
+    return {"t342": {"changes": [], "rows": t342_good["rows"][:2] + [r]}}
+assert part.t342_assertions(t418_both_gone(False, None)) == []
+assert part.t342_assertions(t418_both_gone(True, "Offline maps")) == []
+assert [f["what"] for f in part.t342_assertions(t418_both_gone(False, "Offline maps"))] == ["T342:both-removed-message"]
+assert [f["what"] for f in part.t342_assertions(t418_both_gone(True, None))] == ["T342:both-removed-message"]
+# T589: an area made of a file is read under the file's name; another map's name stays.
+assert part.by_file_name({"inUse": [f"{W} (file)", f"{F} (file 2)", "rainier (file)"], "copy": f"map:{F} (file)@0a"}) == {"inUse": [W, F, "rainier (file)"], "copy": f"map:{F}@0a"}
 # end T342
 
 # T343's block: the three cards (held coarser, held whole, nothing held) and the chip and the button agreeing in every row.
@@ -285,27 +281,28 @@ whats = sorted(f["what"] for f in part.t341_assertions({"t341": t341_bad}))
 assert whats == ["T341:chip-no-data", "T341:cut-from-overview", "T341:map-cause", "T341:overview-offline", "T341:overview-online", "T341:unread"], whats
 # end T341
 
-# T354's block: GET /holdings against /why and the sky views, each map chosen in turn at the four places.
-def t354_row(chosen, place, vec, dem, members, hm, inside=True, read_zoom=14, horizon_zoom=14, why_vec=None, why_dem=None):
-    role = lambda s, ms: {"serves": s, "tilePathServes": s, "members": ms, "chosen": [m for m in ms if m == chosen], "pick": {"copy": f"map:{s}@0a", "step": "complete"}}
-    return {"chosen": chosen, "activate": True, "place": place, "inside": [W] if inside else [], "errors": [],
+# T354's block: GET /holdings against /why and the sky views, at the four places.
+def t354_row(place, vec, dem, members, hm, inside=True, read_zoom=14, horizon_zoom=14, why_vec=None, why_dem=None):
+    role = lambda s, ms: {"serves": s, "tilePathServes": s, "members": ms, "pick": {"copy": f"map:{s}@0a", "step": "complete"}}
+    return {"place": place, "inside": [W] if inside else [], "errors": [],
             "vector": role(vec, [vec] if vec else []), "dem": role(dem, members), "readZoom": read_zoom, "horizonZoom": horizon_zoom,
             "whyVector": why_vec if why_vec is not None else [m for m in [vec] if m], "whyDem": why_dem if why_dem is not None else [m for m in [dem] if m],
-            "whyPrimary": [chosen], "horizonMaps": hm, "panoramaMaps": hm}
-t354_good = {"rows": [t354_row(c, p, v, d, ms, hm, inside=ins, read_zoom=rz, horizon_zoom=rz) for c in (W, F) for (p, v, d, ms, hm, ins, rz) in (
+            "horizonMaps": hm, "panoramaMaps": hm}
+t354_good = {"rows": [t354_row(p, v, d, ms, hm, inside=ins, read_zoom=rz, horizon_zoom=rz) for (p, v, d, ms, hm, ins, rz) in (
     ("inside-both", W, F, [F, W], [F, W], True, 14), ("wide-only", W, W, [W], [F, W], True, 11),
     ("outside", None, None, [], [], False, None), ("fine-edge", W, W, [F, W], [F, W], True, 14))]}
 assert part.t354_assertions({"t354": t354_good}) == [], part.t354_assertions({"t354": t354_good})
 assert part.t354_assertions({}) == [], "a table without the block's rows asserts nothing"
-t354_bad = {"rows": [t354_row(W, "inside-both", W, W, [W, F], [F, W], why_dem=[F]),  # the chosen map ahead of the deeper one
-                     t354_row(F, "inside-both", W, F, [F, W], [F, W], read_zoom=11),
-                     t354_row(W, "wide-only", W, W, [W], [W]), t354_row(F, "wide-only", W, W, [W], [W])]}
+t354_bad = {"rows": [t354_row("inside-both", W, W, [W, F], [F, W], why_dem=[F]),  # the coarser map ahead of the deeper one
+                     t354_row("inside-both", W, F, [F, W], [F, W], read_zoom=11),
+                     t354_row("wide-only", W, W, [W], [W]), t354_row("wide-only", W, W, [W], [W])]}
 t354_bad["rows"][2]["errors"] = [{"read": "holdings", "status": 404}]
 t354_bad["rows"][3]["dem"]["tilePathServes"] = F
 t354_bad["rows"][1]["dem"]["pick"] = {"copy": f"map:{W}@0a", "step": "newer"}
 whats = sorted(f["what"] for f in part.t354_assertions({"t354": t354_bad}))
-assert whats == sorted(["T354:rows", "T354:why-dem", "T354:horizon-order", "T354:panorama-order", "T354:fine-inside", "T354:read-zoom",
-                        "T354:unread", "T354:dem-pick", "T354:dem-serves-tile-path", "T354:why-dem", "T354:chosen-matters"]), whats
+assert whats == sorted(["T354:why-dem", "T354:horizon-order", "T354:panorama-order", "T354:fine-inside", "T354:read-zoom",
+                        "T354:unread", "T354:dem-pick", "T354:dem-serves-tile-path", "T354:why-dem"]), whats
+assert [f["what"] for f in part.t354_assertions({"t354": {"rows": t354_good["rows"][1:]}})] == ["T354:rows"]
 # end T354
 
 # T356's block: an area's z15 cells inside the coarse map, offline and with no source set.
@@ -368,8 +365,8 @@ for net in ("off", "on"):
             t359_rows.append(t359_row(net, place, z, src, vec, m, msg="outside" if (net == "off" and place == "outside" and z >= 8) else "none"))
 t359_search = [{"network": n, "place": "wide-only", "reason": "found", "coverage": "vector", "hits": [part.T359_SEARCH]} for n in ("off", "on")] + \
               [{"network": n, "place": "outside", "reason": "no-map", "coverage": "no-map", "sentence": "Search needs an offline map here"} for n in ("off", "on")]
-t359_off = [dict(t359_row("all-off", "inside-both", 12, "a map here is off", None, None, network=False)), dict(t359_row("all-off", "outside", 12, "no data here", None, None, msg="outside", network=False))]
-t359_good = {"rows": t359_rows, "search": t359_search, "allOff": t359_off}
+t359_none = [dict(t359_row("no-map", "outside", 12, "no data here", None, None, msg="outside", network=False))]
+t359_good = {"rows": t359_rows, "search": t359_search, "noMap": t359_none, "removed": [{"ok": True}, {"ok": True}]}
 assert part.t359_assertions({"t359": t359_good}) == [], part.t359_assertions({"t359": t359_good})
 assert part.t359_assertions({}) == []
 t359_bad_rows = [dict(r) for r in t359_rows]
@@ -382,10 +379,10 @@ t359_bad_rows[4] = dict(t359_rows[4], mapMessage="none")  # off/outside/z12: no 
 t359_same = dict(t359_rows[8], holdings={"vector": {"tilePathServes": "rainier-fine"}, "dem": {"tilePathServes": "cache"}}, served={"demSameDepth": True})
 assert part.t359_assertions({"t359": dict(t359_good, rows=[t359_same] + t359_rows[1:])}) == [], "a cached tile at the map's own zoom is the map's to the chip"
 t359_bad = {"rows": t359_bad_rows, "search": [dict(t359_search[0], reason="tiles-only")] + t359_search[1:],
-            "allOff": [dict(t359_off[0], source="on this phone"), t359_off[1]]}
+            "noMap": [dict(t359_none[0], mapMessage="none")], "removed": [{"ok": True}, {"ok": False}]}
 whats = sorted(f["what"] for f in part.t359_assertions({"t359": t359_bad}))
 assert whats == sorted(["T359:network-test", "T359:on-phone-not-served", "T359:on-phone-not-served", "T359:network-not-named", "T359:network-not-named",
-                        "T359:already-not-on-phone", "T359:map-message", "T359:search-inside", "T359:all-off-chip"]), whats
+                        "T359:already-not-on-phone", "T359:map-message", "T359:search-inside", "T359:no-map-message", "T359:not-removed"]), whats
 # end T359
 
 # T600: the step edge-trails: its made-up tile read back, and its assertions on a good table and a bad one.
