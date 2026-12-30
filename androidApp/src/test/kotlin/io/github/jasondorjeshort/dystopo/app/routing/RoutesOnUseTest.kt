@@ -227,7 +227,7 @@ class RoutesOnUseTest {
         assertNull(failed.hoped, "nothing was looked for")
     }
 
-    /** T578e: of the way there could be, the blocks still to be built on the ground that hangs together with an end's, in its order, with a route or without. */
+    /** T578e: of the way there could be, the blocks still to be built on the ground that hangs together with an end's, in its order, with a route or without; that there are none is said beside a route alone. */
     @Test
     fun theBlocksOfTheWayHopedForAreThoseOfTheMapsAtItsEnds() {
         fun mid(x: Int) = WebMercator.yToLat(700.5, 11) to WebMercator.xToLon(300.5 + x, 11)
@@ -235,7 +235,7 @@ class RoutesOnUseTest {
             val (a, b) = mid(0) to mid(row.length - 1)
             val of = LongRoutes.Pieces(listOf(true, true), MetGaps.Hope(1.0, tiles.map { sq(it, 0).x to sq(it, 0).y }, listOf(a, b), 9))
             val found = RouteStop.joined(RouteResult.Found(Crow.plan(a.first, a.second, b.first, b.second, null)), of, at(Ground(row))).hoped
-            assertEquals(found, RouteStop.joined(RouteResult.Failed(RouteFailure.NOT_CONNECTED, "no route"), of, at(Ground(row))).hoped)
+            assertEquals(found?.ifEmpty { null }, RouteStop.joined(RouteResult.Failed(RouteFailure.NOT_CONNECTED, "no route"), of, at(Ground(row))).hoped, "without a route none is no answer")
             return found
         }
         assertEquals(listOf(sq(6, 0), sq(1, 0)), hoped("#o.o..o#", 6, 1, 3), "not the ground of another map halfway")
