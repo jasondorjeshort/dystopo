@@ -15,7 +15,7 @@ Every task is done only when: (1) `./gradlew check` passes (existing tests plus 
 ## Wave 62: the rest of one kind of map download (ADR 0089; split from wave 61 on 2026-12-29)
 
 **Why a wave of its own** (the owner, 2026-12-29: "Is this alpha 62 with wave 61? We need to keep those in sync." and "we'd want to just count this as a new wave even though it's an excension of the last?"): a wave has its alpha's number, so what is left of wave 61 after v0.1.61-alpha ships as v0.1.62-alpha and is wave 62. The plan, its critics, the files in series and the figures are wave 61's (`docs/tasks/wave-61.md`) and hold for these tasks; where a task or its text says "the last alpha", it is v0.1.62-alpha. The short wave of fixes that was called wave 62 is wave 63.
-**Order:** T621, T586, T620, T622 (small, whenever a lane is free), T583b, T587, T589, T590, T591 and T578e (T583b and T578e may be dropped if late), then the closing sweep, whole, and v0.1.62-alpha. T585, T618 and T619 are merged. Two heavy lanes at most.
+**Order:** T621, T586, T620, T622 (small, whenever a lane is free), T583b, T587, T589, T590, T591, with T578e beside them (in this wave for certain since 2026-12-30, the owner: "578e can fit into this wave."), then the closing sweep, whole, and v0.1.62-alpha. T585, T618 and T619 are merged. Two heavy lanes at most.
 **Not merged before the sweep of this wave:** nothing of T608 (another session's).
 
 ### T621. The areas steps do not depend on the week's public map [a tool's bug, found in T619, 2026-12-29; before the closing sweep and any run of an areas step]
