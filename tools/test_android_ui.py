@@ -2370,6 +2370,27 @@ for _i, _v, _says in ((1, [_cut], "no area"), (2, {}, "3 of 3 tiles gone"), (2, 
                       (1, [{**_note("m-outdoors.pmtiles"), "box": [-122, 46, -121.5, 47]}, _cut], "bounds")):
     _got = ui.moved_packs_problems(*[_v if _k == _i else _w for _k, _w in enumerate(_good)])
     assert len(_got) == 1 and _says in _got[0], (_says, _got)
+_more = ui.moved_packs_problems(_good[0], _good[1], {("a1", "osm"): {**_made, 5: "x"}}, *_good[3:])
+assert len(_more) == 1 and "1 tiles that the file did not have" in _more[0], _more
+# T587b: the files' own ground, the search box's rows, and what may differ after the update.
+assert all(ui.tile_of_id(_ap.standin.tile_id(*_k)) == _k for _k in ((0, 0, 0), (1, 1, 0), (8, 41, 90), (11, 331, 722), (14, 2650, 5777)))
+with tempfile.TemporaryDirectory() as _d:
+    _src, _own = os.path.join(_d, "s.pmtiles"), os.path.join(_d, "o.pmtiles")
+    _ap.write_map(_src, {**_tiles, (10, 165, 361): _gzip.compress(b"d"), (11, 330, 722): _gzip.compress(b"e"), (12, 660, 1445): _gzip.compress(b"f")}, {"name": "s"}, "mvt", [-121.95, 46.68, -121.45, 46.98])
+    ui.file_of_ground(_src, _own, lambda x, y: x == 330, _ap)
+    assert {ui.tile_of_id(t) for t in ui.map_file_tiles(_own)} == {(8, 41, 90), (10, 165, 361), (11, 330, 722), (12, 660, 1445)} and ui.map_file_head(_own)[1] == {"name": "s"}
+    _box = [v / 1e7 for v in _struct.unpack("<4i", bytes.fromhex(ui.map_file_head(_own)[0])[102:118])]
+    assert _box[0] == -121.95 and abs(_box[2] - (331 / 2048 * 360 - 180)) < 1e-6 and _box[1] == 46.68, _box
+_rows = ui.search_rows(["Search places", "Dege Peak", "Peak  \u00b7  7008 ft  \u00b7  11 mi  \u00b7  older", "Lost Lake", "Lake  \u00b7  0.4 mi", "\u00a9 a \u00b7 b"])
+assert _rows == [["Dege Peak", "Peak, 7008 ft, 11 mi", "older"], ["Lost Lake", "Lake, 0.4 mi", None]], _rows
+_was = {"Dege Peak from 1": _rows[:1], "Lake from 1": _rows, "Qzzyx from 1": []}
+_off = {**_was, "Lake from 1": [_rows[0], [*_rows[1][:2], "off"]]}
+assert ui.search_problems(_was, _was) == ui.search_problems(_was, _off) == ui.search_unfound(_was) == []
+for _now, _says in (({**_was, "Lake from 1": _rows[::-1]}, "finds"), ({**_was, "Lake from 1": []}, "finds"), ({"Lake from 1": _rows, "Qzzyx from 1": []}, "finds None"),
+                    ({**_was, "Dege Peak from 1": [[*_rows[0][:2], "paths"]]}, "other maps"), ({**_was, "Dege Peak from 1": [["Dege Peak", "Peak, 7008 ft, 12 mi", "older"]]}, "finds")):
+    _got = ui.search_problems(_was, _now)
+    assert len(_got) == 1 and _says in _got[0], (_says, _got)
+assert len(ui.search_unfound({"Dege Peak from 1": [[*_rows[0][:2], "paths"]], "Lake from 1": [], "Qzzyx from 1": _rows})) == 3
 assert ui.packs_unlooked(_good[1], _good[4], True, []) == []
 assert [_s[:20] for _s in ui.packs_unlooked([_note("m-outdoors.pmtiles", metadata=None), _note("cut-outdoors.pmtiles", metadata=None)], _good[4], False, None)] == [
     "the previous release", "the requests were no", "no metadata in the n"]

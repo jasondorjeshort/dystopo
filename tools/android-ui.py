@@ -91,10 +91,11 @@ Parts:
                downloaded from the server by taps (`area-previous`), and this build over it (`area-moved`): every tile it held is
                there with its bytes, in blocks but for the few the map fetched for itself, and Offline maps lists the same rows.
                T587, after it, with su: the previous build with eight map files (a pair, one switched off, terrain alone, a map alone, an
-               old name, one in the app's own storage, several over the same ground, one truncated; `packs-previous`), no host to be
+               old name, one in the app's own storage, each map of its own ground, one truncated; `packs-previous`), no host to be
                found by its name to the end; this build over it with 80 MB left on the phone (`packs-full`), killed five times (`packs-killed`), started
                again until the files are gone (`packs-gone`): every tile of every file is in the block store with its content, the truncated
-               file is there and its row says so, the route is the same, and no routing piece or search shard was built again.
+               file is there and its row says so, the route is the same, and no routing piece or search shard was built again. T587b: the search box answers the same
+               names, kinds, distances and order, from two places, before, with the files unpacked and with them gone.
   update       (T83) the in-app update by taps: --prev-apk (the published release) with the pack, a track and metric
                units, pointed at a mock releases API from its first start (update-api.txt in the app's external files
                dir; the mock on 127.0.0.1:--mock-port is 10.0.2.2 to the emulator; T99), whose own start-up check
@@ -4603,6 +4604,91 @@ PACK_ROOM = 80 << 20  # what the full phone has left for an app (app_free_kb): e
 PACK_LEAST = 48 << 20  # the least that may be free while the app works on such a phone: its reserve, less what else writes there
 PACK_ASKS = 100  # tiles the map may ask for itself after the upgrade that it did not ask for before; a map file brought anew is thousands
 PACK_TILE = re.compile(r"/[\w@.-]+/\d+/\d+/\d+(\.\w+)?")
+# T587b: the ground of each map file, as z11 columns or tiles of the sweep's map of Rainier: no two files are the same, and none but the switched-off one lies over another's ground.
+PACK_GROUND = {"rainier-outdoors.pmtiles": lambda x, y: x == 331, "paths-outdoors.pmtiles": lambda x, y: x == 330, "older-osm.pmtiles": lambda x, y: x in (332, 333),
+               "off-outdoors.pmtiles": lambda x, y: (x, y) == (331, 720)}
+# {what is typed: the map that alone has it, None: several or none}. The last names nothing.
+PACK_NAMES = {"Mystic Lake": "rainier", "Tolmie Peak": "paths", "Dege Peak": "older", "Shriner Peak": "older", "Skyscraper Mountain": "rainier", "Lake": None, "Falls": None, "Qzzyx": None}
+SEARCH_BUSY = r"^(Indexing places|Loading search index|Checking the downloaded area|Not enough memory to index|Search index failed|More places may match)"
+SEARCH_NONE = "No places match"
+
+
+def file_of_ground(src, path, holds, areas_part):
+    """T587b: a map file of the tiles of [src] on the z11 tiles that [holds] names, with those above them and the metadata of [src]."""
+    tiles, z11 = {}, set()
+    for t, b in raw_tiles(src).items():
+        z, x, y = tile_of_id(t)
+        if z >= 11 and holds(x >> z - 11, y >> z - 11):
+            tiles[z, x, y] = b
+            z11.add((x >> z - 11, y >> z - 11))
+    for t, b in raw_tiles(src).items():
+        z, x, y = tile_of_id(t)
+        if z < 11 and any((i >> 11 - z, j >> 11 - z) == (x, y) for i, j in z11):
+            tiles[z, x, y] = b
+    if not z11:
+        raise RuntimeError(f"{src} has no tile for {os.path.basename(path)}")
+    head, meta = map_file_head(src)
+    own = [v / 1e7 for v in struct.unpack("<4i", bytes.fromhex(head)[102:118])]
+    lon, lat = lambda x: x / 2048 * 360 - 180, lambda y: math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * y / 2048))))
+    xs, ys = [i for i, _ in z11], [j for _, j in z11]
+    areas_part.write_map(path, tiles, meta, "mvt", [max(own[0], lon(min(xs))), max(own[1], lat(max(ys) + 1)), min(own[2], lon(max(xs) + 1)), min(own[3], lat(min(ys)))])
+    return path
+
+
+def tile_of_id(t):
+    """(z, x, y) of an archive's tile number (the Hilbert curve of PMTiles)."""
+    z = 0
+    while t >= 4 ** z:
+        t -= 4 ** z
+        z += 1
+    x = y = 0
+    for k in range(z):
+        n = 1 << k
+        rx = 1 & t // 2
+        ry = 1 & (t ^ rx)
+        if ry == 0:
+            if rx:
+                x, y = n - 1 - x, n - 1 - y
+            x, y = y, x
+        x, y, t = x + n * rx, y + n * ry, t // 4
+    return z, x, y
+
+
+def search_rows(texts):
+    """T587b: the search box's results in their order: [name, "kind, other name, height, distance", the map it is said to be from (None: not said)]."""
+    out = []
+    for name, line in zip(texts, texts[1:]):
+        parts = line.split("  \u00b7  ")
+        if len(parts) < 2:
+            continue
+        of = None if re.fullmatch(r"[\d.,]+ (mi|ft|km|m)", parts[-1]) else parts.pop()
+        out.append([name, ", ".join(parts), of])
+    return out
+
+
+def search_problems(before, now):
+    """T587b: what the same searches answer otherwise than before the update; [before], [now]: {"<query> from <n>": search_rows}. The map a place is said to be from may only
+    become the one that was switched off and is on now."""
+    out = []
+    for q in sorted(set(before) | set(now)):
+        a, b = before.get(q), now.get(q)
+        if a is None or b is None or [r[:2] for r in a] != [r[:2] for r in b]:
+            out.append(f"the search for {q} finds {b}, before {a}")
+        elif any(x[2] != y[2] and y[2] != "off" for x, y in zip(a, b)):
+            out.append(f"the search for {q} names other maps: {[r[2] for r in b]}, before {[r[2] for r in a]}")
+    return out
+
+
+def search_unfound(rows):
+    """T587b: the queries that do not find the place they name first in the one map file that has it, and one for no place that finds some."""
+    out = []
+    for q, r in rows.items():
+        text = q.rsplit(" from ", 1)[0]
+        if PACK_NAMES[text] and not (r and r[0][0] == text and r[0][2] in (PACK_NAMES[text], "off")):
+            out.append(f"{q}: not found first in {PACK_NAMES[text]}: {r[:2]}")
+        elif bool(r) != (text != "Qzzyx"):
+            out.append(f"{q}: {r[:2]}")
+    return out
 
 
 def map_file_head(path):
@@ -4792,6 +4878,9 @@ def moved_packs_problems(made, notes, stored, files, cut, heads=None):
         got = stored.get((area, x["layer"]), {})
         lost = [t for t in tiles if t not in got]
         other = [t for t in tiles if t in got and got[t] != tiles[t]]
+        more = [t for t in got if t not in tiles]  # T587b: another file's
+        if more:
+            out.append(f"{name}: its area has {len(more)} tiles that the file did not have")
         if lost or other:
             out.append(f"{name}: {len(lost)} of {len(tiles)} tiles gone, {len(other)} other ones")
         if not x["gone"] or name in files:
@@ -4863,8 +4952,9 @@ def upgraded_packs(dev, args, new_apk, names):
     st, data = {}, f"/data/data/{PACKAGE}"
     inside, outside = f"{data}/files/packs", f"/data/media/0/Android/data/{PACKAGE}/files/packs"
     cut = "cut-outdoors.pmtiles"
-    # On the external storage but "inside": a pair, one switched off, terrain alone, a map alone, an old name; all map files over the same ground.
-    files = {"rainier-dem.pmtiles": args.dem, "rainier-outdoors.pmtiles": args.osm, "off-outdoors.pmtiles": args.osm, "paths-outdoors.pmtiles": args.osm, "older-osm.pmtiles": args.osm}
+    # On the external storage but "inside": a pair, one switched off, terrain alone, a map alone, an old name. T587b: each map file of its own ground, made in [previous].
+    small = os.path.join(dev.out, "t587")
+    files = {"rainier-dem.pmtiles": args.dem, **{n: os.path.join(small, n) for n in PACK_GROUND}}
 
     def skipped():
         return {"ok": None, "skipped": st["skip"]}
@@ -4975,12 +5065,13 @@ def upgraded_packs(dev, args, new_apk, names):
         dev.shell("am", "start", "-W", "-n", ACTIVITY, timeout=60)
         time.sleep(3)
         dev.shell("am", "force-stop", PACKAGE)
-        push_pack(dev, args.dem, args.osm)
+        os.makedirs(small, exist_ok=True)
+        for name, holds in PACK_GROUND.items():
+            file_of_ground(args.osm, files[name], holds, areas_part)
+        push_pack(dev, args.dem, files["rainier-outdoors.pmtiles"])
         for name, src in files.items():
             if not name.startswith("rainier-"):
                 dev.adb("push", src, f"{EXTERNAL}/packs/{name}", timeout=600)
-        small = os.path.join(dev.out, "t587")
-        os.makedirs(small, exist_ok=True)
         boxed, _ = square_of(args.dem, small, areas_part)  # a small elevation file of its own ground: terrain alone, in the app's own storage
         with open(args.osm, "rb") as a, open(os.path.join(small, cut), "wb") as b:
             b.write(a.read()[:-PACK_CUT])
@@ -5017,6 +5108,10 @@ def upgraded_packs(dev, args, new_apk, names):
         st["lines"], lined = lines("upgrade-packs-lines-before")
         st["listed"] = on_phone()
         st["heads"] = {**{n: map_file_head(src) for n, src in files.items()}, "inside-dem.pmtiles": map_file_head(boxed)}
+        st["found"], found_png = searches("upgrade-packs-search-before")
+        unfound = search_unfound(st["found"])
+        if unfound:
+            return fail(f"the previous release's search: {'; '.join(unfound[:4])}", searches=st["found"], png=found_png)
         # What the old build made of the maps, before anything is an area: whatever is made anew after the upgrade shows against it.
         st["built"], steady = all_built()
         if not st["built"]:
@@ -5029,7 +5124,41 @@ def upgraded_packs(dev, args, new_apk, names):
             st["asked"] = st["asks"].take()
         ok = r["ok"] and len(st["listed"]) == len(files) + 2 and bool(re.search(r"\b(km|mi)\b", st["route"]))
         return {"ok": ok, "files": st["listed"], "sha256": st["sums"], "tiles": {n: len(t) for n, t in st["made"].items()}, "route": st["route"], "built": sorted(st["built"]), "steady": steady,
-                "server": line, "asked": len(st.get("asked", [])), "rows": sheet_rows(st["rows"])[:40], "contourShare": {"beforeTheTrip": bare, "withTheTrip": st["trip"], "besideIt": st["lines"]}, "png": [r.get("png"), png, lined]}
+                "server": line, "asked": len(st.get("asked", [])), "rows": sheet_rows(st["rows"])[:40], "contourShare": {"beforeTheTrip": bare, "withTheTrip": st["trip"], "besideIt": st["lines"]}, "searches": st["found"], "png": [r.get("png"), png, lined, found_png]}
+
+    def searches(frame):
+        """T587b: {"<query> from <n>": search_rows} of PACK_NAMES typed into the search box over two places, so that the distances tell where each result lies; asked once the
+        search has built what it wants to."""
+        out, png = {}, None
+        for n, at in enumerate((PARADISE, PACK_LINES), 1):
+            open_map(dev, *at, 13, cold=True)
+            time.sleep(8)  # the link's camera move ends, and the map is there
+            for q in PACK_NAMES:
+                dev.shell("input", "tap", *map(str, search_box(dev)))
+                time.sleep(1)
+                type_text(dev, q.replace(" ", "%s"))
+                t0, last, shards = time.time(), None, None
+                while True:
+                    texts = [t.strip() for t in dev.texts(dev.nodes()) if t.strip()]
+                    rows, busy = search_rows(texts), next((t for t in texts if re.match(SEARCH_BUSY, t)), None)
+                    made = shard_files() if q == next(iter(PACK_NAMES)) else 1  # the first question starts the building: until it has been still for a while
+                    if not busy and (rows or SEARCH_NONE in texts) and made and rows == last and made == shards:
+                        if made == 1 or time.time() - since >= 25:
+                            break
+                    else:
+                        since = time.time()
+                    last, shards = rows, made
+                    if time.time() - t0 > 420:
+                        raise RuntimeError(f"the search for {q!r}: no lasting answer in 420 s: {busy or texts[:12]}")
+                    time.sleep(1)
+                out[f"{q} from {n}"] = rows
+                if q == "Lake" and n == 1:
+                    png = dev.screencap(frame)[0]
+                clear_search(dev)
+        return out, png
+
+    def shard_files():
+        return {f for f in built() if "/shards/" in f}
 
     def lines(name):
         """The contour lines' share of the view of [PACK_LINES], beside the kept trip, and its frame."""
@@ -5094,8 +5223,9 @@ def upgraded_packs(dev, args, new_apk, names):
         seconds = until("the first accounts", ends)
         r = map_settled(dev, "upgrade-packs-stored")
         now, lined = lines("upgrade-packs-lines-stored")
-        bad = lines_problems(st["lines"], now)
-        return {"ok": r["ok"] and not bad, **({"error": "; ".join(bad)} if bad else {}), "kills": seen, "seconds": seconds, "contourShare": contour_figures(st, r, now), "png": [r.get("png"), lined]}
+        found, found_png = searches("upgrade-packs-search-stored")
+        bad = lines_problems(st["lines"], now) + search_problems(st["found"], found) + search_unfound(found)
+        return {"ok": r["ok"] and not bad, "searches": found, **({"error": "; ".join(bad)} if bad else {}), "kills": seen, "seconds": seconds, "contourShare": contour_figures(st, r, now), "png": [r.get("png"), lined, found_png]}
 
     def gone():
         """The starts after it, one killed before the second account and one before a delete: the files go but the truncated one, every tile is in the store,
@@ -5111,6 +5241,8 @@ def upgraded_packs(dev, args, new_apk, names):
             until("the second accounts", done)
         r = map_settled(dev, "upgrade-packs-after")
         beside, lined = lines("upgrade-packs-lines-after")
+        found, found_png = searches("upgrade-packs-search-after")
+        bad += search_problems(st["found"], found) + search_unfound(found)
         line, _ = plan_and_keep(dev)
         texts, png = rows("upgrade-packs-list-after")
         now, _ = all_built(timeout=600)
@@ -5147,8 +5279,8 @@ def upgraded_packs(dev, args, new_apk, names):
         bad += lines_problems(st["lines"], beside)
         unlooked = packs_unlooked(notes(), cut, st["steady"], asked)
         return {"ok": False if bad else None if unlooked else True, **({"skipped": "in part: " + "; ".join(unlooked)} if unlooked else {}),
-                "contourShare": contour_figures(st, r, beside), "maps": table, "builtAnew": again, "tiles": sum(len(t) for t in st["made"].values()), "files": here, "route": line,
-                "asked": None if asked is None else {"all": len(asked), "tiles": sum(bool(PACK_TILE.fullmatch(p)) for _, p in asked), "newTiles": sorted({p for _, p in asked if PACK_TILE.fullmatch(p)} - {p for _, p in st["asked"]}), "others": sorted({f"{m} {p}" for m, p in asked if not PACK_TILE.fullmatch(p)})}, "rows": sheet_rows(texts)[:40], "png": [r.get("png"), png, lined], **({"error": "; ".join(bad)} if bad else {})}
+                "searches": found, "contourShare": contour_figures(st, r, beside), "maps": table, "builtAnew": again, "tiles": sum(len(t) for t in st["made"].values()), "files": here, "route": line,
+                "asked": None if asked is None else {"all": len(asked), "tiles": sum(bool(PACK_TILE.fullmatch(p)) for _, p in asked), "newTiles": sorted({p for _, p in asked if PACK_TILE.fullmatch(p)} - {p for _, p in st["asked"]}), "others": sorted({f"{m} {p}" for m, p in asked if not PACK_TILE.fullmatch(p)})}, "rows": sheet_rows(texts)[:40], "png": [r.get("png"), png, lined, found_png], **({"error": "; ".join(bad)} if bad else {})}
 
     def alive():
         if not st.get("skip"):

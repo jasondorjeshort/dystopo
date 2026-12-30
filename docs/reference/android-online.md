@@ -238,7 +238,8 @@ the walk over the areas, `BlockMoveWork.kt` its thread, gate and notification). 
 under it; elevation: a z13 tile) and layer, from the tiles each copy holds whole: complete to the deepest zoom, then the better
 schema (elevation: the deepest zoom the copy stores), then the newer data, then the key. A map's tiles are those its directory
 lists inside its box (one clipped at the edge is drawn, never counted; T572d: an elevation map's that the box cuts counts too where the
-file holds its edge tiles whole, `PackPrecedence.wholeElevation`, so it goes before a browsed one; the downloads fetch such a tile as before);
+file holds its edge tiles whole, `PackPrecedence.wholeElevation`, so it goes before a browsed one, and as an area it fills the
+blocks at its edge, T587);
 an area's are the tiles of its cells that are on the
 phone and its own (T572a, `areas/AreaCopies.kt`), whatever its download's state, so nothing by its outline nor what it skipped
 for a map. A tile in a block is its own. A loose one is where the area is held whole (a finished area answers as it always did),
