@@ -8,6 +8,7 @@ import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.packs.CatalogPack
 import io.github.jasondorjeshort.dystopo.packs.CatalogStatus
 import io.github.jasondorjeshort.dystopo.packs.InstalledPack
+import io.github.jasondorjeshort.dystopo.packs.PackBounds
 import io.github.jasondorjeshort.dystopo.packs.PackCatalog
 import io.github.jasondorjeshort.dystopo.packs.PackHash
 import io.github.jasondorjeshort.dystopo.packs.PackNames
@@ -275,9 +276,21 @@ class PackCatalogClient(private val manager: PackManager, packsDir: File) {
     )
 
     companion object {
-        /** T589: the one of [areas] that catalog map [p] is on this phone: made of the pack of that name (T587), or of files with the same content. */
+        /**
+         * T589: the one of [areas] that catalog map [p] is on this phone: made of files with the same content, or of the pack of that name (T587) where it is
+         * the same map, built anew or not ([sameGround]). Another map that only has the name is not on the phone.
+         */
         internal fun heldAs(p: CatalogPack, areas: List<FileAreas.Area>): FileAreas.Area? =
-            areas.firstOrNull { it.pack == p.name }
-                ?: areas.firstOrNull { a -> p.files.isNotEmpty() && p.files.all { f -> a.archives.any { PackHash.matches(f.sha256, it.dataset) } } }
+            areas.firstOrNull { a -> p.files.isNotEmpty() && p.files.all { f -> a.archives.any { PackHash.matches(f.sha256, it.dataset) } } }
+                ?: areas.firstOrNull { it.pack == p.name && sameGround(p.bounds, it.box) }
+
+        /** Whether [a] and [b] share at least half of the ground they cover together; a catalog that names no box does not say otherwise. */
+        internal fun sameGround(a: PackBounds?, b: PackBounds): Boolean {
+            a ?: return true
+            fun size(w: Double, h: Double) = w.coerceAtLeast(0.0) * h.coerceAtLeast(0.0)
+            val both = size(minOf(a.maxLon, b.maxLon) - maxOf(a.minLon, b.minLon), minOf(a.maxLat, b.maxLat) - maxOf(a.minLat, b.minLat))
+            val all = size(a.maxLon - a.minLon, a.maxLat - a.minLat) + size(b.maxLon - b.minLon, b.maxLat - b.minLat) - both
+            return both > 0 && both >= all / 2
+        }
     }
 }
