@@ -134,6 +134,7 @@ object PacksUi {
     const val FULL_LIST = "Full list"
     const val IMPORT_LINE = "Or import <name>-dem.pmtiles (and -outdoors.pmtiles) from this phone"
     const val IMPORT = "Import"
+    fun onPhoneAs(area: String) = "On this phone as the area \"$area\""
 }
 
 private val Ink = Color(0xFF2B2420)
@@ -525,6 +526,7 @@ private fun CatalogRow(r: PackCatalogClient.Row, onShow: () -> Unit, onDownload:
             else BasicText(CatalogOverlay.statusText(r).uppercase(Locale.US), style = TextStyle(color = color, fontSize = 12.sp, fontWeight = FontWeight.Bold))
         }
         BasicText(DownloadStatus.sizeText(p.bytes), style = TextStyle(color = Ink, fontSize = 14.sp))
+        r.area?.let { BasicText(PacksUi.onPhoneAs(it.name), style = TextStyle(color = Ink, fontSize = 13.sp)) } // T589: its actions are on that row
         if (PacksUi.detail == key) {
             val parts = listOfNotNull(
                 if (p.minZoom != null && p.maxZoom != null) "z${p.minZoom}-${p.maxZoom}" else null,
@@ -550,7 +552,7 @@ private fun CatalogRow(r: PackCatalogClient.Row, onShow: () -> Unit, onDownload:
             else when (r.status) {
                 CatalogStatus.AVAILABLE -> Chip("Download", onClick = onDownload)
                 CatalogStatus.UPDATE -> { Chip("Update", onClick = onUpdate); Chip("Remove", onClick = onDelete) }
-                CatalogStatus.INSTALLED, CatalogStatus.CHECKING -> Chip("Remove", onClick = onDelete)
+                CatalogStatus.INSTALLED, CatalogStatus.CHECKING -> if (r.area == null) Chip("Remove", onClick = onDelete)
                 CatalogStatus.DOWNLOADING -> {}
             }
         }

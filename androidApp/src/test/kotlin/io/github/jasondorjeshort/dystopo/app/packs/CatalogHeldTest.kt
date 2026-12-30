@@ -1,0 +1,46 @@
+package io.github.jasondorjeshort.dystopo.app.packs
+
+import io.github.jasondorjeshort.dystopo.areas.BlockLayer
+import io.github.jasondorjeshort.dystopo.packs.CatalogFile
+import io.github.jasondorjeshort.dystopo.packs.CatalogPack
+import io.github.jasondorjeshort.dystopo.packs.PackBounds
+import io.github.jasondorjeshort.dystopo.packs.PackRole
+import java.io.File
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+
+/** T589: a catalog map that is an area by now is found on the phone, so its row offers no second download of it. */
+class CatalogHeldTest {
+    private val box = PackBounds(-121.9, 46.7, -121.5, 46.95)
+    private val dem = "a".repeat(64)
+    private val map = "b".repeat(64)
+
+    private fun pack(name: String, vararg files: Pair<PackRole, String>) = CatalogPack(
+        name, name, null, box, 8, 14, null, 2, null, null, emptyList(), "", "h", files.map { (r, sha) -> CatalogFile(r, "f", "/out/f", 1, sha) },
+    )
+
+    private fun archive(layer: BlockLayer, copy: String, hash: String) = FileAreas.Archive(layer, copy, copy, hash, 1, 1, "i", 14, "")
+
+    private fun area(id: String, vararg archives: FileAreas.Archive) = FileAreas.Area(id, id, "$id (file)", 1, box, 8, 14, null, archives.toList())
+
+    private val packs = File("packs").absoluteFile
+
+    @Test
+    fun anAreaMadeOfThePackIsItAlsoWhenTheServersContentChanged() {
+        val a = area("a1", archive(BlockLayer.ELEVATION, File(packs, "rainier-dem.pmtiles").path, dem))
+        assertEquals(a, PackCatalogClient.heldAs(pack("rainier", PackRole.DEM to dem), listOf(a)))
+        assertEquals(a, PackCatalogClient.heldAs(pack("rainier", PackRole.DEM to "c".repeat(64)), listOf(a)))
+        assertNull(PackCatalogClient.heldAs(pack("paradise", PackRole.DEM to "c".repeat(64)), listOf(a)))
+    }
+
+    @Test
+    fun anImportedMapIsItOnlyWithAllOfItsContent() {
+        val both = area("a2", archive(BlockLayer.ELEVATION, "dem.pmtiles", dem), archive(BlockLayer.MAP, "map.pmtiles", map))
+        val half = area("a3", archive(BlockLayer.ELEVATION, "dem.pmtiles", dem))
+        val p = pack("rainier", PackRole.DEM to dem, PackRole.VECTOR to "sha256:$map")
+        assertNull(PackCatalogClient.heldAs(p, listOf(half)))
+        assertEquals(both, PackCatalogClient.heldAs(p, listOf(half, both)))
+        assertNull(PackCatalogClient.heldAs(pack("rainier"), listOf(both)), "a pack without a file is nowhere")
+    }
+}
