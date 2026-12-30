@@ -19,9 +19,9 @@ import java.io.File
 
 /**
  * T74: what the app keeps on disk, per store, with the budgets the user sets (PLANNING › Design goals, principle 3):
- * - `packs`: region packs (`files/packs/` and pushed ones in the external files dir), with their routing graphs and
- *   search indexes; not a cache (a pack is removed in the pack list), so no budget and no clear here. T578a: with the routing
- *   pieces of the downloaded map blocks (`files/routing/pieces/`, `routingPieces`), which packs and areas share.
+ * - `mapFiles` (T590; `packs` before): the maps that came as a file, outside the budget: the files that lie in the map folders still (`files/packs/` and
+ *   the external files dir), the copies of opened ones and what is unpacked of either ([FileBytes]); removed in Offline maps, so no clear here. With the
+ *   routing pieces (T578a, `routingPieces`) and search shards (T580) of every map on the phone, which the screen counts with the offline maps.
  * - `online`: tiles fetched from the server (DEM, map, glyphs) (T267: `no_backup/tiles/`, `cache/online/tiles/` before the
  *   move of ADR 0060 W2, both while a copy runs; `location` and `moveState` on the row; one LRU capped by
  *   `onlineCacheMb`); T91: the bytes and the cap count only unpinned tiles. T112: the contour and shade tiles made on
@@ -42,13 +42,13 @@ import java.io.File
  *
  * T112: `online`, `derived` and `sources` share one total budget ([CacheBudget], `budget` in the JSON: a preset or a
  * custom size, set with [setBudget]); each such row says its `floorBytes` and `share` of the total, and its own cap
- * (`capMb`, the `onlineCacheMb` and `contourCacheMb` settings) is a ceiling under it. Pinned areas and packs stay outside.
+ * (`capMb`, the `onlineCacheMb` and `contourCacheMb` settings) is a ceiling under it. Pinned areas and map files stay outside.
  */
 object Storage {
     const val ONLINE = "online"
     const val DERIVED = "derived"
     const val SOURCES = "sources"
-    const val PACKS = "packs"
+    const val MAP_FILES = "mapFiles"
     const val PINNED = "pinned"
     val CLEARABLE = listOf(ONLINE, DERIVED, SOURCES)
 
@@ -78,7 +78,7 @@ object Storage {
     fun packDirs(app: DystopoApp): List<File> = app.packRoots().map { File(it, PackSet.PACKS_DIR) }.filter { it.isDirectory }
 
     fun dirs(app: DystopoApp): Map<String, List<File>> = linkedMapOf(
-        PACKS to packDirs(app),
+        MAP_FILES to packDirs(app),
         ONLINE to OnlineService.get(app).cache.let { c -> listOfNotNull(c.dir, c.moveRoot) }, // T267: the store's root (and the old one while it is served)
         DERIVED to listOf(File(app.cacheDir, "contours")),
         SOURCES to listOf(File(app.cacheDir, "sources")),
@@ -153,6 +153,21 @@ object Storage {
         return fetched to made.mapValues { mapOf("tiles" to it.value[0], "bytes" to it.value[1]) }
     }
 
+    /**
+     * T590: the bytes of the maps that came as a file: [inFolders] those that are no areas yet or whose file is not deleted yet, with what lies beside them;
+     * [copies] of opened files, and every such area's notes; [unpacked] their blocks in the store. A map is counted wherever it lies, twice while it does twice.
+     */
+    internal class FileBytes(val inFolders: Long, val copies: Long, val unpacked: Long) {
+        val all: Long get() = inFolders + copies + unpacked
+
+        /** What of the store's [blocks] is the other areas'. */
+        fun rest(blocks: io.github.jasondorjeshort.dystopo.app.blocks.BlockStore.Bytes): Long = blocks.saved - unpacked + blocks.staged
+
+        companion object {
+            fun of(folders: List<File>, imports: File, unpacked: Long) = FileBytes(walkAll(folders).apparentBytes, walk(imports).apparentBytes, unpacked)
+        }
+    }
+
     /** `GET /storage` and the screen: every store with its bytes, budget and what it holds. */
     /** T406: the areas whose update runs or waits now: the "Older than the source" line leaves them out. */
     private fun updating(): Set<String> = io.github.jasondorjeshort.dystopo.app.areas.AreaDownload.let { d ->
@@ -178,30 +193,26 @@ object Storage {
         val onlineFetchedTiles = onlineHolds.values.sumOf { it["tiles"] ?: 0L }
         val derivedBytes = derived.bytes - derived.pinnedBytes + onlineMadeBytes
         val dirs = dirs(app)
-        val packsWalk = walkAll(dirs.getValue(PACKS))
         val pieces = io.github.jasondorjeshort.dystopo.app.routing.RoutePieces.store // T578a
         val searchShards = io.github.jasondorjeshort.dystopo.app.search.PlaceSearch.bytes() // T580: in the maps' row too, as the indexes beside the maps were
-        val ofFiles = io.github.jasondorjeshort.dystopo.app.packs.MapFiles.blockBytes()
-        val imports = walk(java.io.File(app.noBackupFilesDir, io.github.jasondorjeshort.dystopo.app.packs.FileAreas.DIR)).apparentBytes // T585: the copies of opened files
+        val ofFiles = FileBytes.of(dirs.getValue(MAP_FILES), File(app.noBackupFilesDir, io.github.jasondorjeshort.dystopo.app.packs.FileAreas.DIR), io.github.jasondorjeshort.dystopo.app.packs.MapFiles.blockBytes())
         val sourcesWalk = walkAll(dirs.getValue(SOURCES))
         fun dirsJson(k: String) = dirs.getValue(k).map { d ->
             val m = linkedMapOf<String, Any?>("path" to d.path)
-            if (walk || k == PACKS || k == SOURCES) {
+            if (walk || k == MAP_FILES || k == SOURCES) {
                 val w = walk(d)
                 m["files"] = w.files; m["apparentBytes"] = w.apparentBytes; m["diskBytes"] = w.diskBytes
             }
             m
         }
-        val packList = runCatching { io.github.jasondorjeshort.dystopo.app.packs.PackManager.get(app).list() }.getOrDefault(emptyList())
         val areas = runCatching { io.github.jasondorjeshort.dystopo.app.areas.Areas.all() }.getOrDefault(emptyList())
         val stores = linkedMapOf<String, Map<String, Any?>>(
-            PACKS to linkedMapOf(
+            MAP_FILES to linkedMapOf(
                 // T578a: and the routing pieces, which the maps' and areas' graph files became (they lay in these folders before)
-                "label" to STORE_OUTSIDE, "bytes" to packsWalk.apparentBytes + pieces.bytes() + searchShards + ofFiles + imports, "importsBytes" to ofFiles + imports, // T585
+                "label" to STORE_OUTSIDE, "bytes" to ofFiles.all + pieces.bytes() + searchShards, "importsBytes" to ofFiles.unpacked + ofFiles.copies, // T585
                  "budgetMb" to null, "clearable" to false,
-                "count" to packList.size, "routingPieces" to linkedMapOf("bytes" to pieces.bytes(), "files" to pieces.count()), "searchShardsBytes" to searchShards,
-                "packs" to packList.map { p -> mapOf("name" to p.info.name, "bytes" to p.files.files.sumOf { it.length() }) },
-                "dirs" to dirsJson(PACKS),
+                "routingPieces" to linkedMapOf("bytes" to pieces.bytes(), "files" to pieces.count()), "searchShardsBytes" to searchShards,
+                "dirs" to dirsJson(MAP_FILES),
             ),
             ONLINE to linkedMapOf<String, Any?>(
                 // T95: the entries and what they hold count the unpinned tiles only, like the bytes (T91). T112: downloaded tiles only.
@@ -213,8 +224,8 @@ object Storage {
                 "location" to online.moveJson()?.get("location"), "moveState" to online.moveJson()?.get("moveState"), // T267
             ) + budgetFields(CacheKind.ONLINE, onlineFetchedBytes),
             PINNED to linkedMapOf(
-                "label" to STORE_IN_BUDGET, "bytes" to pinned + world + blocks.saved - ofFiles + blocks.staged, "entries" to online.pinnedSize, "worldOverviewBytes" to world,
-                "blocksBytes" to blocks.saved - ofFiles, "stagedBytes" to blocks.staged, // T572a: what stopped downloads left, not shown as saved
+                "label" to STORE_IN_BUDGET, "bytes" to pinned + world + ofFiles.rest(blocks), "entries" to online.pinnedSize, "worldOverviewBytes" to world,
+                "blocksBytes" to blocks.saved - ofFiles.unpacked, "stagedBytes" to blocks.staged, // T572a: what stopped downloads left, not shown as saved
                 "budgetMb" to AppSettings.pinnedCacheMb, // T421: the overview counts (ADR 0075)
                 "setting" to "pinnedCacheMb", "clearable" to false, "areas" to areas.count { it.pinned && it.pack == null },
                 "holds" to if (onlineReady) onlineBreakdown(online, pinned = true) else null, // T95
@@ -286,7 +297,7 @@ object Storage {
     @Volatile var lastClear: Map<String, Any?>? = null
         private set
 
-    /** Empties [store] (`online`, `derived`, `sources`); returns what went. Packs are removed in the pack list. */
+    /** Empties [store] (`online`, `derived`, `sources`); returns what went. Map files are removed in Offline maps. */
     fun clear(app: DystopoApp, store: String): Map<String, Any?> {
         val before = System.currentTimeMillis()
         val result: Map<String, Any?> = when (store) {
@@ -311,7 +322,7 @@ object Storage {
                 FileTrees.deleteTree(dir, keepRoot = true)
                 mapOf("store" to store, "files" to w.files, "bytes" to w.apparentBytes)
             }
-            else -> throw IllegalArgumentException("store must be one of $CLEARABLE (got '$store'); packs are removed in the pack list")
+            else -> throw IllegalArgumentException("store must be one of $CLEARABLE (got '$store'); map files are removed in Offline maps")
         }
         lastClear = result + mapOf("ms" to System.currentTimeMillis() - before, "at" to before)
         if (store != SOURCES) app.reload() // the map asks again for what it showed from the cleared store

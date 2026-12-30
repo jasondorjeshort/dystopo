@@ -14,6 +14,7 @@ import io.github.jasondorjeshort.dystopo.app.packs.FileAreas
 import io.github.jasondorjeshort.dystopo.app.packs.FilesPause
 import io.github.jasondorjeshort.dystopo.app.packs.MapFiles
 import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
+import io.github.jasondorjeshort.dystopo.app.storage.Storage
 import io.github.jasondorjeshort.dystopo.areas.AreaAsk
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaPoint
@@ -345,6 +346,44 @@ class PackMigrationTest {
         }
         assertTrue(kill >= 20, "$kill")
         println("T587: killed at $kill steps")
+    }
+
+    /** T590: Storage's total is what the disk has, within 1%, while a map is a file, half unpacked, both, and an area alone; the figure is of a map file throughout. */
+    @Test
+    fun storageCountsAMapWhereverItLies() {
+        val p = Phone("storage")
+        for ((n, seed) in listOf("rainier-dem.pmtiles" to 1, "rainier-outdoors.pmtiles" to 2)) File(p.root, "packs/$n").let { it.parentFile!!.mkdirs(); p.tiles[it] = write(it, seed, 328, 14) }
+        val seen = ArrayList<Triple<Long, Long, Long>>()
+        fun count(stage: String) {
+            val blocks = p.store.bytes
+            val own = p.files.all().sumOf { blocks.files[it.id] ?: 0L }
+            val f = Storage.FileBytes.of(p.roots.map { File(it, PackSet.PACKS_DIR) }.filter { it.isDirectory }, p.imports, own)
+            assertEquals(0L, f.rest(blocks), "$stage: nothing here is another area's")
+            val total = Storage.totalOf(listOf(mapOf("bytes" to f.all), mapOf("bytes" to f.rest(blocks))), derivedPinned = 0)
+            val disk = p.roots.filter { it.isDirectory }.sumOf { r -> Storage.walk(r).apparentBytes }
+            assertTrue(kotlin.math.abs(total - disk) <= disk / 100, "$stage: Storage says $total, the disk has $disk")
+            println("T590: $stage: Storage $total, disk $disk")
+            seen += Triple(f.inFolders, f.unpacked, total)
+        }
+        count("a file")
+        var n = 0
+        p.step = { s -> if (s.startsWith("rename") && ".json" !in s && ++n == 4) throw Killed() }
+        try { p.begin() } catch (e: Killed) { }
+        p.step = {}
+        p.start()
+        count("half unpacked")
+        p.begin()
+        count("unpacked, the file there")
+        p.start()
+        p.begin()
+        assertTrue(p.tiles.keys.none { it.exists() })
+        count("an area")
+        val (file, half, both, area) = seen
+        assertEquals(0L, file.second)
+        assertTrue(half.second in 1 until both.second, "$seen")
+        assertEquals(0L, area.first)
+        assertEquals(both.second, area.second)
+        assertTrue(both.third > file.third && area.third < both.third, "$seen")
     }
 
     @Test

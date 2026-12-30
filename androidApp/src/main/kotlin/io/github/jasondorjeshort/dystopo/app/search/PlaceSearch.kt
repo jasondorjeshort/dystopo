@@ -106,7 +106,7 @@ object PlaceSearch {
         val busy: Boolean get() = status in BUSY
 
         fun json(): Map<String, Any?> = linkedMapOf(
-            "pack" to pack, "kind" to if (viewed) "cache" else if (area != null) "area" else "pack", "status" to status,
+            "pack" to pack, "kind" to if (viewed) "cache" else if (area != null) "area" else "map", "status" to status,
             "progress" to if (busy && total > 0) linkedMapOf("tiles" to done, "of" to total, "percent" to done * 100L / total) else null,
             "entries" to entries, "answers" to answers, "error" to error,
         ) + more()
