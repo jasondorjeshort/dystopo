@@ -69,8 +69,9 @@ class HttpError(val status: Int, message: String) : Exception(message)
  * OSM layer used to land 4 to 5 s after the contours because generation filled the tile pool. With
  * `genThreads` 0 everything goes to the tile pool as before. A generation request whose client has gone by the time a worker takes it is
  * dropped unanswered (MapLibre cancels tiles that left the view). One that is already generating is
- * finished and cached even if the client goes: under load MapLibre also dropped slow requests and
- * asked again, and stopping those threw the work away each time (a debug cold start never settled).
+ * finished and cached even if the client goes, so the work is there when the tile comes into view again:
+ * stopping it threw the work away each time (a debug cold start never settled). A tile that MapLibre gives up
+ * for want of an answer is not asked for again while it stays in view, so it is given long to wait ([MapHttp], T586).
  * Every pool records how long its requests waited in the queue and how long they ran ([poolStats],
  * `/stats` `server.pools`).
  *
