@@ -2289,7 +2289,7 @@ _real = {k: getattr(ui, k) for k in ("device", "Run", "default_apk", "release_wi
 _real_names, _apk = ui.debug.NamesOff, os.path.abspath(ui.__file__)
 _args = type("A", (), {"prev_apk": _apk, "apk": "new.apk", "server": "http://10.0.2.2:1", "no_skips": False})
 try:
-    ui.device, ui.Run, ui.debug.NamesOff = lambda a, b: _Phone(), lambda dev: _RunOf(), lambda exe, serial: _Names()
+    ui.device, ui.Run, ui.debug.NamesOff = lambda a, b: _Phone(), lambda dev, **k: _RunOf(), lambda exe, serial: _Names()
     _RunOf = type("_RunOf", (_real["Run"],), {})
     ui.release_with_pack = lambda *a, **k: _did.append("previous")
     ui.version_of, ui.map_settled, ui.open_map, ui.alive_and_clean = lambda d: (1, "x"), lambda *a: {"ok": False, "error": "x"}, lambda *a, **k: None, lambda d: {"ok": True}
@@ -2391,6 +2391,8 @@ for _now, _says in (({**_was, "Lake from 1": _rows[::-1]}, "finds"), ({**_was, "
     _got = ui.search_problems(_was, _now)
     assert len(_got) == 1 and _says in _got[0], (_says, _got)
 assert len(ui.search_unfound({"Dege Peak from 1": [[*_rows[0][:2], "paths"]], "Lake from 1": [], "Qzzyx from 1": _rows})) == 3
+_packs = [n for n, _ in ui.upgraded_packs(types.SimpleNamespace(out="."), types.SimpleNamespace(dem="d"), "n", None)]
+assert set(ui.PACK_REBOOTS) < set(_packs) and _packs.index("packs-rebuilt") == _packs.index("packs-gone") + 1, _packs
 _acc = {"a": (5, None), "b": (6, 7), "c": (None, None)}
 assert ui.held_problems(["a", "b"], _acc, {"a": 1, "b": 1}, {"a": 1, "b": 1}) == []
 assert ui.held_problems(["a", "c", "d"], _acc, {"a": 1, "c": 1, "d": 1}, {"c": 1, "d": 1}) == ["c: not unpacked before the look", "d: not unpacked before the look", "a: its file was not there after the look"]

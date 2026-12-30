@@ -96,7 +96,7 @@ Parts:
                again until the files are gone (`packs-gone`): every tile of every file is in the block store with its content, the truncated
                file is there and its row says so, the route is the same, and no routing piece or search shard was built again. T587b: the search box answers the same
                names, kinds, distances and order, from two places, before, with the maps unpacked and every file still there, with the files gone, and once more
-               with an index that the app built from the areas alone. The map "off" lies inside the ground of "rainier": no row can come from it alone.
+               with an index that the app built from the areas alone (`packs-rebuilt`). The map "off" lies inside the ground of "rainier": no row can come from it alone.
   update       (T83) the in-app update by taps: --prev-apk (the published release) with the pack, a track and metric
                units, pointed at a mock releases API from its first start (update-api.txt in the app's external files
                dir; the mock on 127.0.0.1:--mock-port is 10.0.2.2 to the emulator; T99), whose own start-up check
@@ -4251,7 +4251,7 @@ def part_upgrade(args):
     if not args.prev_apk or not os.path.isfile(args.prev_apk):
         return fail(f"--prev-apk not found: {args.prev_apk!r} (gh release download <previous tag> -p '*x86_64.apk')")
     dev = device(args, "")
-    run = Run(dev)
+    run = Run(dev, reboot_before=PACK_REBOOTS)
     st = {}
     new_apk = args.apk or default_apk(dev)
     run.no_skips = args.no_skips
@@ -4610,6 +4610,9 @@ def upgraded_area(dev, args, new_apk, names):
 
 # T587: the map files (packs) of the previous release become areas: the tiles of each are hashed on this PC, and after the last file went from the phone read
 # out of its block store as root. The phone finds no host by its name all along, so whatever is there after it was not fetched.
+# T587b: every cold start leaves some 0.3 GB with the emulator (finding 2026-11-05), and the part makes dozens: the steps before which the sweep may reboot it. Each starts with the
+# app stopped or an install, and leans on the phone's disk alone.
+PACK_REBOOTS = ("packs-previous", "packs-killed", "packs-gone", "packs-rebuilt")
 PACK_KILLS = (1, 2, 4, 7, 11)  # seconds after a start at which the app is killed, before it is left alone
 PACK_CUT = 1000  # bytes the truncated file lacks
 PACK_ROOM = 80 << 20  # what the full phone has left for an app (app_free_kb): enough for the small maps and the app's reserve of 64 MB, too little for rainier's elevation. Android
@@ -5001,6 +5004,7 @@ def upgraded_packs(dev, args, new_apk, names):
             took = {"space": space.end()} if space else {}
             if not st.get("skip"):
                 log()
+                su(dev, "sync")  # the sweep may stop the emulator before the next step
             why = crash() if r.get("ok") else None
             if why:
                 r.update(ok=False, error=f"the app crashed: {why}")
@@ -5239,6 +5243,7 @@ def upgraded_packs(dev, args, new_apk, names):
         first account; no file goes in the start that unpacked it. The large elevation file, for which there was no room before, has its own look at the lines, unpacked and there."""
         if st.get("skip"):
             return skipped()
+        names.off()  # looked at again: the phone may have been rebooted
         dem = "rainier-dem.pmtiles"
         # One thread does the work, area by area, so with the delete held the large file cannot be unpacked beside the others: two looks.
         ((now, lined), (found, found_png)), bad, stored = held(list(PACK_GROUND), lambda: (lines("upgrade-packs-lines-stored"), searches("upgrade-packs-search-stored")))
@@ -5275,8 +5280,11 @@ def upgraded_packs(dev, args, new_apk, names):
         return {f: (*map(int, su(dev, f"cd {data} && stat -c %s:%Y {f}").strip().split(":")), su(dev, f"cd {data} && sha256sum {f}").split()[0]) for f in found}
 
     def built_anew():
-        """T587b: the searches once more after the app has built its index from the areas' blocks alone. All others were answered from the one that the older build had made of the
+        """The searches once more after the app has built its index from the areas' blocks alone. All others were answered from the one that the older build had made of the
         map files. Taken away as root while the app is stopped, as the release build has no route for it; an index that is not there is built at the next use of the box."""
+        if st.get("skip"):
+            return skipped()
+        names.off()
         dev.shell("am", "force-stop", PACKAGE)
         had, files = indexes(), on_phone()
         su(dev, f"cd {data}/files/search/shards && rm -f *-search.idx *.sum blocks.sizes")
@@ -5289,14 +5297,15 @@ def upgraded_packs(dev, args, new_apk, names):
         out, png = searches("upgrade-packs-search-anew")
         has = indexes()
         told = [l.strip() for l in dev.shell("logcat", "-d", "-v", "threadtime", "-s", "DystopoSearch:I", timeout=60, check_ok=False).splitlines() if "built the search shard" in l]
-        bad = anew_problems(files, cut, had, left, t0, has, told) + [f"with the index built anew: {p}" for p in search_problems(st["found"], out) + search_unfound(out)]
-        return {"searches": out, "filesOnPhone": sorted(files), "removed": had, "removedAt": t0, "built": has, "log": told}, bad, png
+        bad = anew_problems(files, cut, had, left, t0, has, told) + search_problems(st["found"], out) + search_unfound(out)
+        return {"ok": not bad, "searches": out, "filesOnPhone": sorted(files), "removed": had, "removedAt": t0, "built": has, "builtLog": told, "png": png, **({"error": "; ".join(bad)} if bad else {})}
 
     def gone():
         """The starts after it, one killed before the second account and one before a delete: the files go but the truncated one, every tile is in the store,
         nothing built of the maps is built again, and the source is asked for no map."""
         if st.get("skip"):
             return skipped()
+        names.off()
         dev.shell("am", "force-stop", PACKAGE)
         pause_at(None)
         aimed()
@@ -5313,8 +5322,6 @@ def upgraded_packs(dev, args, new_apk, names):
         texts, png = rows("upgrade-packs-list-after")
         now, _ = all_built(timeout=600)
         again = sorted(st["built"] - now) + (sorted(now - st["built"]) if st["steady"] else [])
-        anew, wrong, anew_png = built_anew()
-        bad += wrong
         off = su(dev, f"cat {inside}/off /data/media/0/Android/data/{PACKAGE}/files/packs/off 2>/dev/null").split()
         wants = json.loads(su(dev, f"cat {data}/files/areas/wants.json"))["wants"]
         dev.shell("am", "force-stop", PACKAGE)
@@ -5347,8 +5354,8 @@ def upgraded_packs(dev, args, new_apk, names):
         bad += lines_problems(st["lines"], beside)
         unlooked = packs_unlooked(notes(), cut, st["steady"], asked)
         return {"ok": False if bad else None if unlooked else True, **({"skipped": "in part: " + "; ".join(unlooked)} if unlooked else {}),
-                "searches": found, "searchesAnew": anew, "contourShare": contour_figures(st, r, beside), "maps": table, "builtAnew": again, "tiles": sum(len(t) for t in st["made"].values()), "files": here, "route": line,
-                "asked": None if asked is None else {"all": len(asked), "tiles": sum(bool(PACK_TILE.fullmatch(p)) for _, p in asked), "newTiles": sorted({p for _, p in asked if PACK_TILE.fullmatch(p)} - {p for _, p in st["asked"]}), "others": sorted({f"{m} {p}" for m, p in asked if not PACK_TILE.fullmatch(p)})}, "rows": sheet_rows(texts)[:40], "png": [r.get("png"), png, lined, found_png, anew_png], **({"error": "; ".join(bad)} if bad else {})}
+                "searches": found, "contourShare": contour_figures(st, r, beside), "maps": table, "builtAnew": again, "tiles": sum(len(t) for t in st["made"].values()), "files": here, "route": line,
+                "asked": None if asked is None else {"all": len(asked), "tiles": sum(bool(PACK_TILE.fullmatch(p)) for _, p in asked), "newTiles": sorted({p for _, p in asked if PACK_TILE.fullmatch(p)} - {p for _, p in st["asked"]}), "others": sorted({f"{m} {p}" for m, p in asked if not PACK_TILE.fullmatch(p)})}, "rows": sheet_rows(texts)[:40], "png": [r.get("png"), png, lined, found_png], **({"error": "; ".join(bad)} if bad else {})}
 
     def alive():
         if not st.get("skip"):
@@ -5372,7 +5379,7 @@ def upgraded_packs(dev, args, new_apk, names):
                     with open(os.path.join(dev.out, f"{name}-opened.log"), "w", encoding="utf-8") as f:
                         f.write("\n".join(l for l in text.splitlines() if re.search(r"START u\d|wm_|notification_|sysui_|input_focus", l)))
         return name, run
-    return [opened(*s) for s in (("packs-previous", previous), ("packs-full", saying(full)), ("packs-killed", saying(killed, watch=True)), ("packs-gone", saying(gone, watch=True)), ("packs-alive", alive))]
+    return [opened(*s) for s in (("packs-previous", previous), ("packs-full", saying(full)), ("packs-killed", saying(killed, watch=True)), ("packs-gone", saying(gone, watch=True)), ("packs-rebuilt", saying(built_anew)), ("packs-alive", alive))]
 
 
 def held_problems(names, accounts, had, now):
