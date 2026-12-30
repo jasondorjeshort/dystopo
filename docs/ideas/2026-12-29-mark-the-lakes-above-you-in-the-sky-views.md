@@ -15,7 +15,10 @@ is in sight, on a tap, and leaves names without a tap out; the ghost marks of 20
 
 ## Open
 
-- Where the mark stands: at the lake's true bearing and angle, or on the lip in front of it, the ground the viewer sees.
+- Where the mark stands: probably on the near lip, the ground in front of the lake that the viewer sees (the owner,
+  2026-12-29: "Probably the lip toward you. Sounds tricky to calculate though."). The sweep's record (`GroundRecord`,
+  ADR 0087) looks to hold it already: the last rise before the lake's distance in its bearing. To check: a lip that is
+  itself hidden behind a nearer ridge (that rise is then the ridge's: no mark, or another kind).
 - How it differs from a summit's mark, so it does not read as water in sight.
 - Which lakes: named ones only, by size or distance, and how they share the room with the peaks' names.
 - Whether lakes in sight get the same mark.
