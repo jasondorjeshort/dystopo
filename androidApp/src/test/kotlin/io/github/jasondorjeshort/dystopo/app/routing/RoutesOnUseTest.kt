@@ -4,17 +4,24 @@ import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import io.github.jasondorjeshort.dystopo.render.ContourUnits
 import io.github.jasondorjeshort.dystopo.render.UnitFormat
 import io.github.jasondorjeshort.dystopo.routing.Crow
+import io.github.jasondorjeshort.dystopo.routing.Handover
 import io.github.jasondorjeshort.dystopo.routing.MetGaps
 import io.github.jasondorjeshort.dystopo.routing.PieceFile
 import io.github.jasondorjeshort.dystopo.routing.RouteFailure
+import io.github.jasondorjeshort.dystopo.routing.RouteJoin
+import io.github.jasondorjeshort.dystopo.routing.RouteLayer
 import io.github.jasondorjeshort.dystopo.routing.RouteResult
 import io.github.jasondorjeshort.dystopo.routing.TravelMode
+import io.github.jasondorjeshort.dystopo.routing.WayClass
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+
+/** T578e: a drive over the major roads, with a [straight] line for one of its ways on or off them, or without. */
+internal fun joinOf(straight: Boolean) = RouteJoin("a", "b", listOf(Handover("in", if (straight) RouteLayer.STRAIGHT else RouteLayer.CONNECTOR, 9.0, null, null, WayClass.PRIMARY, 46.0, -121.0, 46.0, -121.0)), 1, false, 1, 1, 1, straight)
 
 /** T578b: the way over map blocks ([RouteBlocks]) and what a route that stops says ([RouteStop]). Paradise and its road are public places. */
 class RoutesOnUseTest {
@@ -234,6 +241,28 @@ class RoutesOnUseTest {
         assertEquals(listOf(sq(6, 0), sq(1, 0)), hoped("#o.o..o#", 6, 1, 3), "not the ground of another map halfway")
         assertEquals(listOf(sq(1, 0)), hoped("#o..#", 1, 4), "one that has come since is not asked for")
         assertEquals(emptyList(), hoped("#o..#"))
+    }
+
+    /** T578e: that no way is hoped for is an answer beside a route on roads alone; beside a straight line or no route it is none, and is not kept for the next plan. */
+    @Test
+    fun noWayHopedForSettlesOnlyARouteOnRoadsAlone() {
+        fun mid(x: Int) = WebMercator.yToLat(700.5, 11) to WebMercator.xToLon(300.5 + x, 11)
+        val (a, b) = mid(0) to mid(4)
+        val plan = Crow.plan(a.first, a.second, b.first, b.second, null)
+        val none = MetGaps.Hope(null, emptyList(), listOf(a, b), 9)
+        val elsewhere = MetGaps.Hope(1.0, listOf(sq(2, 0).x to sq(2, 0).y), listOf(a, b), 9) // on no end's ground
+        for ((r, settles) in listOf(
+            RouteResult.Found(plan.copy(join = joinOf(straight = false))) to true, RouteResult.Found(plan.copy(join = joinOf(straight = true))) to false,
+            RouteResult.Failed(RouteFailure.NOT_CONNECTED, "no route") to false,
+        )) {
+            for (h in listOf(none, elsewhere)) assertEquals(if (settles) emptyList<Square>() else null, RouteStop.joined(r, LongRoutes.Pieces(listOf(true, true), h), at(Ground("#...o"))).hoped)
+            val kept = DrivesSettled { x, y -> x == y }
+            LongRoutes.noteHope(kept, "drive", r, none, "ground", 5)
+            assertEquals(settles, kept.has("drive", "ground", 5))
+            LongRoutes.noteHope(kept, "other", r, elsewhere, "ground", 5)
+            LongRoutes.noteHope(kept, "other", r, null, "ground", 5)
+            assertFalse(kept.has("other", "ground", 5))
+        }
     }
 
     /** T578d: a route found before goes on standing only on the pieces it was planned on: an area removed or a piece built anew may have taken its way. */

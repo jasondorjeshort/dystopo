@@ -297,8 +297,8 @@ class JoinedRouterTest {
         private fun map(name: String, columns: IntRange): DetailLayer = DetailLayer(name, TiledGraph(
             emptyList(), find = { x, y -> files[x to y]?.takeIf { x in columns && (x to y) in built - apart } }, lacking = { x, y -> (x to y) in files && ((x to y) !in built || (x to y) in apart) },
         ), 11, (built - apart).filter { it.first in columns }.map { TileIds.fromZxy(11, it.first, it.second) }) // the ground of the pieces that answer, as on the phone
-        fun route(toLon: Double = 1.3, met: MetGaps? = this.met, fits: (Long) -> Boolean = { true }, hoping: (RouteResult) -> Boolean = { true }) =
-            JoinedRouter(listOf(map("start", 1024..1025), map("end", 1030..1031)), b, met = met, fits = fits, hoping = hoping).route(0.1, 0.1, 0.1, toLon, TravelMode.DRIVE)
+        fun route(toLon: Double = 1.3, met: MetGaps? = this.met, fits: (Long) -> Boolean = { true }, hoping: (RouteResult) -> Boolean = { true }, back: Boolean = false) =
+            JoinedRouter(listOf(map("start", 1024..1025), map("end", 1030..1031)), b, met = met, fits = fits, hoping = hoping).route(0.1, if (back) toLon else 0.1, 0.1, if (back) 0.1 else toLon, TravelMode.DRIVE)
 
         /** The bytes of the pieces of the end's map, as their files' headers have them. */
         fun endBytes(): Long = built.filter { it.first >= 1030 }.sumOf { files.getValue(it).archive!!.entries.sumOf { e -> e.length.toLong() } }
@@ -439,6 +439,39 @@ class JoinedRouterTest {
         w.apart += 1025 to 1022
         assertTrue(found(w.route()).join!!.straight, "no road out of the one block that is there")
         assertTrue((1025 to 1023) in w.hoped()!!, "${w.hoped()}")
+    }
+
+    /** T578e: no way hoped for, and still a piece helps: [r] is no answer to leave the asking at, and with [built] the drive is there. */
+    private fun assertNotRuledOut(r: RouteResult, met: MetGaps, piece: Pair<Int, Int>, built: () -> RouteResult) {
+        assertTrue(r is RouteResult.Failed || (r as RouteResult.Found).plan.join!!.straight, "$r")
+        assertEquals(emptyList(), met.hope!!.tiles)
+        assertTrue(piece in met.gaps.map { it.x to it.y }, "${met.gaps}")
+        assertFalse(met.hope!!.none(r), "a piece that was met may still help")
+        val then = built()
+        assertIs<RouteResult.Found>(then, "$then")
+    }
+
+    /** T578e, T613: an end no major road reaches takes a straight line, which the second search does not draw: the piece missing at the other end is met all the same. Both ways round. */
+    @Test
+    fun aPieceIsNotRuledOutWhereTheOtherEndNeedsAStraightLine() {
+        val hole = setOf(1025 to 1022, 1025 to 1023)
+        for (back in listOf(false, true)) {
+            val w = Blocks(listOf(WayLine.of(minor, 0.1 to 0.1, 0.1 to 0.2, 0.2 to 0.2), WayLine.of(bMotorway, 0.2 to 0.2, 0.2 to 0.3514)), listOf(WayLine.of(minor, 0.1 to 1.0549, 0.1 to 1.35)))
+            w.built -= hole
+            assertNotRuledOut(w.route(back = back), w.met, 1025 to 1023) { w.built += hole; w.route(back = back, met = null) }
+            assertEquals(listOf(if (back) "out" else "in"), straightSides(found(w.route(back = back, met = null))), "the end's own line stays, the other end's goes")
+        }
+    }
+
+    /** T578e: the missing block's road meets the major roads beyond its border, within 150 m of it or 2 km on: no major road runs over the block, and the second search finds no way out of it. */
+    @Test
+    fun aPieceIsNotRuledOutWhoseRoadMeetsTheMajorRoadsOutsideIt() {
+        for (west in listOf(0.3525, 0.37)) {
+            val w = Blocks(listOf(WayLine.of(minor, 0.1 to 0.1, 0.1 to 0.2, 0.2 to 0.2), WayLine.of(bMotorway, 0.2 to 0.2, 0.2 to eastEdge - 1e-6)), ends, graph(WayLine.of(bMotorway, 0.2 to west, 0.2 to 0.7), WayLine.of(bMotorway, 0.2 to 0.7, 0.2 to 1.5), source = GraphSource("roads-z7-graph.idx", "b", "", 7, 0, drive = true)))
+            w.built -= setOf(1025 to 1022, 1025 to 1023)
+            assertNotRuledOut(w.route(), w.met, 1025 to 1023) { w.built += setOf(1025 to 1022, 1025 to 1023); w.route(met = null) }
+            assertFalse(found(w.route(met = null)).join!!.straight, "from $west")
+        }
     }
 
     /** T578e: who plans may know that no piece helps this answer: then the second search is not made. */

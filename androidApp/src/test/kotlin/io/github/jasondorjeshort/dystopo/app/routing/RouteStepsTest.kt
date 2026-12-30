@@ -2,6 +2,7 @@ package io.github.jasondorjeshort.dystopo.app.routing
 
 import io.github.jasondorjeshort.dystopo.routing.Crow
 import io.github.jasondorjeshort.dystopo.routing.GraphGone
+import io.github.jasondorjeshort.dystopo.routing.MetGaps
 import io.github.jasondorjeshort.dystopo.routing.PlannedRoute
 import io.github.jasondorjeshort.dystopo.routing.RouteFailure
 import io.github.jasondorjeshort.dystopo.routing.RouteResult
@@ -239,6 +240,8 @@ class RouteStepsTest {
     }
 
     // T578e
+    /** A drive with a straight line in it. */
+    private val straightLine = RouteResult.Found(long.plan.copy(join = joinOf(straight = true)))
     private fun hoped(vararg b: Square, unbuilt: List<Square> = emptyList(), straight: Boolean = false) = RouteSteps.Joined(straight, unbuilt, b.toList())
 
     /** The blocks of the way there could be, whatever the route is like; when there is no better way those the route runs over, and none it only met. */
@@ -256,13 +259,20 @@ class RouteStepsTest {
         assertEquals(emptyList(), out.gaps)
     }
 
+    /** No way hoped for is no proof beside a failure or a straight line: the drive goes on by what the search met, and says what is missing. */
     @Test
-    fun aDriveThatNoBlockCanJoinAsksForNone() {
-        val app = App({ stopped }, gaps = { far(60) }, joined = { hoped() })
+    fun aDriveWithNoRouteOrAStraightLineAsksOnThoughNoWayIsHopedFor() {
+        fun none(r: RouteResult) = RouteStop.joined(r, LongRoutes.Pieces(listOf(true, true), MetGaps.Hope(null, emptyList(), listOf(46.78 to -121.74, 46.79 to -121.73), 9))) { PieceFinder.At(true, null) }
+        val app = App(
+            { listOf(stopped, straightLine, long)[routes - 1] }, gaps = { listOf(a) }, better = { if (routes == 2) listOf(b) else far(60) },
+            joined = { none(listOf(stopped, straightLine, long)[routes - 1]).let { if (routes == 3) hoped() else it } },
+        )
         val out = app.run()
-        assertEquals(emptyList(), app.asked)
-        assertEquals(emptyList(), out.gaps, "so the card does not say that a part of the map is missing")
-        assertEquals(1, app.routes)
+        assertEquals(listOf(1, 1), rules(out))
+        assertEquals(listOf(a, b), app.asked, "and nothing more once the route is found on roads alone")
+        assertEquals(3, app.routes)
+        val alone = App({ stopped }, gaps = { listOf(a) }, joined = { none(stopped) }, failing = setOf(a)).run()
+        assertEquals(listOf(a), alone.gaps, "the card says that a part of the map is missing")
     }
 
     /** One that failed is not asked for again; what the search met is, as before. */

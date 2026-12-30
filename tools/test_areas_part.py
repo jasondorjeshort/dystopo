@@ -1292,8 +1292,10 @@ class Joined(unittest.TestCase):  # T578e
                                 ("whole", {"straight": True}, "with every piece there: a straight line"), ("whole", {"straight": None}, "with every piece there: a straight line"),
                                 ("missing", {"distanceM": 1185674.0}, "missing: the drive is 1185674.0 m"), ("again", {"distanceM": None, "end": ["No route", "no route across the major roads"]}, "again: no route: ['No route'"),
                                 ("again", {"timedOut": True}, "still at work"), ("missing", {"end": [None, part.WAY_UNBUILT]}, "is right says"), ("missing", {"plans": [last], "built": 0}, "no round"), ("again", {"plans": [last]}, "again: no round"),
-                                ("missing", {"plans": met + [{"asked": 9, "rule": 3, "last": True}, last]}, "or a last round"), ("again", {"plans": [{"asked": 1, "rule": 3}] * 9}, "9 rounds"),
-                                ("missing", {"plans": met[:3] + [{"asked": 2}, last]}, "missing: a round by no rule of a joined drive"),
+                                ("missing", {"plans": met + [{"asked": 9, "rule": 3, "last": True}, last]}, "or a last round"), ("again", {"plans": [{"asked": 1, "rule": 4}] * 9}, "9 rounds"),
+                                ("missing", {"plans": [{"cost": None}, {"asked": 1, "rule": 1}, last]}, "missing: no round was of the blocks of the way hoped for"),
+                                ("again", {"plans": [{"cost": None}, {"asked": 1, "rule": 1}, last]}, "again: no round was of the blocks of the way hoped for"),
+                                ("missing", {"plans": met + [{"asked": 2}, last]}, "missing: a round by no rule of a joined drive"),
                                 ("missing", {"plans": met[:4] + [{**last, "unbuilt": 1}]}, "missing: the last plan still runs over"), ("again", {"plans": met[:4] + [{**last, "straight": True}]}, "again: the last plan still runs over"),
                                 # A last round found no way, so the route of the plan before it stands: that is the lost drive, not a good end.
                                 ("missing", {"plans": met + [{"asked": 1, "rule": 3}, {"cost": None}, {**last, "kept": True}]}, "missing: the last plan found no way"),
@@ -1315,6 +1317,12 @@ class Joined(unittest.TestCase):  # T578e
             got = part.joined_problems({**good, key: value})
             self.assertEqual(len(got), 1, got)
             self.assertIn(says, got[0])
+
+    def test_how_near_the_heap_s_end_a_drive_came(self):
+        self.assertEqual(part.joined_heap({"room": {"questions": 900, "collections": 5, "freeBytes": 1, "refusedBytes": None}}), {"collections": 5, "limit": 32, "refusedBytes": None})
+        self.assertEqual(part.joined_heap({"room": None}), {"collections": None, "limit": 32, "refusedBytes": None})
+        with open(os.path.join(part.HERE, "..", "shared", "src", "commonMain", "kotlin", "io", "github", "jasondorjeshort", "dystopo", "routing", "PlanHeap.kt"), encoding="utf-8") as f:
+            self.assertEqual(part.JOINED_COLLECTIONS, int(re.search(r"const val MOST_COLLECTIONS = (\d+)", f.read()).group(1)))
 
     def test_the_major_roads_a_download_takes(self):
         """Every z7 tile that the download may ask the server for is looked for first: the box's, and the margin the app takes with them."""

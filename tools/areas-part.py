@@ -6281,6 +6281,7 @@ def step_whole_blocks(ctx):
 JOINED_DRIVE = ((48.6000, -113.8890), (46.7500, -121.8120))
 JOINED_M = 1_000_600  # its length with every piece, by the same tiles on the PC
 JOINED_ROUNDS = 8  # RouteSteps.MOST_ROUNDS
+JOINED_COLLECTIONS = 32  # PlanHeap.MOST_COLLECTIONS
 JOINED_GOES = 4  # how often the drive is asked until it asks for no piece
 ROADS_Z = 7  # RoadsLayer.ZOOM
 ROADS_MARGIN = 0  # RoadsLayer.MARGIN: an area at z7 alone is its box's tiles, listed on the phone and never by the server
@@ -6321,6 +6322,46 @@ def joined_ground(ctx, fetch=fetched):
     return "; ".join(ground_problems(ctx.server, ["D", "W"], fetch) or between_problems(ctx.server, fetch)) or None
 
 
+def long_drive(ctx, a, b, limit=600, quiet_s=8):
+    """The drive asked, and the card read until neither it nor a build has been at work for [quiet_s]."""
+    def status():
+        return ctx.ask("/route/status")
+
+    def card():
+        x = ctx.ask("/route?wait=0") or {}
+        says = (x.get("ui") or {}).get("says") or {}
+        return (x.get("ui") or {}).get("phase"), [says.get("heading"), says.get("line")], x.get("route") or {}
+
+    import threading
+    ctx.ask("/route/clear", "POST")
+    was, says, t0, rest, over = made(status()["pieces"]), [], time.time(), None, False
+    t = threading.Thread(target=lambda: ctx.dev.call(f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode=drive&wait=120000", "POST", 150), daemon=True)
+    t.start()
+    while time.time() - t0 < limit:
+        phase, said, _ = card()
+        if phase in ("planning", "failed", "route") and said not in says:
+            says.append(said)
+        busy = t.is_alive() or phase not in ("route", "failed") or said[0] in ("Route: preparing", "Route: planning") or said[1] in (PLANNING_AGAIN, WAY_PREPARING) or \
+            (status()["pieces"].get("ask") or {}).get("status") in ("queued", "waiting", "building", "paused")
+        rest = None if busy else rest or time.time()
+        if rest and time.time() - rest > quiet_s:
+            over = True
+            break
+        time.sleep(0.3)
+    t.join(30)
+    _, end, route = card()
+    now = status()
+    join = (now.get("longRoutes") or {}).get("last") or {}
+    return {"distanceM": route.get("distanceM"), "s": round((rest or time.time()) - t0, 1), "timedOut": not over, "end": end, "says": says, "plans": now.get("planSteps") or [],
+            "how": join.get("how"), "hope": join.get("hope"), "routeMs": join.get("routeMs"), "room": join.get("room"), "straight": (join.get("join") or {}).get("straight"), "handovers": (join.get("join") or {}).get("handovers"), "built": made(now["pieces"]) - was, "areas": sorted(set(areas().values()), key=str)}
+
+
+def joined_heap(x):
+    """How near a drive's last plan came to the end of the heap: past [JOINED_COLLECTIONS] the app counts and collects no more."""
+    room = x.get("room") or {}
+    return {"collections": room.get("collections"), "limit": JOINED_COLLECTIONS, "refusedBytes": room.get("refusedBytes")}
+
+
 def joined_problems(r):
     """What a drive between two areas apart got wrong whose pieces were missing (tools/test_areas_part.py)."""
     whole = r["whole"]
@@ -6355,6 +6396,8 @@ def joined_problems(r):
             out += right_problems(what, x)
         if not asked:  # the ends' own pieces are built before the first plan, and count in `built`
             out.append(f"{what}: no round asked for a piece that a search met: {x['plans']}, {x['built']} built")
+        elif not any(s.get("rule") == 4 for s in asked):  # the second search, over the missing blocks, named none, or was not made
+            out.append(f"{what}: no round was of the blocks of the way hoped for (rule 4): {x['plans']}")
         if any(s.get("rule") not in (1, 2, 3, 4) for s in asked):  # RouteSteps: what was met, the route's own blocks, the likeliest others, those of the way hoped for
             out.append(f"{what}: a round by no rule of a joined drive: {x['plans']}")
         plans = [s for s in x["plans"] if "cost" in s]
@@ -6370,18 +6413,14 @@ def joined_problems(r):
     return out
 
 
-def step_joined(ctx):
-    """A drive between two downloaded areas that lie apart, over the major roads: with every piece there that it can meet, which is so once
-    a go of it asks for none; then with all of them missing, twice, as the first time a piece of changed tiles on the way may have the card
-    plan again by itself. Each time it ends at the same length. No server is set meanwhile: it would plan what the phone cannot."""
-    fetches = host_fetches(ctx.server)
-    ids = ctx.only("D", "W")
+def joined_ready(ctx, *names):
+    """Circles [names] and the major roads between D and W on the phone, their routes ready, and no server set from here on: ({name: area id}, the tiles of the roads)."""
+    ids = ctx.only(*names)
     w, s, e, n = between_box()
     ring = ";".join(f"{lat:.4f},{lon:.4f}" for lat, lon in ((s, w), (s, e), (n, e), (n, w), (s, w)))
     area = ctx.ask(f"/areas/download?parts=before&state=partial&ring={ring}&minZoom={ROADS_Z}&maxZoom={ROADS_Z}&name=T578e%20roads", "POST", 120)["id"]
     ctx.ask(f"/areas/{area}/retry", "POST", 120)
     roads = ctx.whole(area, "the major roads", 300)
-    a, b = JOINED_DRIVE
 
     def status():
         return ctx.ask("/route/status")
@@ -6389,56 +6428,43 @@ def step_joined(ctx):
     def areas():
         return {x.get("area"): x.get("status") for x in (status().get("areaRouting") or {}).get("areas") or []}
 
-    def card():
-        x = ctx.ask("/route?wait=0") or {}
-        says = (x.get("ui") or {}).get("says") or {}
-        return (x.get("ui") or {}).get("phase"), [says.get("heading"), says.get("line")], x.get("route") or {}
+    ctx.ask("/route/areas/reset?files=1", "POST", 60)  # a piece of an earlier step would answer too
+    ctx.until("the graph of the major roads", lambda: (status().get("roads") or {}).get("state") == "held", 600, 1.0)
+    for i in ids.values():
+        ctx.ask(f"/areas/fixture/graph-stale?id={i}&holdMs=0&ask=1", "POST")
+    ctx.until("the routes of both circles", lambda: all(areas().get(i) == "ready" for i in ids.values()), 900, 1.0)
+    ctx.ask("/settings?server=", "POST")  # the direct sources are off: the phone alone
+    return ids, roads.get("planned")
 
-    def drive(limit=600, quiet_s=8):
-        """The drive asked, and the card read until neither it nor a build has been at work for [quiet_s]."""
-        import threading
-        ctx.ask("/route/clear", "POST")
-        was, says, t0, rest, over = made(status()["pieces"]), [], time.time(), None, False
-        t = threading.Thread(target=lambda: ctx.dev.call(f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode=drive&wait=120000", "POST", 150), daemon=True)
-        t.start()
-        while time.time() - t0 < limit:
-            phase, said, _ = card()
-            if phase in ("planning", "failed", "route") and said not in says:
-                says.append(said)
-            busy = t.is_alive() or phase not in ("route", "failed") or said[0] in ("Route: preparing", "Route: planning") or said[1] in (PLANNING_AGAIN, WAY_PREPARING) or \
-                (status()["pieces"].get("ask") or {}).get("status") in ("queued", "waiting", "building", "paused")
-            rest = None if busy else rest or time.time()
-            if rest and time.time() - rest > quiet_s:
-                over = True
-                break
-            time.sleep(0.3)
-        t.join(30)
-        _, end, route = card()
-        now = status()
-        join = (now.get("longRoutes") or {}).get("last") or {}
-        return {"distanceM": route.get("distanceM"), "s": round((rest or time.time()) - t0, 1), "timedOut": not over, "end": end, "says": says, "plans": now.get("planSteps") or [],
-                "how": join.get("how"), "hope": join.get("hope"), "routeMs": join.get("routeMs"), "room": join.get("room"), "straight": (join.get("join") or {}).get("straight"), "handovers": (join.get("join") or {}).get("handovers"), "built": made(now["pieces"]) - was, "areas": sorted(set(areas().values()), key=str)}
 
-    r = {"roadsTiles": roads.get("planned")}
+def joined_holes(ctx, ids):
+    """Every piece that a drive between the circles [ids] can meet deleted: (how many blocks, how many pieces were left all the same)."""
+    own = set().union(*(blocks_under(x["bounds"]) for x in ctx.tile_areas() if x["id"] in ids.values()))
+    holes = sorted(own | beside(own) | beside(beside(own)))
+    n = ctx.ask(f"/areas/fixture/pieces?do=hole&blocks={','.join(holes)}", "POST")["blocks"]
+    return n, ctx.ask("/route/status")["pieces"]["blocks"]
+
+
+def step_joined(ctx):
+    """A drive between two downloaded areas that lie apart, over the major roads: with every piece there that it can meet, which is so once
+    a go of it asks for none; then with all of them missing, twice, as the first time a piece of changed tiles on the way may have the card
+    plan again by itself. Each time it ends at the same length. No server is set meanwhile: it would plan what the phone cannot."""
+    fetches = host_fetches(ctx.server)
+    a, b = JOINED_DRIVE
+    r = {"left": 0}
     try:
-        ctx.ask("/route/areas/reset?files=1", "POST", 60)  # a piece of an earlier step would answer too
-        ctx.until("the graph of the major roads", lambda: (status().get("roads") or {}).get("state") == "held", 600, 1.0)
-        for i in ids.values():
-            ctx.ask(f"/areas/fixture/graph-stale?id={i}&holdMs=0&ask=1", "POST")
-        ctx.until("the routes of both circles", lambda: all(areas().get(i) == "ready" for i in ids.values()), 900, 1.0)
-        ctx.ask("/settings?server=", "POST")  # the direct sources are off: the phone alone
+        ids, r["roadsTiles"] = joined_ready(ctx, "D", "W")
         for go in range(1, JOINED_GOES + 1):
-            r["whole"], r["goes"] = drive(), go
+            r["whole"], r["goes"] = long_drive(ctx, a, b), go
             if not [s for s in r["whole"]["plans"] if "asked" in s]:
                 break
-        own = set().union(*(blocks_under(x["bounds"]) for x in ctx.tile_areas() if x["id"] in ids.values()))
-        holes, r["left"] = sorted(own | beside(own) | beside(beside(own))), 0
         for what in ("missing", "again"):
-            r["holes"] = ctx.ask(f"/areas/fixture/pieces?do=hole&blocks={','.join(holes)}", "POST")["blocks"]
-            r["left"] = max(r["left"], status()["pieces"]["blocks"])
-            r[what] = drive()
+            r["holes"], left = joined_holes(ctx, ids)
+            r["left"] = max(r["left"], left)
+            r[what] = long_drive(ctx, a, b)
             r[what]["png"] = ctx.window(f"joined-{what}")
-        r["pieces"] = {k: status()["pieces"].get(k) for k in ("blocks", "files", "holes")}
+        r["heap"] = {what: joined_heap(r[what]) for what in ("whole", "missing", "again")}
+        r["pieces"] = {k: ctx.ask("/route/status")["pieces"].get(k) for k in ("blocks", "files", "holes")}
     finally:
         pin_server(ctx, ctx.server)
         ctx.ask("/route/clear", "POST")

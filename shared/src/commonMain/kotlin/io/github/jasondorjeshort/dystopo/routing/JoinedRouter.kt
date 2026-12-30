@@ -192,8 +192,10 @@ data class EndRoads(val result: String, val nodes: Int, val read: Int) {
  *   within the snap distance stays off the network.
  *
  * T578d: with [met], the pieces still to be built that could better the route, or give one, are noted ([MetGaps]): those that the roads
- * of the start's map run into, and of the end's, as the one search settles them. A piece on the end's map that no way from the start
- * came to is not known here, though a better way in may run through it.
+ * of the start's map run into, and of the end's, as the one search settles them, and those the walk back from the end met. T578e: then a
+ * second search ([MetGaps.hope]) goes over the missing pieces too, so it also names those on the end's map that no way from the start came
+ * to. It takes the 150 m transitions and the map-edge ones of the pieces that are there, and the major roads that run over a missing one;
+ * it draws no straight line between a map and B, and takes no road of a missing piece onto a major road outside that piece.
  *
  * The plan carries its layer per stretch ([PlannedRoute.layers]) and the join's report ([PlannedRoute.join]). Pure: the
  * maps and B come in as graphs, so the tour (`devtool route --tour`) and the phone (T448) share it.
@@ -215,7 +217,7 @@ class JoinedRouter(
      * start (T578e); it asks before it reads one and before its arrays grow. At the first no it ends, as [NO_MEMORY].
      */
     val fits: (bytes: Long) -> Boolean = { true },
-    /** T578e: whether a way over the missing pieces ([MetGaps.hope]) is to be looked for beside this answer: false where who plans knows that there is none. */
+    /** T578e: whether a way over the missing pieces ([MetGaps.hope]) is to be looked for beside this answer: false where who plans knows that there is none ([MetGaps.Hope.none]). Asked once, before that search. */
     val hoping: (RouteResult) -> Boolean = { true },
 ) : Router {
     private val routers = HashMap<DetailLayer, TileRouter>()
@@ -1064,8 +1066,9 @@ class JoinedRouter(
 
         /**
          * T613: [endRoads], after a search that found nothing: from the end back over the edges the search may take, each against the way
-         * a car goes on it, and over the borders of the pieces. The end map's pieces are there since [buildExits]; one beyond them, and the
-         * walk's own lists, 5 bytes a junction of each piece it comes to, are asked for first ([fits]).
+         * a car goes on it, and over the borders of the pieces. Of the end map's pieces those with an exit are held since [buildExits]; any
+         * other it comes to, and the walk's own lists, 5 bytes a junction of each piece, are asked for first ([fits]). It ends at the first
+         * missing pieces it meets ([metByWalk]).
          */
         fun walkBack() {
             val view = eView ?: return

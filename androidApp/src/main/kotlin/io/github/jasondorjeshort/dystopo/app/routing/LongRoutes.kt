@@ -131,6 +131,11 @@ object LongRoutes {
     /** T578e: the drives, each with its cost, for which no way over missing pieces was found that is better: with the same ground none is looked for again. */
     private val hopeless = DrivesSettled(RoutePlanner::sameGround)
 
+    /** T578e, pure (`RoutesOnUseTest`): [drive], answered by [r], is one of [of] where the second search made for it says that no piece can help ([MetGaps.Hope.none]). */
+    internal fun noteHope(of: DrivesSettled, drive: Any, r: RouteResult, hope: MetGaps.Hope?, ground: Any?, pieces: Int) {
+        if (hope?.none(r) == true) of.note(drive, true, ground, pieces)
+    }
+
     /** The join around the packs' and areas' own router (see the object comment). */
     class Joined(private val local: Router, private val maps: List<EndMap?>, val apart: Boolean, private val waitUntil: Long, val met: MetGaps? = null, private val heap: PlanHeap = heap()) : Router by local {
         /** T578d: whether the last route was asked of the major roads, and not answered by [local]. */
@@ -163,7 +168,7 @@ object LongRoutes {
             val t1 = SystemClock.elapsedRealtime()
             crossed = true
             val r = held(::free) { joined.route(fromLat, fromLon, toLat, toLon, mode, maxSnapM, name, ids) } // T578d: a failure, and its note
-            met?.hope?.let { if (it.tiles.isEmpty()) hopeless.note(hopeKey(r), true, ground, there) } // T578e
+            noteHope(hopeless, hopeKey(r), r, met?.hope, ground, there) // T578e
             note(if (apart) "joined" else "joined-after-local", t0, t1, r, details, tried)
             return r
         }
