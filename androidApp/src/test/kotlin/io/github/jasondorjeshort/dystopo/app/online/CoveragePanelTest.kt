@@ -68,6 +68,20 @@ class CoveragePanelTest {
         assertEquals("Online · finer here · not used: More detail from online is off", lines(here(summit, 14.0, listOf(wide, fine), online(detail = false))).last())
     }
 
+    /** T589: a map file that became an area is mounted as "<name> (file)"; every line says the area's own name, as its row in Offline maps does. */
+    @Test
+    fun aFilesAreaIsCalledByItsOwnName() {
+        val file = map("rainier (file)", wideBox, 14, 14)
+        val own = { name: String -> if (name == "rainier (file)") "My mountain" else name }
+        val h = here(wideOnly, 12.0, listOf(file, wide), online())
+        val all = CoveragePanel.lines(h, own)
+        assertTrue(all.any { it.startsWith("My mountain · Full detail") }, "$all")
+        assertTrue(all.any { it.startsWith("rainier-wide · ") }, "another map keeps its name: $all")
+        assertTrue(all.none { "(file)" in it }, "$all")
+        // The step-down line names it too: over the world overview, below the zoom the file starts at.
+        assertTrue("Coarser here: My mountain starts at z8" in CoveragePanel.lines(here(wideOnly, 5.0, listOf(file, world), online(allowed = false)), own))
+    }
+
     @Test
     fun insideTheWideMapOnlyTheNetworkIsFinerAlready() {
         val l = lines(here(wideOnly, 12.0, listOf(wide, fine), online()))

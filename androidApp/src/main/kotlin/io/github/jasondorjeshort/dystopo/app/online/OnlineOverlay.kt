@@ -36,6 +36,7 @@ import io.github.jasondorjeshort.dystopo.app.areas.Areas
 import io.github.jasondorjeshort.dystopo.app.areas.OfflineMapList
 import io.github.jasondorjeshort.dystopo.app.control
 import io.github.jasondorjeshort.dystopo.app.firstrun.Screens
+import io.github.jasondorjeshort.dystopo.app.search.PlaceSearch
 import io.github.jasondorjeshort.dystopo.app.storage.Storage
 import io.github.jasondorjeshort.dystopo.packs.HeldHere
 import kotlinx.coroutines.Dispatchers
@@ -148,7 +149,12 @@ class OnlineUi(
     private val fromNetwork: Boolean get() = row == Row.ONLINE && column in NETWORK
 
     /** T360: the coverage panel's lines, from the lookup's answer the chip's source was read from ([OnlineView.here]); null without one. */
-    val coverage: List<String>? get() = view?.here?.let { runCatching { CoveragePanel.lines(it) }.getOrNull() }
+    val coverage: List<String>? get() = view?.here?.let { h ->
+        runCatching {
+            val records = Areas.all()
+            CoveragePanel.lines(h) { PlaceSearch.shownName(it, records) } // a file's area by its own name, as its row has it
+        }.getOrNull()
+    }
 
     /** The chip's second part: where this view's map is. */
     val sourceText: String get() = when (column) {
