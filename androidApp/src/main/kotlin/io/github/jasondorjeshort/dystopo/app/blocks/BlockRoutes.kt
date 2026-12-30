@@ -78,7 +78,7 @@ import kotlin.random.Random
  * - `owner` is the id of the area the files are kept for; any word does here, and the same one goes on with what it wrote;
  * - `fresh=1` empties that store first; without it an unpacking that was stopped goes on;
  * - `plan`: what is still to be written, told before anything is: `tiles` (addressed), `blocks`, `trunkTiles`, `files`,
- *   `bytes` (their lengths), `diskBytes`, `needBytes` (what must be free), `freeBytes`; `do=plan` stops here;
+ *   `bytes` (their lengths), `diskBytes`, `needBytes` (what must be free, and 64 MB with it), `freeBytes`; `do=plan` stops here;
  * - `writtenBlocks`, `keptBlocks` (there already), `wroteTrunk`, `ms`; `usedBytes` (the files' lengths now less those before)
  *   and `usedDiskBytes` (the fall of the free space, which other writers move too);
  * - `account`, read back from the store: `complete`, `headerTiles`, `addressed`, `entries`, `stored`, `clipped`, `missing` (the

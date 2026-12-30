@@ -4,7 +4,9 @@ import io.github.jasondorjeshort.dystopo.app.FileRangeSource
 import io.github.jasondorjeshort.dystopo.app.PackSet
 import io.github.jasondorjeshort.dystopo.app.gunzip
 import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
+import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaRecord
+import io.github.jasondorjeshort.dystopo.areas.AreaShape
 import io.github.jasondorjeshort.dystopo.areas.Ask
 import io.github.jasondorjeshort.dystopo.areas.AskReason
 import io.github.jasondorjeshort.dystopo.areas.PackFile
@@ -17,6 +19,7 @@ import io.github.jasondorjeshort.dystopo.areas.WantStore
 import io.github.jasondorjeshort.dystopo.areas.WantStubs
 import io.github.jasondorjeshort.dystopo.areas.WantView
 import io.github.jasondorjeshort.dystopo.packs.PackArchiveInfo
+import io.github.jasondorjeshort.dystopo.packs.PackBounds
 import io.github.jasondorjeshort.dystopo.packs.PackInfo
 import io.github.jasondorjeshort.dystopo.pmtiles.Compression
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
@@ -146,9 +149,19 @@ internal class WantFiles(val dir: File, private val clock: () -> Long = System::
         /** The writes in their order, each a point a crash can fall before. */
         val STEPS = listOf(STEP_COPY, STEP_STORE, STEP_STUBS, STEP_MAIN)
 
+        /**
+         * T587: the box a map file's header gives, as an area can have it; null where that is none (a header that leaves it out). A file of the whole world
+         * says 85.0511 degrees, past [AreaOfInterest.MAX_LAT]: written into the store as it was, it failed the import, and with it the whole list, at each start.
+         */
+        fun boxOfFile(b: PackBounds): AreaShape.Box? {
+            val lat = AreaOfInterest.MAX_LAT
+            return AreaShape.Box(b.minLon.coerceIn(-180.0, 180.0), b.minLat.coerceIn(-lat, lat), b.maxLon.coerceIn(-180.0, 180.0), b.maxLat.coerceIn(-lat, lat))
+                .takeIf { it.west < it.east && it.south < it.north }
+        }
+
         /** A pack on the phone as the import's fold reads it: its box and its archives' zooms, the newest file's time; null without a box. */
         fun packFileOf(info: PackInfo, mtime: Long): PackFile? {
-            val b = info.bounds ?: return null
+            val b = info.bounds?.let(::boxOfFile)?.let { PackBounds(it.west, it.south, it.east, it.north) } ?: return null
             return PackFile(info.name, b, WantDepths(info.dem?.maxZoom, info.vector?.minZoom, info.vector?.maxZoom), mtime)
         }
 
@@ -160,6 +173,12 @@ internal class WantFiles(val dir: File, private val clock: () -> Long = System::
             packFileOf(PackInfo(set.name, info(set.dem), info(set.vector)), set.files.maxOfOrNull { it.lastModified() } ?: 0L)
         }
     }
+}
+
+/** T587: the list [all] with [r] in the place of every record of the map file [pack], with the trip that asked for the newest; one this app cannot read stays. Pure, tested. */
+internal fun withPackAs(all: List<Areas.Record>, pack: String, r: Areas.Record): List<Areas.Record> {
+    val (old, rest) = all.partition { it.pack == pack && it.opaque == null }
+    return rest.filter { it.id != r.id } + r.copy(tripId = old.maxByOrNull { it.createdAt }?.tripId ?: rest.firstOrNull { it.id == r.id }?.tripId)
 }
 
 /** T573a: puts what [book] has on the disk ([save]); a save that failed is made up for by the next one, whether or not that changes anything. */
@@ -322,6 +341,20 @@ internal class WantBook(private val random: Random = Random.Default) {
         if (missing.isNotEmpty()) set = WantMigration.fold(set, emptyMap(), missing, storedOff, WantMigration.Counters(), { set.newId(random) })
         store = store.copy(wants = set.wants, saveCount = store.saveCount + 1)
         return true
+    }
+
+    /**
+     * T587: the wants of the map file [pack] are the one of the area shown as [recordId], whose record names [mount]: the newest, with what all of them were asked
+     * for, on. The record itself is written by the [sync] that follows. One that this app cannot read is kept as it is.
+     */
+    fun packBecomes(pack: String, recordId: String, mount: String) {
+        val of = store.wants.filter { it.pack == pack && it.opaque == null && it.record == null }
+        val newest = of.maxByOrNull { it.createdAt } ?: return
+        val had = store.wants.firstOrNull { it.pack == mount } // recorded before
+        val n = (had ?: newest).let { w -> w.copy(pack = mount, asks = (listOf(newest) + of + w).flatMap { it.asks }.distinct(), flags = w.flags.copy(off = false)) }
+        localOf.entries.removeAll { e -> of.any { it.id == e.value } }
+        localOf[recordId] = n.id
+        store = store.copy(wants = store.wants.mapNotNull { w -> if (w.id == n.id) n else w.takeIf { of.none { o -> o === w } } }, saveCount = store.saveCount + 1)
     }
 
     /** T342 on a pack's want found by its file (no record shows it): its `off` flag; whether it changed. */

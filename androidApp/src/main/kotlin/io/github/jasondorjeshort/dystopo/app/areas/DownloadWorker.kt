@@ -392,7 +392,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         private fun stopStaleForeground(context: Context) {
             if (Foreground.screenSeen || active.get() > 0 || buildActive.get() > 0) return
             val nm = context.getSystemService(NotificationManager::class.java)
-            if (nm.activeNotifications.none { it.id == NOTIFICATION_ID || it.id == BUILD_NOTIFICATION_ID || it.id == io.github.jasondorjeshort.dystopo.app.blocks.BlockMoveWorker.NOTIFICATION_ID }) return
+            if (nm.activeNotifications.none { it.id == NOTIFICATION_ID || it.id == BUILD_NOTIFICATION_ID || it.id == io.github.jasondorjeshort.dystopo.app.blocks.BlockMoveWorker.NOTIFICATION_ID || it.id == io.github.jasondorjeshort.dystopo.app.blocks.PackMigrationWorker.NOTIFICATION_ID }) return
             context.startService(androidx.work.impl.foreground.SystemForegroundDispatcher.createStopForegroundIntent(context))
             Log.i(TAG, "a start without a screen: an ended run's notification posted again by the restarted foreground service; stopped")
         }

@@ -203,8 +203,15 @@ and 8). The archive is only read, and nothing is deleted.
   ends in the same files.
 - The trunk file is written first, always, since it has the archive's header and metadata; then the blocks, along the curve of
   the PMTiles ids.
+- The phone keeps 64 MB free, as with a download: what is to come and those 64 MB are asked for before the first byte, and the
+  space is looked at again while the trunk file is written and before each block (T587). It is what the app may use
+  (`File.usableSpace`), not what `df` tells root. Where it runs short, what is whole stays and a later start goes on. A phone
+  without any space cannot even start the app: WorkManager's database fails to open and ends it.
 - A tile is clipped when the header's box does not contain it, one wholly outside the box too. A map whose provenance names
-  `openfreemap` keeps whole tiles, so there only those outside the box are.
+  `openfreemap` keeps whole tiles, and so does an elevation file that says so (`wholeTiles`, or our older files' marks; `android-app.md`),
+  so there only those outside the box are (T587: else a route would lose its heights along the map's edge).
+  A file's name gives only the depth down to which its block has every tile; at a map's edge deeper ones are there in part, and an
+  unpacked map answers for them from the block's index, as it did from the archive's directory (`BlockStore.wholeIn`, T587).
 - A tile the archive cannot give (cut off, not to be decompressed, over 16 MiB) is not written. Its block is complete only to above it.
 - The content hash of every tile is the phone's. So it is in a server's block once a refresh has compared it (T583b); a first download leaves them out, and the first refresh makes them.
 
@@ -242,7 +249,10 @@ came along and `area.json`, the one place that knows how far each copy is: JSON,
 hash and the app start it was made in), `gone`, `stays`, `unread`, `need`, `tries`, and, each of them optional, `metadata` (the archive's
 JSON where it is under 256 KB, so that a launch opens the map without listing the store), `pieces` (files its blocks take) and `lost`
 (how many of those are gone for good). The area's id is made of the hashes, so the
-same files are the same area.
+same files are the same area. The note is written twice, `area.json` and then `area.json.spare`: once the copy is gone it alone says
+which blocks are the map. One that cannot be read is taken from the other, and both are written again at the start's work. Where
+neither can be read (`unreadable`), the row says "This map cannot be read now", its blocks stay until the user removes it, and a
+pack's file that is still there is a pack again and becomes another area.
 
 | Step | What is on the phone | Drawn from |
 |---|---|---|
@@ -251,13 +261,34 @@ same files are the same area.
 | Unpacked, the area as its owner | copies and blocks | the copy |
 | First account complete, its hash noted | the same | the store |
 | At a **later start**: the copy hashed again, the same hash; a second account, complete; noted | the same | the store |
+| Every folder that names a block, the trunk file or the note synced, up to the store's (`Unpacker.secured`) | the same | the store |
 | Copy deleted | blocks and note | the store |
 
 The copy stays, and `stays` says why, when a tile cannot be read (`damaged`), the archive cannot be cut (`refused`), the copy is
 not the file that was hashed (`changed`), space is short (`space`: tried again), or a write failed (`failed`: five tries). An area
 list that cannot be read whole, or is without the area, deletes and unpacks nothing. A second account that is not complete takes the
-first back. Length and date are looked at first and the bytes hashed when either differs; before the delete they are always hashed.
-One unpacking runs at a time, and no other area waits for it. A removal renames the folder to `new-<id>` before it deletes anything. An archive's `copy` may be a whole path, so the same steps take a map pack's file (T587).
+first back. The accounts read what the system knows of the folders, which after a failed sync may be more than the disk has: while a
+folder cannot be synced the copy stays, and each later start makes the account and syncs again. Length and date are looked at first and the bytes hashed when either differs; before the delete they are always hashed.
+One unpacking runs at a time, and no other area waits for it. A removal renames the folder to `new-<id>` before it deletes anything.
+
+**A map pack becomes such an area** (T587, ADR 0089 item 12; `app/blocks/PackMigration.kt`, `FileAreas.adopt`). `copy` is then the
+whole path of the pack's file, which is neither moved nor copied, and the area's `name`, `createdAt` and place on the list are the
+pack's. At the first screen of a start, after the areas that are there, each pack in turn:
+
+| Step | What is on the phone | Drawn from | A kill there: the next start |
+|---|---|---|---|
+| Its files hashed, then looked at again with nobody changing packs | the pack | the pack | looks at it again |
+| The note in place: the file is no pack any more (`FileAreas.claims`, by path, length and date) | file, note | the file | puts the area on the list |
+| The list saved, the area in the place of every record and want of the pack, on if the pack was switched off | file, note, record | the file | unpacks, or goes on with that |
+| From here as above: first account, later start, hash and second account, delete | | the store | |
+
+Two areas can be made of one file: neither note of the first could be read at one start, and both could at the next. The file then stays until
+each has its second account and its synced folders in the same start, and Remove of one leaves it to the other.
+It stays a pack, asked again at each start, while its head cannot be read, a download of it is not over, or it changes meanwhile.
+A file that ends before its header says is an area at once and is left as it is (`damaged`). At a start that could not read the
+want store whole, or made it again from what else there was, no pack is taken, no file unpacked and none deleted. The routing graph and the
+search index beside a pack stay when its file goes, for the pieces and shards made of them, and go with the area. Another file that
+came to a pack's place since is a pack of its own: it is never deleted as the area's. The primary pack's area stays the primary map.
 
 The area's record in the want store is an ordinary one whose `pack` is `<name> (file)`. An app before this one finds no pack of
 that name, asks no source for it and shows it as not on the phone. A list that lost the area gets it back from the note at the next start.

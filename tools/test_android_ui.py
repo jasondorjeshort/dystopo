@@ -11,6 +11,8 @@ import os
 import re
 import shutil
 import struct
+import urllib.error
+import urllib.request
 import subprocess
 import sys
 import tempfile
@@ -2240,7 +2242,11 @@ for _rows in ([t for t in _after if t != "26 MB"], _after):
     _got = ui.moved_area_problems(930, _kept, _same, _rows, _sizes)
     assert len(_got) == 1 and "lost lines: ['56 MB']" in _got[0], _got
 assert ui.area_bytes({"h/dem@v/13/1/2.png": 5, "h/osm@v/7/1/2.pbf": 100, "h/osm@v/14/1/2.pbf": 7, "h/contours@v/9/1/2.pbf": 100},
-                     {"dem/k/13-1-2_15_15_1.dyb1": 11, "osm/k/7-1-2_7_0_1.dyb1": 100, "osm/k/11-1-2_14_0_1.dyb1": 13, "staging/dem/x/y.dyb1": 100}) == 36
+                     {"dem/k/13-1-2_15_15_1.dyb1": 11, "osm/k/7-1-2_7_0_1.dyb1": 100, "osm/k/11-1-2_14_0_1.dyb1": 13, "staging/dem/x/y.dyb1": 100},
+                     {("dem", 13): [(2, 0, 1)], ("osm", 14): [(2, 1, 1)]}) == 36
+# T587: of the loose tiles only the area's own count, by its manifest: a tile beside it, of another zoom or of another route is the map's.
+assert ui.area_bytes({"h/dem@v/8/40/90.png": 5, "h/dem@v/8/42/90.png": 100, "h/dem@v/8/41/91.png": 100, "h/dem@v/9/41/90.png": 100, "h/osm@v/8/41/90.pbf": 100}, {},
+                     {("dem", 8): [(90, 40, 41)]}) == 5
 _run = ui.Run()
 with contextlib.redirect_stderr(io.StringIO()) as _err:
     assert _run.step("survived", lambda: {"ok": True}) and _run.step("area-previous", lambda: {"ok": None, "skipped": "no --server"})
@@ -2279,15 +2285,15 @@ class _Phone:
         _did.append(a[1])
 
 
-_real = {k: getattr(ui, k) for k in ("device", "Run", "default_apk", "release_with_pack", "install", "version_of", "map_settled", "open_map", "alive_and_clean", "upgraded_area")}
+_real = {k: getattr(ui, k) for k in ("device", "Run", "default_apk", "release_with_pack", "install", "version_of", "map_settled", "open_map", "alive_and_clean", "upgraded_area", "upgraded_packs")}
 _real_names, _apk = ui.debug.NamesOff, os.path.abspath(ui.__file__)
-_args = type("A", (), {"prev_apk": _apk, "apk": "new.apk", "server": "http://10.0.2.2:1"})
+_args = type("A", (), {"prev_apk": _apk, "apk": "new.apk", "server": "http://10.0.2.2:1", "no_skips": False})
 try:
     ui.device, ui.Run, ui.debug.NamesOff = lambda a, b: _Phone(), lambda dev: _RunOf(), lambda exe, serial: _Names()
     _RunOf = type("_RunOf", (_real["Run"],), {})
     ui.release_with_pack = lambda *a, **k: _did.append("previous")
     ui.version_of, ui.map_settled, ui.open_map, ui.alive_and_clean = lambda d: (1, "x"), lambda *a: {"ok": False, "error": "x"}, lambda *a, **k: None, lambda d: {"ok": True}
-    ui.upgraded_area = lambda *a: []
+    ui.upgraded_area = ui.upgraded_packs = lambda *a: []
     with contextlib.redirect_stderr(io.StringIO()):
         for _public, _want in ((True, []), (False, ["off", "previous", "uninstall", "back"])):
             _did.clear()
@@ -2318,4 +2324,99 @@ finally:
     for _k, _v in _real.items():
         setattr(ui, _k, _v)
 print("test_android_ui (T573b): ok")
+
+# T587: a map file's tiles as this PC reads them, the block store's as the format says, and what the way from the one to the other may not do.
+import gzip as _gzip, io as _io, struct as _struct, tarfile as _tarfile
+_ap = ui._load("areas_part", "areas-part.py")
+with tempfile.TemporaryDirectory() as _d:
+    _tiles = {(8, 41, 90): _gzip.compress(b"a"), (11, 331, 722): _gzip.compress(b"b"), (12, 662, 1444): _gzip.compress(b"")}
+    _ap.write_map(os.path.join(_d, "m.pmtiles"), _tiles, {"name": "m"}, "mvt", [-122, 46, -121, 47])
+    _made = ui.map_file_tiles(os.path.join(_d, "m.pmtiles"))
+    assert _made == {_ap.standin.tile_id(*k): ui.tile_hash(v) for k, v in _tiles.items()} and len(_made) == 3
+    _heads = ui.map_file_head(os.path.join(_d, "m.pmtiles"))
+    assert _heads[1]["name"] == "m"
+    _head = {"header": _heads[0], "metadata": json.dumps(_heads[1]), "attribution": ""}
+    assert set(ui.raw_tiles(os.path.join(_d, "m.pmtiles"), {_ap.standin.tile_id(8, 41, 90)}).values()) == {_tiles[8, 41, 90]}
+
+
+def _trunk(owner, tiles):
+    """A trunk file as docs/reference/block-format.md has it, without the page table and the checksums."""
+    record = json.dumps({"dataset": "d", "origin": "file", "owner": owner}).encode()
+    body, index, at = b"", b"", 64 + len(record)
+    for t, b in tiles:
+        index += _struct.pack(">QQIIB", t, at + len(body), len(b), 0, 1).ljust(48, b"\0")
+        body += b
+    head = b"DYBK" + _struct.pack(">IBBBBIIHHQQIIQII", 1, 2, 1, 0, 255, 0, 0, 0, 48, 0, at + len(body) + len(index), len(tiles), len(record), at + len(body), 0, 0)
+    return head + record + body + index
+
+
+_out = _io.BytesIO()
+with _tarfile.open(fileobj=_out, mode="w") as _t:
+    _b = _trunk("a1", [(_ap.standin.tile_id(*k), v) for k, v in _tiles.items()] + [(2 ** 63 - 2, b"head"), (2 ** 63 - 1, b"meta")])
+    _m = _tarfile.TarInfo("no_backup/blocks/osm/d/trunk_1_2.dyt1")
+    _m.size = len(_b)
+    _t.addfile(_m, _io.BytesIO(_b))
+_stored = ui.stored_file_tiles(_out.getvalue(), _ap)
+assert _stored == {("a1", "osm"): _made}, _stored
+_note = lambda copy, **k: {"id": "a1", "box": [-122, 46, -121, 47], "archives": [{"copy": f"/x/packs/{copy}", "layer": "osm", "gone": True, "stays": None, "first": {"start": "s1"},
+                                                                                  "second": {"start": "s2"}, **_head, **k}]}
+_cut = {**_note("cut-outdoors.pmtiles", gone=False, stays="damaged"), "id": "a2"}
+_good = ({"m-outdoors.pmtiles": _made}, [_note("m-outdoors.pmtiles"), _cut], _stored, {"cut-outdoors.pmtiles": 1}, "cut-outdoors.pmtiles", {"m-outdoors.pmtiles": _heads})
+assert ui.moved_packs_problems(*_good) == []
+_one = next(iter(_made))
+for _i, _v, _says in ((1, [_cut], "no area"), (2, {}, "3 of 3 tiles gone"), (2, {("a1", "osm"): {**_made, _one: "x"}}, "0 of 3 tiles gone, 1 other"), (3, {}, "the truncated file is gone"),
+                      (3, {"cut-outdoors.pmtiles": 1, "m-outdoors.pmtiles": 1}, "still there"), (1, [_note("m-outdoors.pmtiles")], "does not know"),
+                      (1, [_note("m-outdoors.pmtiles", second={"start": "s1"}), _cut], "of one start"), (1, [_note("m-outdoors.pmtiles", attribution="another"), _cut], "attribution"),
+                      (1, [{**_note("m-outdoors.pmtiles"), "box": [-122, 46, -121.5, 47]}, _cut], "bounds")):
+    _got = ui.moved_packs_problems(*[_v if _k == _i else _w for _k, _w in enumerate(_good)])
+    assert len(_got) == 1 and _says in _got[0], (_says, _got)
+assert ui.packs_unlooked(_good[1], _good[4], True, []) == []
+assert [_s[:20] for _s in ui.packs_unlooked([_note("m-outdoors.pmtiles", metadata=None), _note("cut-outdoors.pmtiles", metadata=None)], _good[4], False, None)] == [
+    "the previous release", "the requests were no", "no metadata in the n"]
+for _strict in (False, True):
+    _run = ui.Run()
+    _run.no_skips = _strict
+    with contextlib.redirect_stderr(io.StringIO()):
+        assert _run.step("whole", lambda: {"ok": None, "skipped": "no su"}, shot=False) is not _strict
+        _run.step("fault", lambda: {"ok": False, "error": "a tile", "skipped": "in part: x"}, shot=False)
+        assert _run.step("fine", lambda: {"ok": True}, shot=False)
+    assert [bool(_s["ok"]) for _s in _run.steps] == [False, False, True] and ("skipped" in _run.steps[0]) is not _strict
+    assert (_run.steps[1]["error"] == "a tile; not looked at: in part: x") is _strict
+_status = [("GET", "/packs"), ("GET", "/dem/11/331/722.png")]
+assert ui.asked_problems(_status, _status * 9) == []
+assert ui.asked_problems(_status, [("GET", f"/dem/12/{_i}/722.png") for _i in range(ui.PACK_ASKS)]) == []
+assert ui.lines_problems(0.05, 0.045) == [] and ui.lines_problems(0.05, 0.01) and ui.lines_problems(0.05, None) and ui.lines_problems(None, 0.05)
+assert ui.asked_problems([("POST", "/area")], [("POST", "/area")]) == []  # a kept trip's map, planned by the older build as well
+for _more, _says in (([("GET", f"/dem@u1/12/{_i}/722.png") for _i in range(ui.PACK_ASKS + 1)], "101 tiles"), ([("POST", "/build")], "to make"), ([("GET", "/out/x-dem.pmtiles")], "map files")):
+    _got = ui.asked_problems(_status, _status + _more)
+    assert len(_got) == 1 and _says in _got[0], _got
+_front = ui.AskCount("http://10.0.2.2:1/", lambda front, method, path, body, headers: (200, f"{front}{path}".encode(), {"Content-Type": "text/plain"}))
+_at = _front.url.replace("10.0.2.2", "127.0.0.1")
+assert urllib.request.urlopen(_at + "/packs?x=1").read() == b"http://127.0.0.1:1/packs?x=1"
+for _k in ({"url": _at + "/osm/12/1/2.mvt"}, {"url": _at + "/build", "data": b"x"}):
+    try:
+        raise AssertionError(urllib.request.urlopen(urllib.request.Request(**_k)).read())
+    except urllib.error.HTTPError as _e:
+        assert _e.code == 404
+assert _front.take() == [("GET", "/packs"), ("GET", "/osm/12/1/2.mvt"), ("POST", "/build")] and _front.take() == []
+_front.server.shutdown()
+_front.server.server_close()
+# The switch "Use on this phone" may go from the rows of maps that are areas now, and from no other row.
+_list = ["Offline maps", "rainier", "\u25b8", "Full detail \u00b7", "104 MB", "Saved", *sorted(ui.SWITCH_WORDS, reverse=True), "hood", "Saved", "\u25b8", "Full detail \u00b7", "9 MB"]
+_lay = lambda copy, name="rainier": {"name": name, "archives": [{"copy": copy}]}
+assert ui.area_names([_lay("/x/packs/rainier-dem.pmtiles", "Rainier")]) == {"rainier", "Rainier"} and ui.area_names([_lay("rainier-dem.pmtiles")]) == set()
+assert ui.switches_gone(_list, {"rainier"}) == ui.SWITCH_WORDS and ui.switches_gone(_list, {"hood"}) == ui.switches_gone(_list, set()) == set()
+assert ui.switches_gone(_list + sorted(ui.SWITCH_WORDS), {"rainier"}) == set() and ui.switches_gone(_list + sorted(ui.SWITCH_WORDS), {"rainier", "hood"}) == ui.SWITCH_WORDS
+# A red step that others need leaves them named as not run; another red one hides nothing.
+for _needed, _stops, _want in (({"a"}, {}, [None, True, True]), (set(), {}, [None, None, None]), (set(), {"stops": True}, [None, True, True])):
+    _run = ui.Run()
+    with contextlib.redirect_stderr(io.StringIO()):
+        _run.group([("a", lambda: {"ok": False, "error": "x", **_stops}), ("b", dict), ("c", dict)], _needed)
+    assert [_s.get("notRun") for _s in _run.steps] == _want and [_s["step"] for _s in _run.steps] == ["a", "b", "c"] and not _run.report()["ok"], _run.steps
+_acct = {"start": "s", "at": 7}
+_row = lambda stored: ui.packs_table({"m-outdoors.pmtiles": _made}, {"m-outdoors.pmtiles": "f0"}, [_note("m-outdoors.pmtiles", bytes=9, dataset="f0", first=_acct, second=_acct, pieces=1, lost=0)],
+                                     {("a1", "osm"): stored}, {})["m-outdoors.pmtiles"]
+assert (_row(_made)["tiles"], _row(_made)["same"], _row(_made)["fileThere"], _row(_made)["secondAt"]) == (3, 3, False, 7) and _row({**_made, _one: "x"})["same"] == 2
+print("test_android_ui (T587): ok")
+# end T587
 # end T573b

@@ -9,6 +9,7 @@ import io.github.jasondorjeshort.dystopo.areas.BlockSet
 import io.github.jasondorjeshort.dystopo.areas.BlockTile
 import io.github.jasondorjeshort.dystopo.areas.DamagedTileException
 import io.github.jasondorjeshort.dystopo.areas.FileArea
+import io.github.jasondorjeshort.dystopo.areas.TrunkFile
 import io.github.jasondorjeshort.dystopo.areas.UnpackAccount
 import io.github.jasondorjeshort.dystopo.areas.UnpackArchive
 import io.github.jasondorjeshort.dystopo.areas.UnpackPlan
@@ -24,7 +25,7 @@ import java.nio.channels.ClosedChannelException
 import java.security.MessageDigest
 import java.util.zip.GZIPInputStream
 
-/** T584: [needBytes] must be free and [freeBytes] are; nothing was written. */
+/** T584: [needBytes] must be free, [Unpacker.RESERVE] with them, and [freeBytes] are. T587: thrown while it writes too, by what is still to come. */
 class NotEnoughSpaceException(val needBytes: Long, val freeBytes: Long) : IOException("needs $needBytes bytes, $freeBytes are free")
 
 /** T584: another [Unpacker.unpack] is at work on the same folder; nothing was read or written. */
@@ -41,7 +42,8 @@ class UnpackBusyException : IOException("one is under way")
  *
  * **The account** ([account], and the end of [unpack]) is made by a second [BlockStore] on the folder: it lists the folder anew
  * and opens every file again, and is asked tile by tile, as a reader would. Only [UnpackAccount.complete] says that the archive
- * holds nothing the store does not. The caller deletes it, at a later start and after another [account] (ADR 0089 item 8).
+ * holds nothing the store does not. The caller deletes it, at a later start, after another [account] and once [secured]
+ * says that the files' names are on the disk (ADR 0089 item 8).
  *
  * **The owner** is the area the file was saved as, recorded before the first block is written: a copy that names none could
  * never be let go ([io.github.jasondorjeshort.dystopo.areas.BlockPlan.isProtected]).
@@ -49,6 +51,9 @@ class UnpackBusyException : IOException("one is under way")
  * `dataset` is [dataset]'s answer for this very file where the caller has it, so that the file is hashed once; else it is hashed
  * at each call. `step(done, of)` is called often and may throw to stop: [plan]'s blocks looked at so far, those there already
  * included; `of` is 0 until they are counted, and in [plan] and [account] alone.
+ *
+ * T587: [RESERVE] stays free, whatever is unpacked: with the disk really full the app itself cannot start. [free] is what the app may still use, not what
+ * the file system has left for root, and is asked before the first byte, again and again while the trunk file is written, and before each block.
  *
  * One [unpack] at a time for one folder in the process, whichever store it is asked through: another ends at once with
  * [UnpackBusyException]. Any thread but the UI's. An interrupted thread stops it with an [IOException].
@@ -72,7 +77,7 @@ class Unpacker(private val store: BlockStore, private val free: () -> Long = { f
 
     /**
      * Writes what is missing, the trunk file first, and gives the account. [rank] is the elevation's (ADR 0079 item 9). Throws
-     * [NotEnoughSpaceException] before anything is written, an [IOException] when a write fails, `UnpackRefusedException` for an
+     * [NotEnoughSpaceException] before anything is written, or where the space went meanwhile: what is whole stays, and a later call goes on; an [IOException] when a write fails, `UnpackRefusedException` for an
      * archive it can take nothing from.
      */
     fun unpack(file: File, owner: String, rank: Int = 0, dataset: String? = null, step: (Int, Int) -> Unit = NO_STEP): Result = alone {
@@ -84,11 +89,26 @@ class Unpacker(private val store: BlockStore, private val free: () -> Long = { f
             val meta = before.meta
             val writeTrunk = before.trunk == null || !a.trunkHeld(before, tick)
             val plan = a.plan(meta, { it in before.blocks }, !writeTrunk, tick)
-            free().let { if (it < plan.needBytes) throw NotEnoughSpaceException(plan.needBytes, it) }
+            if (plan.needBytes > 0) free().let { if (it < plan.needBytes + RESERVE) throw NotEnoughSpaceException(plan.needBytes + RESERVE, it) }
+            var trunkThere = !writeTrunk
+            fun roomFor(bytes: Long) {
+                val left = free()
+                if (left >= bytes + RESERVE) return
+                val now = Files(store, a.layer, meta)
+                throw NotEnoughSpaceException(a.plan(meta, { it in now.blocks }, trunkThere, tick).needBytes + RESERVE, left)
+            }
             of = plan.blocks
             val at = file.lastModified().coerceIn(0L, System.currentTimeMillis())
             if (writeTrunk) {
-                store.writeTrunk(a.layer, meta, at, if (a.layer == BlockLayer.MAP) a.mapRank else rank, a.archiveHeader, a.archiveMetadata) { a.fillTrunk(it, tick) }
+                store.writeTrunk(a.layer, meta, at, if (a.layer == BlockLayer.MAP) a.mapRank else rank, a.archiveHeader, a.archiveMetadata) {
+                    val index = plan.trunkTiles * TrunkFile.ENTRY_BYTES // it lies beside the file, and goes into it at the end
+                    var n = 0
+                    a.fillTrunk(it) {
+                        tick()
+                        if (n++ % ROOM_EVERY == 0) roomFor(index)
+                    }
+                }
+                trunkThere = true
             }
             var written = 0
             var kept = 0
@@ -98,6 +118,7 @@ class Unpacker(private val store: BlockStore, private val free: () -> Long = { f
                     // The newest alone, as the account asks: an older file with the same tiles may be cleared.
                     val newest = store.copies(b.key).filter { it.meta == meta && !it.inTrunkFile }.maxByOrNull { it.fetchedAtMs }
                     if (newest?.let { store.content(it) }?.let { a.same(content, it) } == true) kept++ else {
+                        roomFor(0)
                         store.commit(content)
                         written++
                     }
@@ -132,7 +153,7 @@ class Unpacker(private val store: BlockStore, private val free: () -> Long = { f
      * file, the tiles a block or trunk tile can name; the file goes only as a whole, with its area.
      */
     fun wanted(layer: BlockLayer, dataset: String, owner: String): BlockSet {
-        val files = store.all().filter { it.layer == layer && !it.staged && it.meta.origin == BlockOrigin.FILE && it.meta.dataset == dataset && it.meta.owner == owner }
+        val files = filesOf(layer, dataset, owner)
         val keys = ArrayList<BlockKey>()
         for (h in files) {
             if (!h.isTrunkFile) keys += h.key
@@ -143,8 +164,17 @@ class Unpacker(private val store: BlockStore, private val free: () -> Long = { f
 
     /** T585: how many blocks [owner] has of [dataset], its trunk file as one more. Two files of a block count once. */
     fun pieces(layer: BlockLayer, dataset: String, owner: String): Long =
-        store.all().filter { it.layer == layer && !it.staged && it.meta.origin == BlockOrigin.FILE && it.meta.dataset == dataset && it.meta.owner == owner }
+        filesOf(layer, dataset, owner)
             .mapTo(HashSet()) { if (it.isTrunkFile) null else it.key }.size.toLong()
+
+    /**
+     * T587: whether the names of all that [owner] has of [dataset], its trunk file too, are on the disk now, so that a power cut takes none back. The
+     * folders are synced again at each call: a sync that failed when a file came, in this process or an earlier one, is made up for here or answers false.
+     */
+    fun secured(layer: BlockLayer, dataset: String, owner: String): Boolean = store.secured(filesOf(layer, dataset, owner))
+
+    private fun filesOf(layer: BlockLayer, dataset: String, owner: String): List<BlockStore.Held> =
+        store.all().filter { it.layer == layer && !it.staged && it.meta.origin == BlockOrigin.FILE && it.meta.dataset == dataset && it.meta.owner == owner }
 
     /** The record of the files this archive already has here, so that a later app that words it otherwise still goes on with them. */
     private fun metaOf(a: UnpackArchive, source: FileRangeSource, owner: String, dataset: String?, step: () -> Unit): BlockMeta {
@@ -174,6 +204,12 @@ class Unpacker(private val store: BlockStore, private val free: () -> Long = { f
     }
 
     companion object {
+        /** T587: what stays free on the phone, as with a download. */
+        const val RESERVE = BlockGather.MIN_ROOM
+
+        /** The tiles of a trunk file between two looks at the space. */
+        private const val ROOM_EVERY = 32
+
         /** A tile or a directory that unpacks to more is not one: it stops there, whatever the archive claims. */
         private const val MAX_PLAIN = 64 * 1024 * 1024
         private const val HASH_READ = 1 shl 20

@@ -1477,7 +1477,8 @@ object RoutePieces {
         if (missing(manifests.toList(), areas.map { it.id }.toSet())) return null
         val maps = io.github.jasondorjeshort.dystopo.app.packs.PackManager.get(app).list()
         if (maps.any { it.errors.isNotEmpty() || it.info.bounds == null }) return null
-        return (areas.filter(which).map { it.area.bounds } + maps.map { it.info.bounds!! }).map { doubleArrayOf(it.minLon, it.minLat, it.maxLon, it.maxLat) }
+        return (areas.filter(which).map { it.area.bounds } + maps.map { it.info.bounds!! } + // T587: a pack that is an area by its note, but not yet on the list
+            io.github.jasondorjeshort.dystopo.app.packs.MapFiles.files.all().filter { it.pack != null }.map { it.box }).map { doubleArrayOf(it.minLon, it.minLat, it.maxLon, it.maxLat) }
     }
 
     /**

@@ -148,11 +148,38 @@ class UnpackerTest {
         assertComplete(Unpacker(store("full")).unpack(archive, "area").account)
         assertEquals(tree(File(dir, "whole")), tree(File(dir, "full")))
         // Told first: a byte short, and nothing is written.
-        val need = Unpacker(store("none")).plan(archive, "area").needBytes
+        val need = Unpacker(store("none")).plan(archive, "area").needBytes + Unpacker.RESERVE
         val e = assertFailsWith<NotEnoughSpaceException> { Unpacker(store("none"), { need - 1 }).unpack(archive, "area") }
         assertEquals(need to need - 1, e.needBytes to e.freeBytes)
         assertEquals(emptyMap(), tree(File(dir, "none")))
         assertComplete(Unpacker(store("none"), { need }).unpack(archive, "area").account)
+    }
+
+    /** T587: the space goes while it writes, at any moment: it stops above the reserve, says what is still to come, and goes on once there is room. */
+    @Test
+    fun theReserveIsKeptWhileItWrites() {
+        write(archive, map())
+        val whole = store("whole")
+        Unpacker(whole).unpack(archive, "area")
+        val reserve = Unpacker.RESERVE
+        var looks = 0
+        Unpacker(store("count"), { looks++; Long.MAX_VALUE }).unpack(archive, "area")
+        val blocks = whole.all().count { !it.isTrunkFile }
+        assertTrue(looks > blocks + 1, "$looks looks for $blocks blocks: the trunk file has its own")
+        for (at in 2..looks) {
+            val s = store("a$at")
+            var n = 0
+            val e = assertFailsWith<NotEnoughSpaceException>("$at of $looks") { Unpacker(s, { if (++n < at) Long.MAX_VALUE else reserve - 1 }).unpack(archive, "area") }
+            assertEquals(at, n, "nothing is asked after it, so nothing written")
+            assertFalse(s.root.walk().any { it.name.endsWith(".tmp") })
+            val left = Unpacker(s).plan(archive, "area").needBytes
+            assertTrue(left > 0)
+            assertEquals(left + reserve to reserve - 1, e.needBytes to e.freeBytes)
+            assertComplete(Unpacker(s, { left + reserve }).unpack(archive, "area").account)
+            assertEquals(tree(File(dir, "whole")), tree(File(dir, "a$at")))
+        }
+        // All is there: no space is needed, so none is asked for.
+        assertComplete(Unpacker(whole, { 0 }).unpack(archive, "area").account)
     }
 
     @Test
@@ -202,7 +229,7 @@ class UnpackerTest {
         // Told as it is: the damaged one takes its space again, so a byte short is refused before anything is written.
         val told = Unpacker(s).plan(archive, "area")
         assertEquals(1 to trunk.bytes, told.files to told.bytes)
-        assertFailsWith<NotEnoughSpaceException> { Unpacker(s, { told.needBytes - 1 }).unpack(archive, "area") }
+        assertFailsWith<NotEnoughSpaceException> { Unpacker(s, { told.needBytes + Unpacker.RESERVE - 1 }).unpack(archive, "area") }
         assertTrue(Unpacker(s).unpack(archive, "area").wroteTrunk)
         assertComplete(Unpacker(s).account(archive, "area"))
     }
@@ -317,6 +344,18 @@ class UnpackerTest {
         assertEquals(told.bytes, s.all().single().bytes)
         assertTrue(told.needBytes > told.bytes + count * 48) // the index lies beside the file for a while
         assertEquals(1, s.root.walk().count { it.isFile })
+    }
+
+    /** T587: a tile that is a gzip of nothing has bytes, so it is a tile: stored, read back and counted like any other. */
+    @Test
+    fun aGzipOfNothingIsATile() {
+        val tiles = map().toMutableMap()
+        for (z in listOf(6, 12)) tiles[tiles.keys.first { TileIds.toZxy(it).z == z }] = ByteArray(0)
+        write(archive, tiles)
+        val a = Unpacker(store("a")).unpack(archive, "area").account
+        assertComplete(a)
+        assertEquals(tiles.size.toLong(), a.stored)
+        assertEquals(a.headerTiles, a.addressed)
     }
 
     @Test

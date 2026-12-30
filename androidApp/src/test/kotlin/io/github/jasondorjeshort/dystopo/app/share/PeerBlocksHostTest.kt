@@ -4,10 +4,13 @@ import io.github.jasondorjeshort.dystopo.app.areas.AreaCopies
 import io.github.jasondorjeshort.dystopo.app.areas.Areas
 import io.github.jasondorjeshort.dystopo.app.areas.AutoResume
 import io.github.jasondorjeshort.dystopo.app.areas.CachedRows
+import io.github.jasondorjeshort.dystopo.app.areas.ReleaseLog
 import io.github.jasondorjeshort.dystopo.app.areas.WantedBlocks
 import io.github.jasondorjeshort.dystopo.app.areas.freeBlocks
+import io.github.jasondorjeshort.dystopo.app.areas.freeNamed
 import io.github.jasondorjeshort.dystopo.app.areas.keptAsk
 import io.github.jasondorjeshort.dystopo.app.blocks.BlockStore
+import io.github.jasondorjeshort.dystopo.app.blocks.Unpacker
 import io.github.jasondorjeshort.dystopo.app.blocks.ext
 import io.github.jasondorjeshort.dystopo.app.blocks.sourceTile
 import io.github.jasondorjeshort.dystopo.app.online.BothStores
@@ -40,8 +43,15 @@ import io.github.jasondorjeshort.dystopo.mvt.Layer
 import io.github.jasondorjeshort.dystopo.mvt.VectorTile
 import io.github.jasondorjeshort.dystopo.packs.HeldBlock
 import io.github.jasondorjeshort.dystopo.packs.PackPrecedence
+import io.github.jasondorjeshort.dystopo.pmtiles.ByteSink
+import io.github.jasondorjeshort.dystopo.pmtiles.Compression
+import io.github.jasondorjeshort.dystopo.pmtiles.PmtilesWriter
+import io.github.jasondorjeshort.dystopo.pmtiles.TileIds
+import io.github.jasondorjeshort.dystopo.pmtiles.TileType
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
+import java.util.zip.GZIPOutputStream
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -149,7 +159,9 @@ class PeerBlocksHostTest {
         override var budgetMb = 1024L
         override var free = 1L shl 40
         override fun wanted() = wants.now()
-        override fun blocksOfFile(id: String): BlockSet? = null
+        /** T587: the blocks of an opened file's or a former pack's area by its id, as [MapFiles.blocksOf] has it; null: no such area. */
+        var ofFile: (String) -> BlockSet? = { null }
+        override fun blocksOfFile(id: String): BlockSet? = ofFile(id)
         override fun isGivenUp(copy: BlockCopy) = false
 
         fun host(device: String) = PeerHost(device, this, { now })
@@ -157,7 +169,7 @@ class PeerBlocksHostTest {
         fun plan() = wants.now().let { w ->
             BlockPlan(
                 w.most, w.generation, now, { k -> store.copies(k).map { it.copy } }, { k -> server?.let { SourceOffer("${OnlineFetcher.keyFor(it)}/${k.layer.route}", BlockVersion(version, PackPrecedence.versionMs(version))) } },
-                ownWanted = { id -> all.firstOrNull { it.id == id }?.let { Blocks.wanted(listOf(keptAsk(it)!!), Blocks.ELEVATION_TOP) } },
+                ownWanted = { id -> ofFile(id) ?: all.firstOrNull { it.id == id }?.let { Blocks.wanted(listOf(keptAsk(it)!!), Blocks.ELEVATION_TOP) } },
                 asked = Blocks.wanted(all.mapNotNull(::keptAsk), Blocks.ELEVATION_TOP), builtMs = BlockClock.WRITTEN_MS,
             )
         }
@@ -165,8 +177,13 @@ class PeerBlocksHostTest {
         /** The area [a] downloaded as the loop does it: what is met is not fetched, what comes goes by the plan. How many blocks were fetched. */
         fun download(a: AreaOfInterest): Int {
             put(record(a, server, version))
+            return fill(a)
+        }
+
+        /** What the loop still fetches of the area [a], which is on the list. */
+        fun fill(a: AreaOfInterest): Int {
             var n = 0
-            for ((k, depth) in Blocks.wanted(listOf(keptAsk(all.last())!!), Blocks.ELEVATION_TOP).walk()) {
+            for ((k, depth) in Blocks.wanted(listOf(keptAsk(all.single { it.id == a.id })!!), Blocks.ELEVATION_TOP).walk()) {
                 if (plan().met(k)) continue
                 val c = content(server!!, k, depth, version, schema, fetchedAt = 1_796_500_000_000)
                 val act = plan().commit(k, BlockCopy("arrived", c.meta.dataset, c.depth, c.rank, c.meta.version, c.fetchedAtMs)) as CommitAct.Commit
@@ -429,6 +446,66 @@ class PeerBlocksHostTest {
         p.store.delete(was.id)
         assertEquals(listOf("f00d"), parts())
         p.wholeAndReadable(mine, "with the file's")
+    }
+
+    /** A map file (PMTiles) of [layer] with every tile that a block over [a] has, but those from z13 on of its first square, and [seed] in each. */
+    private fun mapFile(layer: BlockLayer, a: AreaOfInterest, seed: Int): File {
+        fun gzip(b: ByteArray) = ByteArrayOutputStream().also { o -> GZIPOutputStream(o).use { it.write(b) } }.toByteArray()
+        val map = layer == BlockLayer.MAP
+        val w = PmtilesWriter(if (map) TileType.MVT else TileType.PNG, if (map) Compression.GZIP else Compression.NONE, Compression.GZIP, ::gzip)
+        val units = Blocks.wanted(listOf(keptAsk(record(a, home, v1))!!), Blocks.ELEVATION_TOP).walk().filter { it.first.layer == layer }.toList()
+        val short = units.first { !it.first.isTrunk }.first
+        for ((k, depth) in units) BlockTiles.forEach(k, depth) { z, x, y ->
+            if (k != short || z < 13) w.addTile(TileIds.fromZxy(z, x, y), tile(k, BlockTiles.index(k, z, x, y), MapSchema.OUTDOORS, seed).bytes!!.let { if (map && it[0] != 0x1f.toByte()) gzip(it) else it })
+        }
+        val dir = Files.createTempDirectory("file").toFile().also { dirs += it }
+        return File(dir, "paradise-${layer.route}.pmtiles").also { f ->
+            f.outputStream().use { out -> w.finish(ByteSink { out.write(it) }, """{"name":"Paradise","dystopo:profile":"outdoors"}""") }
+            f.setLastModified(1_700_000_000_000)
+        }
+    }
+
+    /** T587: a former pack's area and one from another phone over the same ground, whichever came first: each reads all of its own, and a Remove of the one takes nothing of the other. */
+    @Test
+    fun aFilesAreaAndAReceivedOneLeaveEachOtherAlone() {
+        val made = BlockLayer.entries.map { mapFile(it, theirs, 587) }
+        for (server in listOf(home, other, null)) for (version in listOf(v1, v3)) for (fileFirst in listOf(true, false)) {
+            val what = "$server, $version, ${if (fileFirst) "the file" else "the other phone"} first"
+            val p = Phone(server = server)
+            val u = Unpacker(p.store)
+            val sets = HashMap<BlockLayer, String>()
+            fun blocks() = BlockSet.EMPTY.let { sets.entries.fold(it) { all, (l, d) -> all.plus(u.wanted(l, d, "file")) } }
+            var here = false
+            p.ofFile = { id -> if (here && id == "file") blocks() else null }
+            val s = Sender(home, version, MapSchema.OUTDOORS)
+            fun file() {
+                here = true
+                for ((l, f) in BlockLayer.entries.zip(made)) u.unpack(f, "file").let { assertTrue(it.account.complete, "$what: ${it.account.missing}"); sets[l] = it.meta.dataset }
+            }
+            fun fileIsWhole(where: String) = made.forEach { f -> u.account(f, "file").let { assertTrue(it.complete, "$what, $where: ${it.missing} ${it.named}") } }
+            if (fileFirst) { file(); p.get(s) } else { p.get(s); file() }
+            fileIsWhole("both")
+            p.fill(theirs)
+            fileIsWhole("both, the loop done")
+            p.wholeAndReadable(theirs, "$what, both")
+
+            p.remove(theirs)
+            fileIsWhole("the received one removed")
+            assertEquals(setOf(BlockOrigin.FILE), p.store.all().map { it.meta.origin }.toSet(), "$what: nothing but the file's stays")
+
+            p.get(s)
+            p.fill(theirs)
+            val gone = blocks()
+            here = false
+            fun carried() = freeNamed(p.store, ReleaseLog.Entry("file", "file", 0L, 0L, "file", gone, "file"), { p.plan() }, p.lock)
+            carried() // what the received area reads of it stays, and keeps the entry open
+            if (server != null) p.fill(theirs)
+            p.wholeAndReadable(theirs, "$what, the file removed")
+
+            p.remove(theirs)
+            assertTrue(carried(), "$what: with nobody left the file's own go")
+            assertEquals(emptyList(), p.store.all().map { it.id }, "$what: nothing stays for nobody")
+        }
     }
 
     @Test

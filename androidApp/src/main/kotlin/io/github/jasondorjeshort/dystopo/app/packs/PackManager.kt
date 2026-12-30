@@ -5,6 +5,7 @@ import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.FileRangeSource
 import io.github.jasondorjeshort.dystopo.app.PackFiles
 import io.github.jasondorjeshort.dystopo.app.PackSet
+import io.github.jasondorjeshort.dystopo.app.blocks.PackMigration
 import io.github.jasondorjeshort.dystopo.app.gunzip
 import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.packs.PackArchiveInfo
@@ -40,6 +41,45 @@ class PackManager private constructor(private val app: DystopoApp) {
     private fun roots() = app.packRoots()
 
     fun catalog(): List<PackFiles> = PackSet.catalog(roots())
+
+    // T587
+    /** The packs as [PackMigration] takes them. The name on the row is that of the newest record. */
+    internal fun toMove(): List<PackMigration.Found> {
+        val records = io.github.jasondorjeshort.dystopo.app.areas.Areas.all().filter { it.pack != null && it.opaque == null }
+        return list().map { l ->
+            val r = records.filter { it.pack == l.info.name }.maxByOrNull { it.createdAt }
+            PackMigration.Found(
+                l.info.name, r?.name ?: l.info.name, r?.createdAt ?: l.files.files.maxOf { it.lastModified() },
+                listOfNotNull(
+                    l.files.dem?.let { f -> l.info.dem?.let { incoming(f, it, io.github.jasondorjeshort.dystopo.areas.BlockLayer.ELEVATION) } },
+                    l.files.vector?.let { f -> l.info.vector?.let { incoming(f, it, io.github.jasondorjeshort.dystopo.areas.BlockLayer.MAP) } },
+                ),
+                unusable = l.errors.firstOrNull(),
+            )
+        }
+    }
+
+    private fun incoming(f: File, i: PackArchiveInfo, layer: io.github.jasondorjeshort.dystopo.areas.BlockLayer) = FileAreas.Incoming(
+        f.absoluteFile, layer, f.name, f.name, i.bounds, i.minZoom, i.maxZoom, i.attribution, f.lastModified(),
+        if (layer == io.github.jasondorjeshort.dystopo.areas.BlockLayer.MAP) mapDateOf(f) else null,
+    )
+
+    /** Whether a download of the pack [name] runs, waits or failed: it may still change its files. */
+    internal fun isBusy(name: String): Boolean = downloads.job(name)?.let { it.state != "done" && it.state != "cancelled" } == true
+
+    /** [act] while nobody installs, updates or deletes a pack. */
+    @Synchronized
+    internal fun <T> alone(act: () -> T): T = act()
+
+    /**
+     * Before a pack is an area: the primary one stays it, also where it was never chosen by hand.
+     */
+    internal fun keepPrimary() {
+        if (PackSet.storedActive(roots()) == null) activeName()?.takeIf { n -> catalog().any { it.name == n } }?.let { PackSet.storeActive(roots(), it) }
+    }
+
+    internal fun forgetOff(name: String) = PackSet.storeOff(roots(), name, false)
+    // end T587
 
     /** The name of the primary pack, or null. */
     fun activeName(): String? = app.tiles.packs.name
@@ -241,6 +281,7 @@ class PackManager private constructor(private val app: DystopoApp) {
      */
     @Synchronized
     internal fun installUpdate(name: String, swaps: List<Pair<File, File>>, removed: List<io.github.jasondorjeshort.dystopo.packs.PackRole>) {
+        if (MapFiles.files.holdsPack(name)) throw java.io.IOException("the map '$name' is an area on this phone") // T587: it became one while this was fetched
         val old = catalog().firstOrNull { it.name == name }
         val open = name in inUse()
         if (open) app.reload(skip = setOf(name))
@@ -392,6 +433,7 @@ class PackManager private constructor(private val app: DystopoApp) {
         val packName = r.packName
         val dem = r.dem
         val vector = r.vector
+        check(!MapFiles.files.holdsPack(packName)) { "the map '$packName' is an area on this phone; give this one another name" } // T587
         // Same name: close it, then the new files replace its archives (a vector archive it had stays unless replaced).
         var vectorKept: File? = null
         synchronized(this) {

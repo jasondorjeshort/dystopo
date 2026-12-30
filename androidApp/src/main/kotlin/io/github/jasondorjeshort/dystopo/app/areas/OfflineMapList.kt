@@ -208,6 +208,8 @@ object OfflineMapList {
         val public: Boolean = false,
         /** T585: per record id of an opened file's area, what is known of its files ([io.github.jasondorjeshort.dystopo.app.packs.MapFiles]). */
         val files: Map<String, FileRow> = emptyMap(),
+        /** T587: the files' areas whose notes cannot be read ([FileAreas.unreadable]). */
+        val unreadableFiles: Set<String> = emptySet(),
         /** T585: what the source is called that such an area can be updated from; null: there is none. */
         val updateFrom: String? = null,
         /** T618: the areas whose count is under way and of which nobody knows an earlier one: their rows say [COUNTING], and nothing that the count may deny. */
@@ -281,12 +283,43 @@ object OfflineMapList {
     const val ADDING_FILE = "Adding the file"
     const val UPDATE_FROM = "Update from "
     const val FILE_WHOLE = "The app keeps its copy of the whole file and draws the map from it."
-    const val FILE_CHANGED = "The app's copy of this file is not the one that was added. Remove this map and open the file again."
+    const val FILE_CHANGED = "The app's copy of this file is not the one that was added. Open the file again."
     const val FILE_MISSING = "The app's copy of this file is gone. Open the file again."
-    const val FILE_PART = "Part of this map is gone. Open the file again to have it back."
+    const val FILE_AGAIN = "Open the file again to have it back."
     const val FILE_REFUSED = "This file cannot be split into parts"
+    const val FILE_FAULTY = "This file has an error, so it stays as it is" // T587: every tile of it can be read, and yet it is not what it says
     const val FILE_WAITS = "Adding the file stopped. It goes on by itself."
     const val FILE_STOPPED = "Adding the file did not finish"
+
+    // T587 (ADR 0031, listed for the owner): the same of a map file of an app before the areas, which the user never opened and may not have elsewhere.
+    const val TIDYING_FILE = "Tidying this map"
+    const val TIDYING_WAITS = "Tidying this map stopped. It goes on by itself."
+    const val TIDYING_STOPPED = "Tidying this map did not finish"
+    const val MAP_FILE_WHOLE = "The app keeps the whole file and draws the map from it."
+    const val MAP_FILE_KEPT = "The app keeps the whole file."
+    const val MAP_FILE_CHANGED = "The file of this map is not the one it was, so it stays as it is."
+    const val MAP_FILE_MISSING = "The file of this map cannot be found. It may be on storage that is not connected."
+    const val FILE_REST = "The rest still works."
+    const val FILE_UNREADABLE = "This map cannot be read now"
+    const val NO_WAY_BACK = "It cannot be brought back from this phone."
+    const val NO_WAY_BACK_BUT = "It cannot be brought back from this phone, unless you open the file again."
+
+    /** "Some of its elevation is missing. The rest still works.", of what neither the store nor a file has any more. No word of Remove: what is left is all there is. */
+    fun filePartLine(a: FileAreas.Area): String {
+        val short = a.archives.filter { it.lost > 0 }
+        fun of(l: List<FileAreas.Archive>) = l.sortedBy { it.layer != BlockLayer.MAP }.joinToString(" and ") { if (it.layer == BlockLayer.MAP) "map detail" else "elevation" }
+        val (all, some) = short.partition { it.lost >= it.pieces }
+        val what = listOfNotNull(some.takeIf { it.isNotEmpty() }?.let { "some of its ${of(it)}" }, all.takeIf { it.isNotEmpty() }?.let { "all of its ${of(it)}" }).joinToString(" and ")
+        return listOfNotNull(
+            "${what.replaceFirstChar { it.uppercase() }} is missing.", FILE_REST.takeIf { all.size < a.archives.size }, if (a.pack == null) again(FILE_AGAIN, a) else null,
+        ).joinToString(" ")
+    }
+
+    /** What Remove's question says of a file's area before any figure: its blocks, and a copy that is still there, are the only ones the app knows of. */
+    fun noWayBack(a: FileAreas.Area): String = if (a.pack != null) NO_WAY_BACK else again(NO_WAY_BACK_BUT, a)
+
+    /** "rainier-dem.pmtiles is incomplete and cannot be drawn" */
+    fun fileShortLine(file: String): String = "$file is incomplete and cannot be drawn"
 
     /** "Needs 1.2 GB free to finish. The map works meanwhile." */
     fun fileSpaceLine(needBytes: Long): String = "Needs ${sizeText(needBytes)} free to finish. The map works meanwhile."
@@ -299,17 +332,21 @@ object OfflineMapList {
 
     /** The closed row's line of a file's area, with its tone; null: all of it is in the app's store. */
     fun fileLine(f: FileRow): Pair<String, Tone>? {
-        if (f.percent != null) return percentLine(ADDING_FILE, f.percent.toDouble()) to Tone.BUSY
-        if (f.area.archives.any { it.lost > 0 }) return again(FILE_PART, f.area) to Tone.BAD
-        val open = f.area.archives.filter { it.first == null || it.stays == FileAreas.Stays.CHANGED }
-        val x = open.firstOrNull { it.stays != null } ?: return if (open.isEmpty()) null else ADDING_FILE to Tone.BUSY
+        val pack = f.area.pack != null
+        val adding = if (pack) TIDYING_FILE else ADDING_FILE
+        if (f.percent != null) return percentLine(adding, f.percent.toDouble()) to Tone.BUSY
+        if (f.area.archives.any { it.lost > 0 }) return filePartLine(f.area) to Tone.BAD
+        // T587: another file in a pack's place is not this area's, whose store has it all.
+        val open = f.area.archives.filter { it.first == null || it.stays == FileAreas.Stays.CHANGED && !it.isPack }
+        val x = open.firstOrNull { it.stays != null } ?: return if (open.isEmpty()) null else adding to Tone.BUSY
+        open.firstOrNull { it.stays == FileAreas.Stays.DAMAGED && it.isShort }?.let { return fileShortLine(it.display) to Tone.BAD }
         return when (x.stays!!) {
             FileAreas.Stays.SPACE -> fileSpaceLine(x.need) to Tone.PLAIN
-            FileAreas.Stays.DAMAGED -> fileUnreadLine(open.sumOf { it.unread }) to Tone.PLAIN
+            FileAreas.Stays.DAMAGED -> if (open.all { it.unread == 0L }) FILE_FAULTY to Tone.PLAIN else fileUnreadLine(open.sumOf { it.unread }) to Tone.PLAIN
             FileAreas.Stays.REFUSED -> FILE_REFUSED to Tone.PLAIN
-            FileAreas.Stays.CHANGED -> again(FILE_CHANGED, f.area) to Tone.BAD
-            FileAreas.Stays.MISSING -> again(FILE_MISSING, f.area) to Tone.BAD
-            FileAreas.Stays.FAILED -> if (x.tries < FileAreas.MOST_TRIES) FILE_WAITS to Tone.BUSY else FILE_STOPPED to Tone.PLAIN
+            FileAreas.Stays.CHANGED -> (if (pack) MAP_FILE_CHANGED else again(FILE_CHANGED, f.area)) to Tone.BAD
+            FileAreas.Stays.MISSING -> (if (pack) MAP_FILE_MISSING else again(FILE_MISSING, f.area)) to Tone.BAD
+            FileAreas.Stays.FAILED -> if (x.tries < FileAreas.MOST_TRIES) (if (pack) TIDYING_WAITS else FILE_WAITS) to Tone.BUSY else (if (pack) TIDYING_STOPPED else FILE_STOPPED) to Tone.PLAIN
         }
     }
 
@@ -320,7 +357,8 @@ object OfflineMapList {
 
     private fun fileRow(r: Areas.Record, i: Inputs): Row {
         val f = i.files[r.id] ?: return Row(
-            AREA + r.id, r.name, 0L, NOT_ON_PHONE, Tone.BAD, areaDetailLines(r.area), listOf(SHOW_ON_MAP, REMOVE), r.area.bounds.toList(), null, r.id, r.createdAt, level = recordLevel(r),
+            AREA + r.id, r.name, 0L, if (r.id in i.unreadableFiles) FILE_UNREADABLE else NOT_ON_PHONE, Tone.BAD, areaDetailLines(r.area), listOf(SHOW_ON_MAP, REMOVE), r.area.bounds.toList(), null, r.id, r.createdAt, level = recordLevel(r),
+            removeWarns = NO_WAY_BACK.takeIf { r.id in i.unreadableFiles },
         )
         val a = f.area
         val map = a.archive(BlockLayer.MAP)
@@ -328,7 +366,7 @@ object OfflineMapList {
         val said = fileLine(f)
         val stays = a.archives.any { it.first == null && it.stays in KEPT_WHOLE }
         val detail = arrayListOf(if (map != null && dem != null) HOLDS_ALL else if (map != null) HOLDS_VECTOR else HOLDS_TERRAIN)
-        if (stays) detail += FILE_WHOLE
+        if (stays) detail += if (a.pack == null) FILE_WHOLE else if (a.archives.any { it.stays == FileAreas.Stays.REFUSED || it.isShort }) MAP_FILE_KEPT else MAP_FILE_WHOLE
         detail += "From the file ${a.archives.joinToString(" and ") { it.display }}"
         detail += fileDateLine(a)
         detail += NEVER_CLEARED
@@ -339,7 +377,7 @@ object OfflineMapList {
         actions += listOf(RENAME, EDIT_SHAPE, REMOVE)
         return Row(
             AREA + r.id, r.name, a.bytes, said?.first ?: SAVED, said?.second ?: Tone.GOOD, detail, actions, r.area.bounds.toList(), null, r.id, r.createdAt, stateLine = said?.first,
-            level = DetailOutline.levelOf(map?.maxZoom, dem?.maxZoom),
+            level = DetailOutline.levelOf(map?.maxZoom, dem?.maxZoom), removeWarns = noWayBack(a),
         )
     }
 
@@ -352,7 +390,7 @@ object OfflineMapList {
     fun updateLoses(a: FileAreas.Area, new: AreaOfInterest, locale: Locale = Locale.getDefault(), zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String {
         val deeper = a.archives.filter { it.maxZoom > new.maxZoom }.maxOfOrNull { it.maxZoom }
         return "The new map is downloaded first. The file's own map goes part by part as the new parts arrive: ${fileDateLine(a, locale, zone).replaceFirstChar { it.lowercase() }}, ${sizeText(a.bytes)}." +
-            (deeper?.let { " Its detail past zoom ${new.maxZoom} goes for good." } ?: "") + again(" To have it back, open the file again.", a)
+            (deeper?.let { " Its detail past zoom ${new.maxZoom} goes for good." } ?: "") + (if (a.pack == null) again(" To have it back, open the file again.", a) else "")
     }
 
     /**
@@ -363,7 +401,7 @@ object OfflineMapList {
         if (lost.isEmpty()) return "The map from your file comes back whole."
         val parts = listOf(BlockLayer.MAP to "map detail", BlockLayer.ELEVATION to "elevation").filter { it.first in lost }.map { "some of its ${it.second}" }
         val gone = if (parts.size > 1) "were replaced and are gone" else "was replaced and is gone"
-        return again("The map from your file comes back, but not whole: ${parts.joinToString(" and ")} $gone for good, unless you open the file again.", a)
+        return again("The map from your file comes back, but not whole: ${parts.joinToString(" and ")} $gone for good${if (a.pack == null) ", unless you open the file again" else ""}.", a)
     }
     // end T585
 
@@ -399,6 +437,8 @@ object OfflineMapList {
         val sizeLine: String? = null,
         /** T576: what the closed row says of its state; null: nothing, all of it is here and current. */
         val stateLine: String? = state,
+        /** T587: what Remove's question says at once, before its figure is worked out; null: nothing. */
+        val removeWarns: String? = null,
     ) {
         /** The key a tap toggles in [Areas.detailOpen]: the record id for an area row (as T221's `POST /areas/ui?detail=`), else [id]. */
         val detailKey: String get() = if (id.startsWith(AREA)) recordId ?: id else id
@@ -411,6 +451,7 @@ object OfflineMapList {
             "section" to section.key, // T421
             "sizeLine" to sizeLine, // T434
             "stateLine" to stateLine, // T576
+            "removeWarns" to removeWarns, // T587
         )
     }
 

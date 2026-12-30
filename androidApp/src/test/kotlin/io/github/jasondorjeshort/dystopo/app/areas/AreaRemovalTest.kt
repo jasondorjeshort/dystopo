@@ -337,12 +337,28 @@ class AreaRemovalTest {
         fun text(name: String) = File("src/main/kotlin/io/github/jasondorjeshort/dystopo/app/areas/$name.kt").readText()
         fun String.times(of: String) = split(of).size - 1
         assertEquals(0, text("AreaRemoval").times("records.remove(") + text("AreaRemoval").times("changed()"))
-        assertEquals(listOf(1, 1), text("Areas").let { listOf(it.times("records.remove("), it.times("records.clear()")) })
+        // T587: the second clear() is packBecomes's, which takes off nothing but a map file's own records (below).
+        assertEquals(listOf(1, 2), text("Areas").let { listOf(it.times("records.remove("), it.times("records.clear()")) })
+        assertEquals(1, text("Areas").substringAfter("fun packBecomes(").substringBefore("\n    }").times("records.clear()"))
         // Written down first, then the files.
         val remove = text("AreaRemoval").substringAfter("fun Areas.remove(").substringBefore("\n}")
         val order = listOf("letGo(", "AreaLoop.removed(", "manifestFile(r.id).delete()", "AreaLoop.free(", "clearLeft(").map { remove.indexOf(it) }
         assertEquals(order.sorted(), order)
         assertTrue(order.all { it >= 0 }, "$order")
+    }
+
+    /** T587: a map file that becomes an area needs no entry in the log: what leaves the list are records of that file, by which no block is wanted. */
+    @Test
+    fun aMapFileThatBecomesAnAreaLetsNoBlockGo() {
+        val (own, other) = listOf(square(330), square(400))
+        val file = square(330, id = "file").copy(pack = "rainier")
+        val before = listOf(own, file, file.copy(id = "older"), other, square(500).copy(pack = "another"))
+        val after = withPackAs(before, "rainier", square(330, id = "area").copy(pack = "mount"))
+        assertEquals(listOf("file", "older"), before.map { it.id } - after.map { it.id }.toSet())
+        assertTrue(listOf(own, other).all { it in after }, "every area drawn by hand is still there")
+        val wants = WantedBlocks { emptyList() }
+        assertFalse(wants.most(before).isEmpty)
+        assertTrue(wants.most(before).minus(wants.most(after)).isEmpty)
     }
 
     /** T573a: whoever writes an entry down for himself gives it back at his end, however he ends, or nobody deletes before the next start. */

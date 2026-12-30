@@ -156,7 +156,8 @@ class RegionDownload(private val service: OnlineService, private val app: Dystop
     private fun takenNames(): Set<String> {
         val packs = runCatching { PackManager.get(app).catalog().map { it.name } }.getOrDefault(emptyList())
         val areas = runCatching { io.github.jasondorjeshort.dystopo.app.areas.Areas.all().flatMap { listOfNotNull(it.name, it.pack) } }.getOrDefault(emptyList())
-        return (packs + areas).toSet()
+        val were = runCatching { io.github.jasondorjeshort.dystopo.app.packs.MapFiles.files.all().mapNotNull { it.pack } }.getOrDefault(emptyList()) // T587: their files may be there still
+        return (packs + areas + were).toSet()
     }
 
     /**

@@ -698,6 +698,27 @@ object Areas : VersionPins {
         return saved
     }
 
+    /**
+     * T587: the map file [pack] is the area [r] from here on, in one save: [r] takes the place of every record and want that names the pack, on or off, with who
+     * asked for the newest of them ([WantBook.packBecomes]). Whether the disk took it.
+     */
+    @Synchronized
+    internal fun packBecomes(pack: String, r: Record): Boolean {
+        load()
+        val all = withPackAs(records.values.toList(), pack, r)
+        records.clear()
+        for (x in all) records[x.id] = x
+        if (!legacy) book.packBecomes(pack, r.id, r.pack!!)
+        changed()
+        return saved
+    }
+
+    /** T587: whether this start read the area list as it was saved; not where the want store was lost and made again of what else there was. */
+    internal fun readWhole(): Boolean {
+        load()
+        return !legacy && listState().mayRelease && lastImport?.counters?.storeLost == false
+    }
+
     @Synchronized
     fun update(id: String, f: (Record) -> Record): Record? {
         load()

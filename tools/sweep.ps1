@@ -322,6 +322,8 @@ param(
     [switch]$NoRecord,
     # T81: known defects (filed follow-ups) the android-ui.py parts report without failing; '' for none.
     [string]$Known = '', # T91: overlap:search/Settings fixed (the map chips cap their font scale at 1.3)
+    # T587: the upgrade part's steps that are skipped, in whole or in part, are red (android-ui.py --no-skips); the closing sweep leaves it out.
+    [switch]$NoSkips,
     # T481: the known reds sweep-summary.py reads (a failed step whose error matches an entry reads known-red, not red);
     # relative to the checkout or absolute. -Known above stays as it was, android-ui.py's per-step keys, beside it.
     [string]$KnownFile = 'tools\sweep-known.json',
@@ -2439,12 +2441,16 @@ try {
             # T572b: the area it downloads before the upgrade comes from a server of its own; without one the area steps are skipped.
             $upServer = ''
             try {
+                if (-not (Test-Path (Join-Path $repo 'server\build\install\server\bin\server.bat'))) { # T587: as for ui-server; without it -Only upgrade had no server
+                    $c = Run $gradle @(':server:installDist') (Join-Path $Out 'upgrade-server-install.log') (Join-Path $Out 'upgrade-server-install.err.log')
+                    if ($c -ne 0) { throw ':server:installDist failed' }
+                }
                 Start-Server 'upgrade-server' (Join-Path $repo 'server\build\install\server\bin\server.bat') @('--config', (Server-Config (Join-Path $ui 'upgrade-server') ($BasePort + 4) @($dem, $osm))) ($BasePort + 4) '/healthz' 180
                 $upServer = "http://$(Lan-Address):$($BasePort + 4)"
             } catch { $script:partNote = "$($script:partNote) no server for the area steps: $($_.Exception.Message)".Trim() }
             try {
                 Run $py (@('-I', 'tools/android-ui.py', 'upgrade', '--serial', $serial, '--prev-apk', $prev.FullName, '--apk', (Release-Apk $serial), '--dem', $dem, '--osm', $osm,
-                        '--label', $tag, '--out', (Join-Path $ui 'upgrade')) + @(if ($upServer) { '--server'; $upServer }) + $knownArgs) (Join-Path $Out 'upgrade.json') (Join-Path $Out 'upgrade.err.log')
+                        '--label', $tag, '--out', (Join-Path $ui 'upgrade')) + @(if ($upServer) { '--server'; $upServer }) + @(if ($NoSkips) { '--no-skips' }) + $knownArgs) (Join-Path $Out 'upgrade.json') (Join-Path $Out 'upgrade.err.log')
             } finally { Stop-Server 'upgrade-server' }
         } -After { param($code) Restore-AreasNetwork $code 'upgrade' }
         $null = Part 'background' {
