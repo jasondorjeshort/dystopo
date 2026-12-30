@@ -48,7 +48,7 @@ T541: a line with a `comesAndGoes` reason (seen in some runs only) is never list
 Every run writes `baseline-candidate.json` in --out, the file's format, from its non-advisory findings. A screen whose setup
 fails is `skipped` with the reason (red unless --allow-skips). Exit 0 when nothing is new (or no --baseline and no error).
 
-`--dem`/`--osm` copy the packs into `files/packs/` first when the phone's copy differs (as the startup part does), and a
+`--dem`/`--osm` are opened as a map first when no map file on the phone holds Paradise (T589: an area, device_maps.import_map), and a
 synthetic track over Rainier is imported for the profile and navigation screens (android-startup.py's first seed track).
 """
 import argparse
@@ -75,7 +75,9 @@ def _load(name, file):
 firstrun = _load("android_firstrun", "android-firstrun.py")  # Device (captures, dump), raw frames
 check = firstrun.check  # Raster, encode_png, fill, draw_text, contact_sheet, changed_share
 debug = firstrun.debug
-startup = _load("android_startup", "android-startup.py")  # seed_gpx, push_pack
+startup = _load("android_startup", "android-startup.py")  # seed_gpx
+sys.path.insert(0, HERE)
+import device_maps  # noqa: E402  (T589)
 
 PACKAGE = debug.DEBUG_PACKAGE  # T303: the debug build's own id; firstrun's ACTIVITY is the release's
 ACTIVITY = debug.activity(PACKAGE)
@@ -1852,17 +1854,6 @@ def end_glance_clock(c):
 # end T385
 
 
-# T386
-def paradise_pack(c):
-    """T386: the name of a pack on the phone whose bounds hold Paradise (`GET /areas/rows`), or None."""
-    for r in (c.srv.ok("GET", "/areas/rows") or {}).get("rows") or []:
-        b = r.get("bounds") or []
-        if r.get("pack") and len(b) == 4 and b[0] <= PARADISE[1] <= b[2] and b[1] <= PARADISE[0] <= b[3]:
-            return r["pack"]
-    return None
-# end T386
-
-
 # T383: the long-press screen reads GET /map/marks first: a circle or symbol layer of ours that nothing names (no mark in
 # the app's MapMarks table, no rule for another card's layers) fails the screen, and with it the sweep's a11y part. A new
 # overlay's author meets it by naming the layer in MapMarks (androidApp .../app/tracking/MapMarks.kt) and MapMarksTest.
@@ -2079,16 +2070,13 @@ SCREENS = SCREENS + [("area-unreadable", scr_area_unreadable, end_area_unreadabl
 # open on its Retry. Its area is downloaded from the phone's server at a place that no map on the phone covers (T589: the app has no switch that takes a
 # map off; before, the maps were switched off and the place was Paradise): a row goes by its blocks only once a download
 # has left them (T377's fixture does not say so while a tile of a view lies loose there), and a map over a block leaves nothing to fetch.
-# want-remove-confirm: the row's Remove asked, with what it frees and what stays, over T377's fixture (the Rainier pack's own tiles, no network).
+# want-remove-confirm: the row's Remove asked, with what it frees and what stays, over T377's fixture (the tiles of the `--osm` file in the fixture folder, no network).
 # Each removes its area and closes the list.
 HELD_RING = "45.915,6.850;45.915,6.884;45.931,6.884;45.931,6.850"  # around Chamonix (areas.json `mont-blanc`): no seeded map reaches it
 
 
 def listed_area(c, name):
-    pack = paradise_pack(c)
-    if not pack:
-        raise RuntimeError("no pack on the phone covers Paradise: the fixture copies its tiles")
-    seeded = c.srv.ok("POST", "/areas/fixture/tiles?pack=" + urllib.parse.quote(pack) + "&name=" + urllib.parse.quote(name), timeout=120.0) or {}
+    seeded = c.srv.ok("POST", f"/areas/fixture/tiles?pack={device_maps.FIXTURE}&name=" + urllib.parse.quote(name), timeout=120.0) or {}
     c.listed_area = seeded.get("id")
     if not c.listed_area:
         raise RuntimeError(f"no area seeded: {json.dumps(seeded)[:200]}")
@@ -2639,13 +2627,13 @@ def run(args):
     srv = Srv(dev.exe, args.serial, args.port)
     c = Ctx(dev, srv, args)
     report = {"part": "a11y", "ok": False, "serial": args.serial, "fontScales": [], "screens": [], "errors": []}
-    seed = {"packsCopied": []}
-    for src, name in ((args.dem, "dem.pmtiles"), (args.osm, "osm.pmtiles")):
-        if src and startup.push_pack(dev.exe, args.serial, src, name):
-            seed["packsCopied"].append(name)
-    if seed["packsCopied"]:
-        restart_app(c)
+    seed = {"opened": None}
     srv.ok("GET", "/health")
+    if args.dem or args.osm:
+        adb = lambda *a, timeout=60: debug.adb(dev.exe, args.serial, *a, timeout=timeout)[1]  # noqa: E731
+        files = device_maps.push_fixture(adb, PACKAGE, args.dem, args.osm)  # want-remove-confirm copies its tiles
+        if not device_maps.maps_over(srv.call, *PARADISE):
+            seed["opened"] = device_maps.import_map(srv.call, files)["map"]
     tid, gpx = startup.seed_gpx(0, 400)
     have = {t.get("id") for t in (srv.ok("GET", "/tracks").get("tracks") or [])}
     if tid not in have:

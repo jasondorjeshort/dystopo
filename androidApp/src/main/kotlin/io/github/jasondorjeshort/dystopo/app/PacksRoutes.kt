@@ -32,8 +32,11 @@ import io.github.jasondorjeshort.dystopo.app.packs.PacksUi
 object PacksRoutes {
     private val packPath = Regex("^/packs/([^/]+)$")
 
+    /** Whether [path] is answered here, 404 included; `/packs/ui` is the list's older name, which [io.github.jasondorjeshort.dystopo.app.areas.AreaRoutes] answers (T589). */
+    fun takes(path: String): Boolean = path == "/packs" || path.startsWith("/packs/") && path != "/packs/ui"
+
     fun handle(app: DystopoApp, r: Request): Response? {
-        if (r.path != "/packs" && !r.path.startsWith("/packs/")) return null
+        if (!takes(r.path)) return null
         val m = PackManager.get(app)
         return try {
             when {
