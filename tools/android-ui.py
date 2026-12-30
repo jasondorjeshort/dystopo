@@ -92,7 +92,7 @@ Parts:
                there with its bytes, in blocks but for the few the map fetched for itself, and Offline maps lists the same rows.
                T587, after it, with su: the previous build with eight map files (a pair, one switched off, terrain alone, a map alone, an
                old name, one in the app's own storage, several over the same ground, one truncated; `packs-previous`), no host to be
-               found by its name to the end; this build over it with 40 MB left on the phone (`packs-full`), killed five times (`packs-killed`), started
+               found by its name to the end; this build over it with 80 MB left on the phone (`packs-full`), killed five times (`packs-killed`), started
                again until the files are gone (`packs-gone`): every tile of every file is in the block store with its content, the truncated
                file is there and its row says so, the route is the same, and no routing piece or search shard was built again.
   update       (T83) the in-app update by taps: --prev-apk (the published release) with the pack, a track and metric
@@ -4327,7 +4327,7 @@ def part_upgrade(args):
 
     def offline_after():
         texts, png = offline_rows("upgrade-offline-after")
-        before = st.get("offline") or []
+        before = sheet_rows(st.get("offline") or [])  # T587: the map behind the sheet says "Offline" or "Online" as the minute has it
         lost = [t for t in before if t not in texts and not re.search(r"\d", t) and t not in OFFLINE_MOVING]
         made = area_names(area_notes(dev)) if st.get("su") else set()
         gone = switches_gone(before, made)
@@ -4394,12 +4394,14 @@ def told_bytes(opened):
 
 def area_tiles(dev):
     """T587: {(route, z): [(y, x0, x1)]} of the downloaded area's own tiles, from its manifest on the phone (read as root); raises without one."""
-    at = f"/data/data/{PACKAGE}/files/areas"
-    its = [w["id"] for w in json.loads(su(dev, f"cat {at}/wants.json"))["wants"] if re.match(AREA_NAME, w.get("name") or "")]
+    at, its = f"/data/data/{PACKAGE}/files/areas", []
+    for f in su(dev, f"cd {at} && ls").split():
+        if re.fullmatch(r"a[0-9a-f]{16}\.json", f):  # the list and the marks lie beside them
+            m = json.loads(su(dev, f"cat {at}/{f}"))
+            its += [m] if re.match(AREA_NAME, m.get("name") or "") else []
     if len(its) != 1:
-        raise RuntimeError(f"{len(its)} areas on the list are named {AREA_NAME}")
-    items = json.loads(su(dev, f"cat {at}/{its[0]}.json"))["items"]
-    return {(i["route"], int(z)): [tuple(r) for r in rows] for i in items if i["kind"] == "tiles" for z, rows in i["tiles"].items()}
+        raise RuntimeError(f"{len(its)} manifests of an area named {AREA_NAME} in {at}")
+    return {(i["route"], int(z)): [tuple(r) for r in rows] for i in its[0]["items"] if i["kind"] == "tiles" for z, rows in i["tiles"].items()}
 
 
 def loose_of_area(path, tiles):
@@ -4595,8 +4597,9 @@ def upgraded_area(dev, args, new_apk, names):
 # out of its block store as root. The phone finds no host by its name all along, so whatever is there after it was not fetched.
 PACK_KILLS = (1, 2, 4, 7, 11)  # seconds after a start at which the app is killed, before it is left alone
 PACK_CUT = 1000  # bytes the truncated file lacks
-PACK_ROOM = 40 << 20  # what the full phone has left: too little for the smallest map and the app's reserve of 64 MB, enough for the app itself to start (with 3 MB
-                      # its libraries' own databases crash it, in the older build as well)
+PACK_ROOM = 80 << 20  # what the full phone has left for an app (app_free_kb): enough for the small maps and the app's reserve of 64 MB, too little for rainier's elevation. Android
+                      # clears caches of its own accord then, so it may become some 60 MB more; with none at all the app's libraries crash it at its start
+PACK_LEAST = 48 << 20  # the least that may be free while the app works on such a phone: its reserve, less what else writes there
 PACK_ASKS = 100  # tiles the map may ask for itself after the upgrade that it did not ask for before; a map file brought anew is thousands
 PACK_TILE = re.compile(r"/[\w@.-]+/\d+/\d+/\d+(\.\w+)?")
 
@@ -4669,7 +4672,7 @@ def packs_unlooked(notes, cut, steady, asked):
 def asked_problems(before, after):
     """What the app asked its map source for while the map files became areas, that it did not before the upgrade, as problems ([(method, path)] each)."""
     out = []
-    other = sorted({f"{m} {p}" for m, p in after if m != "GET"})
+    other = sorted({f"{m} {p}" for m, p in after if m != "GET"} - {f"{m} {p}" for m, p in before})
     if other:
         out.append(f"the source was asked to make or drop something: {other[:3]}")
     tiles = {p for _, p in after if PACK_TILE.fullmatch(p)} - {p for _, p in before}
@@ -4824,19 +4827,23 @@ def packs_table(made, sums, notes, stored, files):
     return out
 
 
+def app_free_kb(dev):
+    """T587: the free space an app may use. Asked without su: the disk keeps some for root alone (142 MB on the emulator), and root's `df` counts it as free."""
+    return int(dev.shell("df", "-k", "/data", timeout=60).splitlines()[-1].split()[3])
+
+
 class SpaceWatch:
     """T587: reads every few seconds how much is free on the phone and what the map files and the blocks take together, until [end]: the least and the most."""
 
     def __init__(self, dev, folders):
         import threading
         self.least, self.most, self.reads, self.over = None, 0, 0, threading.Event()
-        cmd = f"df -k /data | tail -1; du -sk {' '.join(folders)} 2>/dev/null"
+        cmd = f"du -sk {' '.join(folders)} 2>/dev/null"
 
         def watch():
             while not self.over.wait(2):
                 try:
-                    lines = su(dev, cmd).splitlines()
-                    free, took = int(lines[0].split()[3]), sum(int(l.split()[0]) for l in lines[1:])
+                    free, took = app_free_kb(dev), sum(int(l.split()[0]) for l in su(dev, cmd).splitlines())
                 except Exception:  # the device is busy: the next read
                     continue
                 self.least, self.most, self.reads = min(free, self.least or free), max(took, self.most), self.reads + 1
@@ -4880,6 +4887,7 @@ def upgraded_packs(dev, args, new_apk, names):
         """[fn] with what the app logged meanwhile, by a red too, and with [watch] the space it took."""
         def run():
             space = SpaceWatch(dev, [inside, outside, f"{data}/no_backup"]) if watch and not st.get("skip") else None
+            dev.adb("logcat", "-c", "-b", "crash", check_ok=False)  # a crash is the step's in which it came
             st["log"] = []
             try:
                 r = fn() or {}
@@ -4888,6 +4896,9 @@ def upgraded_packs(dev, args, new_apk, names):
             took = {"space": space.end()} if space else {}
             if not st.get("skip"):
                 log()
+            why = crash() if r.get("ok") else None
+            if why:
+                r.update(ok=False, error=f"the app crashed: {why}")
             return {**r, **took, "log": st["log"]}
         return run
 
@@ -4933,7 +4944,7 @@ def upgraded_packs(dev, args, new_apk, names):
         here = on_phone()
         pause_at(step)
         log()
-        dev.adb("logcat", "-c", "-b", "main", check_ok=False)  # the crashes stay for the last step
+        dev.adb("logcat", "-c", "-b", "main", check_ok=False)  # the crash log stays
         open_map(dev, *PARADISE, 13, cold=True)
         until(f"the step {step}", lambda: f"waits at the step {step}" in dev.shell("logcat", "-d", "-s", "DystopoFiles:I", timeout=60) and there())
         dev.shell("am", "force-stop", PACKAGE)
@@ -4983,7 +4994,17 @@ def upgraded_packs(dev, args, new_apk, names):
         st["cut"] = hashlib.sha256(open(os.path.join(small, cut), "rb").read()).hexdigest()
         # Read on the phone, from the files the app has.
         st["sums"] = {p.rsplit("/", 1)[-1]: h for h, p in (l.split(None, 1) for l in su(dev, f"sha256sum {inside}/*.pmtiles {outside}/*.pmtiles", timeout=600).splitlines() if ".pmtiles" in l)}
+        early = packs_unlooked([], cut, True, [] if args.server else None)
+        if args.no_skips and early:
+            return fail(f"not looked at: {'; '.join(early)}")  # the last step would say so an hour later
         open_map(dev, *PARADISE, 13, cold=True)
+        line = None
+        if args.server:  # first, so that both builds plan, save and draw over the same source: what it lacks counts for a routing piece's key
+            st["asks"] = AskCount(args.server, areas_part.standin.passed_on)
+            line = set_server(dev, st["asks"].url)
+            if not line or not line.startswith("Connected"):
+                return fail(f"Settings > Sources: {line}")
+            open_map(dev, *PARADISE, 13, cold=True)
         r = map_settled(dev, "upgrade-packs-before")
         st["route"], _ = plan_and_keep(dev)
         st["rows"], png = rows("upgrade-packs-list-before")
@@ -4993,49 +5014,50 @@ def upgraded_packs(dev, args, new_apk, names):
         st["built"], steady = all_built()
         if not st["built"]:
             return fail("the previous release built no routing piece and no search shard: nothing to hold the upgrade to")
-        st["steady"], line = steady, None
-        early = packs_unlooked([], cut, steady, [] if args.server else None)
-        if args.no_skips and early:
-            return fail(f"not looked at: {'; '.join(early)}")  # the last step would say so an hour later
+        st["steady"] = steady
+        if args.no_skips and not steady:
+            return fail(f"not looked at: {'; '.join(packs_unlooked([], cut, steady, []))}")
+        dev.shell("am", "force-stop", PACKAGE)
         if args.server:
-            st["asks"] = AskCount(args.server, areas_part.standin.passed_on)
-            line = set_server(dev, st["asks"].url)
-            if not line or not line.startswith("Connected"):
-                return fail(f"Settings > Sources: {line}")
-            open_map(dev, *PARADISE, 13, cold=True)
-            time.sleep(20)
-            dev.shell("am", "force-stop", PACKAGE)
             st["asked"] = st["asks"].take()
         ok = r["ok"] and len(st["listed"]) == len(files) + 2 and bool(re.search(r"\b(km|mi)\b", st["route"]))
-        return {"ok": ok, "files": st["listed"], "sha256": st["sums"], "tiles": {n: len(t) for n, t in st["made"].items()}, "route": st["route"], "built": len(st["built"]), "steady": steady,
+        return {"ok": ok, "files": st["listed"], "sha256": st["sums"], "tiles": {n: len(t) for n, t in st["made"].items()}, "route": st["route"], "built": sorted(st["built"]), "steady": steady,
                 "server": line, "asked": len(st.get("asked", [])), "rows": sheet_rows(st["rows"])[:40], "png": [r.get("png"), png]}
 
     def full():
-        """The new build on a phone without room: every map stays a file and is drawn, and the list says how much it needs."""
+        """The new build on a phone with little room: what fits is unpacked, the large map stays a file, is drawn and says how much it needs, no file goes, and
+        the app never takes the phone near its last bytes."""
         if st.get("skip"):
             return skipped()
         out = dev.adb("install", "-r", new_apk, timeout=300, check_ok=False)
         if "Success" not in out:
             return {**fail(f"install -r: {out.strip()[-200:]}"), "stops": True}
-        dev.adb("logcat", "-c", "-b", "crash", check_ok=False)
-        free = lambda: int(su(dev, "df -k /data | tail -1").split()[3])
         su(dev, "rm -f /data/local/tmp/t587.pmtiles")
-        was = free()
-        su(dev, f"fallocate -l {max(1, was - (PACK_ROOM >> 10)) * 1024} /data/local/tmp/t587.full", timeout=300)
-        left, all_wait = free(), lambda l: len(l) == len(st["listed"]) and all(x["stays"] in ("space", "damaged") for x in l)
+        was = app_free_kb(dev)
+        for i in range(6):  # Android clears caches of its own accord when it gets narrow, which makes room anew
+            over = app_free_kb(dev) - (PACK_ROOM >> 10)
+            if over > 4096:
+                su(dev, f"fallocate -l {over * 1024} /data/local/tmp/t587.full{i}", timeout=300)
+            time.sleep(10)
+        left, big = app_free_kb(dev), "/rainier-dem.pmtiles"
+        settled = lambda l: len(l) == len(st["listed"]) and all(x["first"] or x["stays"] for x in l) and any(x["copy"].endswith(big) and x["stays"] == "space" for x in l)
+        space = SpaceWatch(dev, [inside, outside, f"{data}/no_backup"])
         try:
             open_map(dev, *PARADISE, 13, cold=True)
-            until("no room", lambda: all_wait([x for n in notes() for x in n["archives"]]), 300)
+            until("no room", lambda: settled([x for n in notes() for x in n["archives"]]), 300)
             texts, png = rows("upgrade-packs-full")
         except Exception as e:  # its frame now: the app is stopped below, and another lies beneath
-            return fail(f"{type(e).__name__}: {e}", freeKb=was, leftKb=left, front=foreground_package(dev), png=dev.screencap("packs-full-failed")[0])
+            return fail(f"{type(e).__name__}: {e}", freeKb=was, leftKb=left, space=space.end(), front=foreground_package(dev), png=dev.screencap("packs-full-failed")[0])
         finally:
             dev.shell("am", "force-stop", PACKAGE)
-            su(dev, "rm -f /data/local/tmp/t587.full")
+            took = space.end()
+            su(dev, "rm -f /data/local/tmp/t587.full*")
         said = [t for t in texts if re.match(r"Needs .* free to finish\. The map works meanwhile\.", t)]
         lost = sorted(set(st["listed"]) - set(on_phone()))
         bad = ([] if said else ["no row says how much it needs"]) + ([f"files went: {lost}"] if lost else [])
-        return {"ok": not bad, "said": said, "lost": lost, "freeKb": was, "leftKb": left, "needs": {x["copy"].rsplit("/", 1)[-1]: x["need"] for n in notes() for x in n["archives"]},
+        if not took["reads"] or took["leastFreeKb"] < PACK_LEAST >> 10:
+            bad.append(f"only {took['leastFreeKb']} kB were free at one time")
+        return {"ok": not bad, "said": said, "lost": lost, "freeKb": was, "leftKb": left, "space": took, "needs": {x["copy"].rsplit("/", 1)[-1]: x["need"] for n in notes() for x in n["archives"]},
                 "png": png, **({"stops": True} if lost else {}), **({"error": "; ".join(bad)} if bad else {})}
 
     def killed():
@@ -5108,8 +5130,8 @@ def upgraded_packs(dev, args, new_apk, names):
             bad.append("the map is not drawn")
         unlooked = packs_unlooked(notes(), cut, st["steady"], asked)
         return {"ok": False if bad else None if unlooked else True, **({"skipped": "in part: " + "; ".join(unlooked)} if unlooked else {}),
-                "maps": table, "tiles": sum(len(t) for t in st["made"].values()), "files": here, "route": line,
-                "asked": None if asked is None else {"all": len(asked), "tiles": sum(bool(PACK_TILE.fullmatch(p)) for _, p in asked), "others": sorted({f"{m} {p}" for m, p in asked if not PACK_TILE.fullmatch(p)})}, "rows": sheet_rows(texts)[:40], "png": [r.get("png"), png], **({"error": "; ".join(bad)} if bad else {})}
+                "maps": table, "builtAnew": again, "tiles": sum(len(t) for t in st["made"].values()), "files": here, "route": line,
+                "asked": None if asked is None else {"all": len(asked), "tiles": sum(bool(PACK_TILE.fullmatch(p)) for _, p in asked), "newTiles": sorted({p for _, p in asked if PACK_TILE.fullmatch(p)} - {p for _, p in st["asked"]}), "others": sorted({f"{m} {p}" for m, p in asked if not PACK_TILE.fullmatch(p)})}, "rows": sheet_rows(texts)[:40], "png": [r.get("png"), png], **({"error": "; ".join(bad)} if bad else {})}
 
     def alive():
         if not st.get("skip"):
