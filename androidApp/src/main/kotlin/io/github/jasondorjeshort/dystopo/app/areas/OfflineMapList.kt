@@ -28,7 +28,7 @@ import kotlin.math.floor
  *   ([Areas.Record.opaque]), whatever it names.
  *
  * **One state word per row**, by the first of the proposal's table that holds ([PACK_WORDS] and [AREA_WORDS] in that order):
- * Removing, Needs a newer app, Downloading / Updating / Building / Fetching the trail network, Paused, Waiting / Update queued,
+ * Removing, Needs a newer app, Downloading / Updating / Building, Paused, Waiting / Update queued,
  * Download stopped, Not on this phone, Part saved, Incomplete, Update available, Saved, May be cleared.
  *
  * **An update** (T406, the owner's words of 2026-11-30): while a map on the phone downloads again (Update, Download again) its
@@ -40,7 +40,7 @@ import kotlin.math.floor
  * waits) whatever stop an earlier run of the whole area left, without that run's reason; a waiting row repeats no earlier refusal.
  *
  * **Remove** ([removePlan]): an area row's record goes as today ([TripCorridors.userRemove]); a pack row's every record naming
- * P, then P and its download; an update or a trail-network fetch is only stopped, and P stays until a second Remove.
+ * P, then P and its download; an update is only stopped, and P stays until a second Remove.
  *
  * **Detail** (T386; T576: changed in the editor alone, [EDIT_SHAPE]): while a change frees tiles the row reads [RESHAPING], while a raise
  * downloads [ADDING_DETAIL] with its percent, and a raise that waits or stopped keeps the row's Saved with its line ([raiseLine]) and [START].
@@ -78,11 +78,11 @@ object OfflineMapList {
     /** A pack download ([io.github.jasondorjeshort.dystopo.app.packs.PackDownloader.Job.json]), with T222's word and controls. */
     data class Job(
         val name: String, val state: String, val word: String, val percent: Double? = null, val update: Boolean = false,
-        val graphOnly: Boolean = false, val sentence: String? = null, val error: String? = null, val actions: List<String> = emptyList(),
+        val sentence: String? = null, val error: String? = null, val actions: List<String> = emptyList(),
         val bytesDone: Long = 0L, val bytesTotal: Long? = null, val createdAt: Long = 0L,
     ) {
-        /** A download this list shows: waiting, running, paused or stopped; a trail-network fetch only while it runs. */
-        val shown: Boolean get() = if (graphOnly) state == "queued" || state == "running" else state in LIVE_JOB_STATES
+        /** A download this list shows: waiting, running, paused or stopped. */
+        val shown: Boolean get() = state in LIVE_JOB_STATES
 
         companion object {
             /** From a job's JSON (`GET /packs/download`'s `jobs`). */
@@ -90,7 +90,7 @@ object OfflineMapList {
                 val name = m["name"] as? String ?: return null
                 return Job(
                     name = name, state = m["state"] as? String ?: "", word = m["word"] as? String ?: "", percent = (m["percent"] as? Number)?.toDouble(),
-                    update = m["update"] == true, graphOnly = m["graphOnly"] == true, sentence = m["sentence"] as? String,
+                    update = m["update"] == true, sentence = m["sentence"] as? String,
                     error = (m["errorDetail"] ?: m["error"]) as? String, actions = (m["actions"] as? List<*>).orEmpty().map { it.toString() },
                     bytesDone = (m["bytesDone"] as? Number)?.toLong() ?: 0L, bytesTotal = (m["bytesTotal"] as? Number)?.toLong(),
                     createdAt = (m["createdAt"] as? Number)?.toLong() ?: 0L,
@@ -470,7 +470,6 @@ object OfflineMapList {
     const val DOWNLOADING = "Downloading"
     const val UPDATING = "Updating"
     const val BUILDING = "Building"
-    const val FETCHING_TRAILS = "Fetching the trail network"
     const val PAUSED = "Paused"
     const val WAITING = "Waiting"
     /** T406: an update (a map on the phone downloaded again) that waits behind another download. */
@@ -484,7 +483,7 @@ object OfflineMapList {
     const val MAY_BE_CLEARED = "May be cleared"
 
     /** The words a pack row can take, in the table's order; [AREA_WORDS] an area row's. */
-    val PACK_WORDS = listOf(REMOVING, DOWNLOADING, UPDATING, FETCHING_TRAILS, PAUSED, UPDATE_QUEUED, WAITING, STOPPED, NOT_ON_PHONE, INCOMPLETE, UPDATE_AVAILABLE, SAVED)
+    val PACK_WORDS = listOf(REMOVING, DOWNLOADING, UPDATING, PAUSED, UPDATE_QUEUED, WAITING, STOPPED, NOT_ON_PHONE, INCOMPLETE, UPDATE_AVAILABLE, SAVED)
     val AREA_WORDS = listOf(REMOVING, NEEDS_NEWER, DOWNLOADING, UPDATING, UPDATE_QUEUED, WAITING, STOPPED, PART_SAVED, UPDATE_AVAILABLE, SAVED, MAY_BE_CLEARED)
 
     // T386 (ADR 0031): a change of detail. Its words come before the table's for the rows it concerns (a raise or a lower under
@@ -713,7 +712,7 @@ object OfflineMapList {
             j.sentence?.let { detail += it }
             if (j.word == DownloadStatus.WORD_STOPPED) j.error?.let { detail += it }
             if (j.bytesDone > 0 || j.bytesTotal != null) detail += "${sizeText(j.bytesDone)} of ${j.bytesTotal?.let(::sizeText) ?: "?"}"
-            if (pack != null && (j.update || j.graphOnly)) detail += REMOVE_STOPS_ONLY
+            if (pack != null && j.update) detail += REMOVE_STOPS_ONLY
         }
         pack?.errors?.let { detail += it }
         val actions = ArrayList<String>()
@@ -998,7 +997,6 @@ object OfflineMapList {
         j.word == DownloadStatus.WORD_PAUSED || j.state == "paused" -> percentWord(PAUSED, j.percent, at = true) to Tone.BUSY
         j.state == "queued" -> (if (j.update) UPDATE_QUEUED else WAITING) to Tone.BUSY // T406
         j.state == "failed" || j.word == DownloadStatus.WORD_STOPPED -> STOPPED to Tone.BAD
-        j.graphOnly -> FETCHING_TRAILS to Tone.BUSY
         else -> percentWord(if (j.update) UPDATING else DOWNLOADING, j.percent) to Tone.BUSY
     }
 
@@ -1009,7 +1007,7 @@ object OfflineMapList {
     /**
      * What Remove does to a row, step by step (the join table's last column): [records] removed through [Areas.remove] (an area
      * row's through [TripCorridors.userRemove], [tripRemove]), then [deletePack] ([io.github.jasondorjeshort.dystopo.app.packs.PackManager.delete],
-     * which cancels the download), or only [cancelJob] for an update or a trail-network fetch of a pack that stays.
+     * which cancels the download), or only [cancelJob] for an update of a pack that stays.
      */
     data class RemovePlan(
         val records: List<String> = emptyList(), val tripRemove: String? = null, val deletePack: String? = null, val cancelJob: String? = null,
@@ -1026,7 +1024,7 @@ object OfflineMapList {
         val p = row.pack ?: return if (REMOVE_STOPS_ONLY in row.detail && row.recordId != null) RemovePlan(cancelArea = row.recordId) else RemovePlan(tripRemove = row.recordId) // T406
         val pack = i.packs.firstOrNull { it.name == p }
         val job = i.jobs.firstOrNull { it.name == p && it.shown }
-        if (pack != null && job != null && (job.update || job.graphOnly)) return RemovePlan(cancelJob = p)
+        if (pack != null && job != null && job.update) return RemovePlan(cancelJob = p)
         return RemovePlan(
             records = i.records.filter { it.pack == p && it.opaque == null }.map { it.id },
             deletePack = p.takeIf { pack != null || job != null },

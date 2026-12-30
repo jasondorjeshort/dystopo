@@ -142,7 +142,7 @@ object CoveragePanel {
         if (roads?.holding?.kind == Holdings.Kind.OVERVIEW) {
             val z = floor(zoom).toInt()
             val ahead = holdings.filter { h ->
-                !h.off && (h.kind == Holdings.Kind.MAP || h.kind == Holdings.Kind.AREA) &&
+                (h.kind == Holdings.Kind.MAP || h.kind == Holdings.Kind.AREA) &&
                     h.vector?.let { s -> s.minZoom > z && s.bounds?.let { b -> lon >= b.minLon && lon <= b.maxLon && lat >= b.minLat && lat <= b.maxLat } == true } == true
             }.minByOrNull { it.vector!!.minZoom }
             if (ahead != null) return startsAt(shownName(ahead.name), ahead.vector!!.minZoom)

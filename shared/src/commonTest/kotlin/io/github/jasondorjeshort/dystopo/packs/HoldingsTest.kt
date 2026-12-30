@@ -22,7 +22,7 @@ import kotlin.test.assertTrue
 
 /**
  * T341: [Holdings.vectorTile], the world overview (z0 to z5) against the online vector source (stored to z14). T354: the
- * lookup ([Holdings.tile], [Holdings.point]) on the two-maps fixture's pair, areas' cells, the cache, a map that is off, the
+ * lookup ([Holdings.tile], [Holdings.point]) on the two-maps fixture's pair, areas' cells, the cache, the
  * network's member; T565b: the pick of a block ([Holdings.block]) and the order it gives; [Holdings.pointZoom].
  */
 class HoldingsTest {
@@ -86,8 +86,8 @@ class HoldingsTest {
     private val summit = 46.8529 to -121.7604
     private val wideOnly = 46.73 to -121.56
 
-    private fun map(name: String, box: PackBounds, vector: Int, dem: Int, chosen: Boolean = false, off: Boolean = false, profile: VectorProfile = VectorProfile.OUTDOORS, dateMs: Long = 0) =
-        Holding(name, Kind.MAP, Stored(8, vector, box), Stored(8, dem, box), profile, chosen, off, dateMs = dateMs)
+    private fun map(name: String, box: PackBounds, vector: Int, dem: Int, chosen: Boolean = false, profile: VectorProfile = VectorProfile.OUTDOORS, dateMs: Long = 0) =
+        Holding(name, Kind.MAP, Stored(8, vector, box), Stored(8, dem, box), profile, chosen, dateMs = dateMs)
 
     /** The two-maps fixture's pair: the wide map's vector to z13 and elevation to z11, the fine one's both to z14. */
     private fun pair(chosenWide: Boolean) = listOf(map("wide", wideBox, 13, 11, chosen = chosenWide), map("fine", fineBox, 14, 14, chosen = !chosenWide))
@@ -159,19 +159,6 @@ class HoldingsTest {
         assertEquals("wide", serves(Role.DEM, wideOnly, 13, listOf(wide, cells("area", Kind.AREA, 15, 15, setOf(Triple(13, t13.second + 1, t13.third))))))
         // An area answers only at its own zooms.
         assertEquals("wide", Holdings.point(Role.DEM, wideOnly.first, wideOnly.second, 16, listOf(wide, area), null).serving?.holding?.name)
-    }
-
-    @Test
-    fun aMapThatIsOffIsListedOffAndHoldsNothing() {
-        val h = listOf(map("wide", wideBox, 13, 11), map("fine", fineBox, 14, 14, chosen = true, off = true))
-        val here = Holdings.point(Role.DEM, summit.first, summit.second, 13, h, null)
-        assertEquals("wide", here.serving?.holding?.name)
-        assertEquals(listOf("wide"), here.members.map { it.holding.name })
-        assertEquals(listOf("fine"), here.off.map { it.name })
-        val alone = Holdings.point(Role.VECTOR, summit.first, summit.second, 13, h.drop(1), null)
-        assertEquals(null, alone.serving)
-        assertEquals(listOf("fine"), alone.off.map { it.name })
-        assertEquals(emptyList(), Holdings.point(Role.DEM, wideOnly.first, wideOnly.second, 13, h, null).off.map { it.name }, "off only where it would hold the tile")
     }
 
     @Test
@@ -404,7 +391,6 @@ class HoldingsTest {
         assertEquals(14, Holdings.readZoom(h, on, summit.first, summit.second, 14))
         assertEquals(11, Holdings.readZoom(h, on, wideOnly.first, wideOnly.second, 14))
         assertEquals(12, Holdings.readZoom(h, on, wideOnly.first, wideOnly.second, 14, onlineByDepth = true))
-        assertEquals(11, Holdings.readZoom(h.map { if (it.name == "fine") Holding("fine", Kind.MAP, it.vector, it.dem, off = true) else it }, on, summit.first, summit.second, 14), "an off map is not read")
     }
 
     // T360
@@ -421,8 +407,7 @@ class HoldingsTest {
         assertEquals(emptyList(), Holdings.point(Role.VECTOR, wideOnly.first, wideOnly.second, 13, h, null).shallower)
         // Inside both at z15: the fine map (z14) and the wide one (z13), deepest first.
         assertEquals(listOf("fine", "wide"), Holdings.point(Role.VECTOR, summit.first, summit.second, 15, h, null).shallower.map { it.holding.name })
-        // A map that is off is not listed; elevation never lists any (a map past its depth is a member).
-        assertEquals(emptyList(), Holdings.point(Role.VECTOR, wideOnly.first, wideOnly.second, 14, listOf(map("wide", wideBox, 13, 11, off = true)), null).shallower)
+        // Elevation never lists any (a map past its depth is a member).
         assertEquals(emptyList(), Holdings.point(Role.DEM, wideOnly.first, wideOnly.second, 14, h, null).shallower)
         // The world overview (z0 to z5) is listed past its zooms too, after the maps.
         val world = Holding("world", Kind.OVERVIEW, Stored(0, 5, PackBounds(-180.0, -85.0, 180.0, 85.0)), null, VectorProfile.OPENMAPTILES)

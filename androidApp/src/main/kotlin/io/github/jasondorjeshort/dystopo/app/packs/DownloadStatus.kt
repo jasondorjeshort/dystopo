@@ -130,10 +130,10 @@ object DownloadStatus {
         val name: String = m["name"] as String
         val demUrl: String = m["demUrl"] as String
         val vectorUrl: String = m["vectorUrl"] as String
-        val activate: Boolean get() = m["activate"] == true
         val createdAt: Long get() = (m["createdAt"] as? Number)?.toLong() ?: 0L
         val restarts: Int get() = (m["restarts"] as? Number)?.toInt() ?: 0
         val update: Boolean get() = m["update"] == true
+        /** The fetch of an offline map's routing graph alone, which an older app began (T189): [PackDownloader.resumePending] leaves it (T590). */
         val graphOnly: Boolean get() = m["graphOnly"] == true
 
         @Suppress("UNCHECKED_CAST")

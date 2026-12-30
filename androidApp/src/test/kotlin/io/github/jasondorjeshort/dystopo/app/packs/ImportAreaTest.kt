@@ -720,7 +720,7 @@ class ImportAreaTest {
         p.files.work(); p.start(); p.files.begin()
         assertTrue(p.files.get(a.id)!!.archives.all { it.gone })
         p.start()
-        val set = PackSet.open(listOf(p.root), off = emptySet(), mounts = p.files.mounts())
+        val set = PackSet.open(listOf(p.root), mounts = p.files.mounts())
         assertEquals(listOf(a.mount), set.regions.map { it.name })
         assertEquals(copy, set.regions.single().osm!!.metadata)
         assertEquals("Rainier", copy["name"])

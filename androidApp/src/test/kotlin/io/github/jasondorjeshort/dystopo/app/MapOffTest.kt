@@ -2,7 +2,6 @@ package io.github.jasondorjeshort.dystopo.app
 
 import io.github.jasondorjeshort.dystopo.app.areas.AreaFiles
 import io.github.jasondorjeshort.dystopo.app.areas.Areas
-import io.github.jasondorjeshort.dystopo.app.areas.offPacksIn
 import io.github.jasondorjeshort.dystopo.app.firstrun.WorldOverview
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
@@ -12,14 +11,11 @@ import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * T342: a map switched off stays on the phone and nothing reads it: [PackSet.open] leaves it closed (the filter every reader
- * goes through), the state lives on the map's area records ([Areas.Record.off], absent reads on) or, for a map no record names,
- * in the list beside the primary ([PackSet.OFF_FILE]), both read from files so they survive a restart. T589:
- * the switch is gone and the app opens with none off; what is stored is still read, for the import and an older build.
+ * T342, T589, T590: older apps had a switch that turned a map off ([Areas.Record.off], or for a map no record names the list
+ * [PackSet.OFF_FILE] beside the primary). This one has none and opens every map; what is stored is still read and kept.
  */
 class MapOffTest {
     private val assets = File(System.getProperty("dystopo.mapAssets") ?: "build/generated/mapAssets")
@@ -46,50 +42,16 @@ class MapOffTest {
     private fun names(p: PackSet) = p.regions.map { it.name }.sorted()
 
     @Test
-    fun anOffMapInTheListIsNotOpenedAndTheListSurvivesAReopen() {
+    fun theListOfAnOlderAppIsReadAndGoesWhenItIsEmpty() {
         val roots = listOf(rootWithTwoMaps())
-        PackSet.open(roots).let { p -> try { assertEquals(listOf("fine", "wide"), names(p)); assertTrue(p.off.isEmpty()) } finally { p.close() } }
+        assertEquals(emptySet(), PackSet.storedOff(roots))
         PackSet.storeOff(roots, "fine", true)
-        assertEquals(setOf("fine"), PackSet.storedOff(roots))
-        // A new set read from the files, as after a restart: the list is on disk.
-        PackSet.open(roots).let { p ->
-            try {
-                assertEquals(listOf("wide"), names(p))
-                assertEquals(listOf("fine"), p.off)
-                assertTrue(p.osmPacks.none { p.packOf(it) == "fine" }, "no reader of the set sees it")
-                assertTrue(p.json().none { it["name"] == "fine" })
-            } finally { p.close() }
-        }
-        // Still on the phone: the catalog (Storage, the list) has it.
-        assertEquals(listOf("fine", "wide"), PackSet.catalog(roots).map { it.name }.sorted())
+        PackSet.storeOff(roots, "wide", true)
+        assertEquals(setOf("fine", "wide"), PackSet.storedOff(roots))
         PackSet.storeOff(roots, "fine", false)
+        assertEquals(setOf("wide"), PackSet.storedOff(roots))
+        PackSet.storeOff(roots, "wide", false)
         assertFalse(File(roots[0], "${PackSet.PACKS_DIR}/${PackSet.OFF_FILE}").exists(), "the empty list goes")
-        PackSet.open(roots).let { p -> try { assertEquals(listOf("fine", "wide"), names(p)) } finally { p.close() } }
-    }
-
-    @Test
-    fun aRecordNamingTheMapCarriesItsState() {
-        val root = rootWithTwoMaps()
-        val roots = listOf(root)
-        val on = Areas.Record(id = "a0001", name = "Rainier wide", area = box, createdAt = 1, state = "done", pack = "wide")
-        writeRecords(root, on)
-        assertTrue(offPacksIn(File(root, Areas.DIR)).isEmpty())
-        writeRecords(root, on.copy(off = true))
-        assertEquals(setOf("wide"), offPacksIn(File(root, Areas.DIR)))
-        assertEquals(setOf("wide"), PackSet.offNames(roots))
-        PackSet.open(roots).let { p -> try { assertEquals(listOf("fine"), names(p)); assertEquals(listOf("wide"), p.off) } finally { p.close() } }
-        // Both off: nothing open, both still on the phone.
-        PackSet.storeOff(roots, "fine", true)
-        PackSet.open(roots).let { p -> try { assertTrue(p.regions.isEmpty()); assertNull(p.primary); assertEquals(listOf("fine", "wide"), p.off.sorted()) } finally { p.close() } }
-    }
-
-    @Test
-    fun aPrimaryThatIsOffLeavesTheStoredChoiceAlone() {
-        val roots = listOf(rootWithTwoMaps())
-        PackSet.storeActive(roots, "fine")
-        PackSet.storeOff(roots, "fine", true)
-        PackSet.open(roots).close()
-        assertEquals("fine", PackSet.storedActive(roots))
     }
 
     @Test
@@ -102,31 +64,21 @@ class MapOffTest {
         assertTrue(Areas.Record.parse(MiniJson.parseObject(MiniJson.encode(off.json()))).off)
     }
 
-    /** T589: the app has no switch any more and opens with none off, so a map an older build switched off is used again; what that build wrote stays. */
+    /** Whichever way it was off, and as the primary one too. */
     @Test
-    fun aMapAnOlderBuildSwitchedOffIsUsedAgain() {
+    fun aMapAnOlderAppSwitchedOffIsUsedAgain() {
         val root = rootWithTwoMaps()
         val roots = listOf(root)
         writeRecords(root, Areas.Record(id = "a0003", name = "Rainier wide", area = box, createdAt = 1, state = "done", pack = "wide", off = true))
-        PackSet.storeOff(roots, "fine", true)
-        PackSet.open(roots, off = emptySet()).let { p -> try { assertEquals(listOf("fine", "wide"), names(p)); assertTrue(p.off.isEmpty()) } finally { p.close() } }
-        assertEquals(setOf("fine", "wide"), PackSet.offNames(roots))
-    }
-
-    @Test
-    fun anOffMapIsNeverAMapThatDidNotOpen() {
-        // A truncated archive is one T352's notOpened reports; switched off it is not opened at all, so not reported.
-        val root = rootWithTwoMaps()
-        val roots = listOf(root)
-        val fine = File(root, "${PackSet.PACKS_DIR}/fine-outdoors.pmtiles")
-        fine.writeBytes(fine.readBytes().copyOf((fine.length() / 2).toInt()))
-        PackSet.open(roots).let { p -> try { assertEquals(listOf("fine"), p.notOpened.map { it.pack }) } finally { p.close() } }
+        PackSet.storeActive(roots, "fine")
         PackSet.storeOff(roots, "fine", true)
         PackSet.open(roots).let { p ->
             try {
-                assertTrue(p.notOpened.isEmpty(), p.notOpened.map { it.line }.toString())
-                assertEquals(listOf("fine"), p.off)
+                assertEquals(listOf("fine", "wide"), names(p))
+                assertEquals(setOf("fine", "wide"), p.osmPacks.mapNotNull { p.packOf(it) }.toSet(), "every reader of the set sees them")
             } finally { p.close() }
         }
+        assertEquals(setOf("fine"), PackSet.storedOff(roots), "what the older app wrote stays")
+        assertEquals("fine", PackSet.storedActive(roots))
     }
 }

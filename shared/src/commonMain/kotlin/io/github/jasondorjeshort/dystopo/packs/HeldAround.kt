@@ -13,7 +13,7 @@ import kotlin.math.min
  * The cells are the around area's own tiles ([TileCover.of], no margin: what a held area counts as its own) at the deepest zoom
  * of the detail asked ([HeldHere.zoomOf]); each is asked of [HeldHere.held] over its part inside the area's box, so a cell is
  * held exactly when T343's rule (the status chip's, the map's "Download this area" button's and the Download card's) says
- * the phone holds it at the detail or finer: an offline map (a pack) or a downloaded area, one that is off holding nothing.
+ * the phone holds it at the detail or finer: an offline map (a pack) or a downloaded area.
  * Held but old still counts as held (stale cells are T443c's). The download brings map tiles only, so routing is not asked.
  * Pure, tested (`HeldAroundTest`).
  */
@@ -33,7 +33,7 @@ object HeldAround {
         val z = HeldHere.zoomOf(detail)
         val box = area.bounds
         val ask = HeldHere.Ask(detail, routing = false)
-        val near = holdings.filter { !it.off && it.bounds.minLon < box.maxLon && box.minLon < it.bounds.maxLon && it.bounds.minLat < box.maxLat && box.minLat < it.bounds.maxLat }
+        val near = holdings.filter { it.bounds.minLon < box.maxLon && box.minLon < it.bounds.maxLon && it.bounds.minLat < box.maxLat && box.minLat < it.bounds.maxLat }
         var cells = 0
         var held = 0
         TileCover.of(area, z).forEachRow { y, x0, x1 ->

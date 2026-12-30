@@ -136,7 +136,7 @@ class PackDownloadResumeTest {
         val url = serve()
         current = now
         val d = downloader()
-        val job = d.Job(PackSource("t", url, url.replace("-dem", "-outdoors")), activate = false, createdAt = 0L)
+        val job = d.Job(PackSource("t", url, url.replace("-dem", "-outdoors")), createdAt = 0L)
         val f = job.files.first { it.role == io.github.jasondorjeshort.dystopo.packs.PackRole.DEM }
         f.part.writeBytes(first.bytes.copyOf(have))
         f.total = first.bytes.size.toLong()
@@ -286,13 +286,23 @@ class PackDownloadResumeTest {
         assertTrue(ran(d.job("t")!!))
     }
 
+    /** T590: a graph fetched alone is no job any more, so its map is not busy and becomes an area; nothing of it is deleted. */
+    @Test
+    fun anOlderAppsFetchOfAGraphAloneIsLeft() {
+        val alone = File(dir, ".downloads/t.json").apply { parentFile.mkdirs(); writeText("""{"name":"t","demUrl":"t-dem.pmtiles","vectorUrl":"t-outdoors.pmtiles","graphOnly":true,"graph":{"target":"x.graph"}}""") }
+        val d = downloader().apply { log = { _, _ -> } }
+        d.resumePending()
+        assertNull(d.job("t"))
+        assertTrue(alone.isFile)
+    }
+
     @Test
     fun aSaveThatFailsStrandsNeitherANewDownloadNorARetry() {
         savesFail()
         val d = downloader().apply { log = { _, _ -> } }
         val url = "http://127.0.0.1/t-dem.pmtiles"
         val files = mapOf(io.github.jasondorjeshort.dystopo.packs.PackRole.DEM to Triple(url, "00", 1L))
-        runCatching { d.startCatalog("t", files, emptySet(), update = false, activate = false, catalog = emptyMap()) }
+        runCatching { d.startCatalog("t", files, emptySet(), update = false, catalog = emptyMap()) }
         val job = d.job("t")!!
         assertTrue(ran(job), "a new download runs")
         job.state = "failed"

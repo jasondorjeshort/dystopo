@@ -62,7 +62,7 @@ object Areas : VersionPins {
     /** T242: [coverage]'s `why` while the online cache's index is built (the share is unknown until it is whole). */
     const val INDEXING = "indexing"
     private val app: DystopoApp get() = DystopoApp.instance
-    /** T342: the records' folder under the app's files dir ([offPacksIn] reads it before the records are loaded). */
+    /** T342: the records' folder under the app's files dir. */
     const val DIR = "areas"
     private val dir: File by lazy { File(app.filesDir, DIR).apply { mkdirs() } }
     private val file: File get() = File(dir, "areas.json")
@@ -1526,20 +1526,6 @@ internal class AreaFiles(val records: List<Areas.Record>, val unreadable: List<M
     }
 }
 
-/**
- * T342: the maps the records in [dir] (the app's `areas/`) turn off: those a readable record names with `off`; T444c: the pack
- * wants with `off` in `wants.json` once it exists (an unreadable store falls back to the old files). Read from the files, so [io.github.jasondorjeshort.dystopo.app.PackSet.open] has it at start before the records are loaded, and each
- * reload sees the last save ([Areas] writes on every change). Pure on files, tested.
- */
-internal fun offPacksIn(dir: File): Set<String> {
-    fun text(name: String) = runCatching { File(dir, name).takeIf { it.isFile }?.readText() }.getOrNull()
-    // T444c (spec §3): the want store once it exists (its pack wants with `off`); the old files before the first import.
-    text(WantStore.FILE)?.let { t -> runCatching { return WantBook.offPacksOf(WantStore.decode(t)) } }
-    val main = text("areas.json")
-    val sibling = text("areas2.json")
-    if (main == null && sibling == null) return emptySet()
-    return AreaFiles.decode(main, sibling).records.filter { it.off && it.opaque == null }.mapNotNull { it.pack }.toSet()
-}
 
 /** T151: a tile cache key `<prefix>/<z>/<x>/<y>.<ext>` taken apart; null for any other key (a halo variant, a non-tile). */
 internal class TileKey(val prefix: String, val z: Int, val x: Int, val y: Int, val ext: String)

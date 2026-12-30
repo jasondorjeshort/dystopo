@@ -198,7 +198,7 @@ class PackMigrationTest {
         /** Opens the maps as the app does and compares every tile of [these] files; how many. */
         fun assertReads(these: Collection<File> = tiles.keys, why: String = ""): Int {
             var n = 0
-            PackSet.open(roots, off = emptySet(), mounts = files.mounts()).let { set ->
+            PackSet.open(roots, mounts = files.mounts()).let { set ->
                 try {
                     for (f in these) {
                         val open = set.regions.flatMap { listOfNotNull(it.dem, it.osm) }.filter { it.file == f }
@@ -267,7 +267,7 @@ class PackMigrationTest {
         assertTrue(p.files.all().filter { it.pack != "cut" }.all { a -> a.archives.all { it.first != null } })
         repeat(2) { p.files.work(); p.migration.run() }
         assertTrue(p.tiles.keys.all { it.isFile }, "nor does anything else in the same start")
-        PackSet.open(p.roots, off = emptySet(), mounts = p.files.mounts()).let { s -> try { assertEquals(p.area("rainier").mount, s.name) } finally { s.close() } } // still the primary one
+        PackSet.open(p.roots, mounts = p.files.mounts()).let { s -> try { assertEquals(p.area("rainier").mount, s.name) } finally { s.close() } } // still the primary one
 
         p.start()
         p.begin()
@@ -296,7 +296,7 @@ class PackMigrationTest {
         for (metadata in listOf("""{"name":"Rainier","source":"best","noDataMeters":0.0}""", """{"name":"Rainier","provenance":["openfreemap"]}""", """{"name":"Rainier"}""")) {
             val p = Phone("blocks${metadata.hashCode()}")
             for ((i, n) in listOf("rainier-dem.pmtiles", "rainier-outdoors.pmtiles").withIndex()) File(p.root, "packs/$n").let { it.parentFile!!.mkdirs(); p.tiles[it] = write(it, i, 328, 14, metadata, box) }
-            fun held() = PackSet.open(p.roots, off = emptySet(), mounts = p.files.mounts()).let { s ->
+            fun held() = PackSet.open(p.roots, mounts = p.files.mounts()).let { s ->
                 try {
                     val r = s.regions.single()
                     val blocks = p.tiles.values.flatMap { it.keys }.toSet().map { TileIds.toZxy(it) }.flatMap { t -> BlockLayer.entries.mapNotNull { BlockKey.of(it, t.z, t.x, t.y) } }.toSet()

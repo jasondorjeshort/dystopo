@@ -21,7 +21,7 @@ import io.github.jasondorjeshort.dystopo.app.packs.PacksUi
  *   (`available`, `checking` while the installed files are hashed, `installed`, `update`, `downloading`),
  *   installed hashes, download progress, and the map overlay state (`overlay.outlines`). T589: `area` (`id`, `name`): the map
  *   is that area by now (`installed`); a download or an update of it is refused.
- * - `POST /packs/catalog/download?id=[&activate=true]`: download a catalog pack; every archive's SHA-256 is
+ * - `POST /packs/catalog/download?id=`: download a catalog pack; every archive's SHA-256 is
  *   checked against the catalog before the pack is used (a mismatch fails the job with `hash mismatch`).
  * - `POST /packs/catalog/refresh[?server=]` (T57): fetch the catalog again now (the open "From server" section
  *   reloads too); JSON as `GET /packs/catalog`.
@@ -67,7 +67,7 @@ object PacksRoutes {
                 }
                 r.method == "POST" && r.path == "/packs/catalog/download" -> {
                     val id = r.query["id"] ?: r.query["name"] ?: return bad("id required")
-                    Response.json(m.catalogClient.download(id, activate = r.query["activate"] == "true").json())
+                    Response.json(m.catalogClient.download(id).json())
                 }
                 r.method == "GET" && r.path == "/packs/update" -> {
                     val rows = m.catalogClient.updates()

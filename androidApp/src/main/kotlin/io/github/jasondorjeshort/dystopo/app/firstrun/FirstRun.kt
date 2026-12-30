@@ -114,10 +114,10 @@ object FirstRun {
 
     /**
      * T332: the boxes of the open regions (their elevation and vector archives). T359 (ADR 0066 build task 5): the lookup's
-     * maps ([io.github.jasondorjeshort.dystopo.app.PackSet.holdings], in memory: the maps that are on, each archive's box).
+     * maps ([io.github.jasondorjeshort.dystopo.app.PackSet.holdings], in memory: each archive's box).
      */
     private fun regionBoxes(app: DystopoApp): List<PackBounds> =
-        app.tiles.packs.holdings().filter { it.kind == io.github.jasondorjeshort.dystopo.packs.Holdings.Kind.MAP && !it.off }
+        app.tiles.packs.holdings().filter { it.kind == io.github.jasondorjeshort.dystopo.packs.Holdings.Kind.MAP }
             .flatMap { listOfNotNull(it.dem?.bounds, it.vector?.bounds) }
 
     /**

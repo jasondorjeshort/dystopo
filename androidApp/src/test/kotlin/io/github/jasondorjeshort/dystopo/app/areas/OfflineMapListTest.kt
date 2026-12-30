@@ -38,7 +38,7 @@ class OfflineMapListTest {
     }
 
     enum class PackState { ABSENT, USABLE, INCOMPLETE, VECTOR_ONLY, TERRAIN_ONLY }
-    enum class JobKind { NONE, QUEUED, RUNNING, PAUSED, FAILED, UPDATE_QUEUED, UPDATE_RUNNING, UPDATE_FAILED, GRAPH_RUNNING, GRAPH_FAILED, DONE }
+    enum class JobKind { NONE, QUEUED, RUNNING, PAUSED, FAILED, UPDATE_QUEUED, UPDATE_RUNNING, UPDATE_FAILED, DONE }
     enum class Removal { NONE, COUNTING, PART }
     enum class AreaJobKind { NONE, NEW, AGAIN, ENDING, FINISHED }
 
@@ -63,8 +63,8 @@ class OfflineMapListTest {
             PackState.VECTOR_ONLY -> listOf(L.Pack(p, 2_000_000, usable = false, hasDem = false, hasVector = true, modifiedAt = 5))
             PackState.TERRAIN_ONLY -> listOf(L.Pack(p, 3_000_000, usable = true, hasDem = true, hasVector = false, modifiedAt = 5))
         }
-        fun job(state: String, word: String, update: Boolean = false, graph: Boolean = false) =
-            L.Job(p, state, word, percent = 40.0, update = update, graphOnly = graph, actions = if (state == "failed") listOf("Retry", "Remove") else if (state == "paused") listOf("Resume now", "Remove") else emptyList(), bytesDone = 4, bytesTotal = 10, createdAt = 7)
+        fun job(state: String, word: String, update: Boolean = false) =
+            L.Job(p, state, word, percent = 40.0, update = update, actions = if (state == "failed") listOf("Retry", "Remove") else if (state == "paused") listOf("Resume now", "Remove") else emptyList(), bytesDone = 4, bytesTotal = 10, createdAt = 7)
         val jobs = when (c.job) {
             JobKind.NONE -> emptyList()
             JobKind.QUEUED -> listOf(job("queued", "waiting"))
@@ -74,8 +74,6 @@ class OfflineMapListTest {
             JobKind.UPDATE_QUEUED -> listOf(job("queued", "waiting", update = true)) // T406
             JobKind.UPDATE_RUNNING -> listOf(job("running", "downloading", update = true))
             JobKind.UPDATE_FAILED -> listOf(job("failed", "stopped", update = true))
-            JobKind.GRAPH_RUNNING -> listOf(job("running", "downloading", graph = true))
-            JobKind.GRAPH_FAILED -> listOf(job("failed", "stopped", graph = true))
             JobKind.DONE -> listOf(job("done", "done"))
         }
         val area = when (c.source) { Source.DISC -> disc; Source.CORRIDOR, Source.TRIP -> corridor; Source.DRAWN -> polygon; else -> box }
@@ -112,7 +110,7 @@ class OfflineMapListTest {
 
     // --- the tables, as the proposal words them, each line a condition in order: the expected word is the first that holds ---
 
-    private fun jobShown(j: L.Job) = if (j.graphOnly) j.state == "queued" || j.state == "running" else j.state in setOf("queued", "running", "paused", "failed")
+    private fun jobShown(j: L.Job) = j.state in setOf("queued", "running", "paused", "failed")
 
     /** The state-word table for a pack row (`pack:P`). */
     private fun packWord(i: L.Inputs): String? {
@@ -121,7 +119,6 @@ class OfflineMapListTest {
         val table = listOf<Pair<String, () -> Boolean>>(
             "Removing 30%" to { i.removals.any { it.record.pack == p && it.total == 100 } },
             "Removing" to { i.removals.any { it.record.pack == p } || L.PACK + p in i.removing },
-            "Fetching the trail network" to { job?.graphOnly == true && job.state == "running" },
             "Updating 40%" to { job?.update == true && job.state == "running" },
             "Downloading 40%" to { job != null && job.state == "running" },
             "Paused at 40%" to { job?.state == "paused" },
@@ -211,8 +208,8 @@ class OfflineMapListTest {
             }
             val job = i.jobs.firstOrNull { jobShown(it) }
             val pack = i.packs.firstOrNull()
-            if (pack != null && job != null && (job.update || job.graphOnly)) {
-                if (plan != L.RemovePlan(cancelJob = p)) no("an update's or a trail fetch's Remove is $plan, want the job stopped only")
+            if (pack != null && job != null && job.update) {
+                if (plan != L.RemovePlan(cancelJob = p)) no("an update's Remove is $plan, want the job stopped only")
             } else {
                 val recs = i.records.filter { it.pack == p && it.opaque == null }.map { it.id }
                 if (plan.records != recs) no("Remove takes records ${plan.records}, want every record naming the pack $recs")
@@ -291,13 +288,12 @@ class OfflineMapListTest {
         for ((job, word) in listOf(
             L.Job(p, "running", "downloading", percent = 40.0) to "Downloading 40%",
             L.Job(p, "running", "downloading", percent = 40.0, update = true) to "Updating 40%",
-            L.Job(p, "running", "downloading", graphOnly = true) to "Fetching the trail network",
         )) {
             val i = L.Inputs(packs = listOf(usable), jobs = listOf(job))
             val row = L.rows(i).single()
             assertEquals(word, row.state, job.toString())
             val plan = L.removePlan(row, i)
-            if (job.update || job.graphOnly) assertEquals(L.RemovePlan(cancelJob = p), plan, "the pack stays until a second Remove")
+            if (job.update) assertEquals(L.RemovePlan(cancelJob = p), plan, "the pack stays until a second Remove")
             else assertEquals(L.RemovePlan(deletePack = p), plan, "a fresh download's pack goes with it")
         }
     }
