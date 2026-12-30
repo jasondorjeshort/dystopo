@@ -507,6 +507,7 @@ assert not re.search(ui.ADD_FOLD, "From server")
 # A finished catalog download: the catalog row's word, the Packs screen's words, or one more row of the list reading Saved.
 assert ui.pack_saved(["rainier", "INSTALLED"]) and ui.pack_saved(["ACTIVE"]) and ui.pack_saved(["Saved as rainier"])
 assert ui.pack_saved(["default", "Saved", "rainier", "Saved"], saved_before=1)
+assert ui.pack_saved(["rainier", "Tidying this map: 40%"]) and ui.pack_saved(["rainier", "On this phone as rainier"])  # T590
 assert not ui.pack_saved(["default", "Saved", "rainier", "Downloading 40%"], saved_before=1)
 
 

@@ -6029,10 +6029,11 @@ ROW_STATE = r"^(Downloading|Waiting|Paused|Saved|Not finished|Download stopped)"
 
 def pack_saved(texts, saved_before=0):
     """A catalog download finished: the catalog row's INSTALLED (or the Packs screen's words), `Saved as` on the first-run
-    card, or one more row of the one list reading Saved than before the tap (another map's row may read Saved already)."""
+    card, or one more row of the one list reading Saved than before the tap (another map's row may read Saved already).
+    T590: the map is made an area at once: its row reads "Tidying this map", and the catalog's says which area it is."""
     if any(t in ("INSTALLED", "ACTIVE", "ON MAP", "IN USE") for t in texts):
         return True
-    if any(re.match(r"^(Installed|Saved as)", t) for t in texts):
+    if any(re.match(r"^(Installed|Saved as|Tidying this map|On this phone as)", t) for t in texts):
         return True
     return texts.count("Saved") > saved_before
 

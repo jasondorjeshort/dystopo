@@ -594,7 +594,7 @@ def run(args):
         t0 = time.time()
         while time.time() - t0 < args.timeout:
             nodes = dev.nodes()
-            if dev.find("^Delete$", nodes) and not dev.find("^Downloading", nodes):
+            if dev.find("^(Delete$|On this phone as )", nodes) and not dev.find("^Downloading", nodes):
                 break
             failed = next((t for t in dev.texts(nodes) if "failed" in t.lower()), None)
             if failed:
