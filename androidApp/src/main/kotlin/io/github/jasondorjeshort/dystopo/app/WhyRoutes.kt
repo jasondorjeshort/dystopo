@@ -15,7 +15,7 @@ import kotlin.math.floor
  *   map's zoom) and the DEM tile (256 px, one zoom deeper) it lies in, and
  *   - `maps`: each offline map on the phone, its vector and elevation zooms, whether its box holds the point and whether it
  *     answers the vector or the elevation tile (T354: from the lookup's answer, `GET /holdings`' `tilePathServes`, the
- *     maps and the overview the tile paths read today); `off`, the maps switched off (T342), which answer nothing;
+ *     maps and the overview the tile paths read today);
  *   - `overview`: the world overview's zooms and whether it holds the vector tile;
  *   - `online`: whether a source is set, its state, whether a fetch may run now (and why not), the setting `onlineDetail`
  *     with the vector source's stored maximum ([OnlineTiles.overviewJson]), [Holdings.vectorTile]'s answer for the tile
@@ -109,7 +109,7 @@ class WhyRoutes(private val app: DystopoApp) {
         return linkedMapOf(
             "zoom" to zoom, "lat" to lat, "lon" to lon, "vectorTile" to "$vz/$vx/$vy", "demTile" to "$dz/$dx/$dy",
             "cause" to cause,
-            "maps" to maps, "off" to packs.off,
+            "maps" to maps,
             "overview" to linkedMapOf("zooms" to ov?.let { listOf(it.minZoom, it.maxZoom) }, "holdsVectorTile" to overviewHolds),
             "online" to if (o == null) linkedMapOf("set" to false) else linkedMapOf(
                 "set" to true, "server" to o.fetcher.server, "state" to o.fetcher.state,

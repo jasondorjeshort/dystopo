@@ -115,7 +115,6 @@ object CoveragePanel {
         shown.forEach { out += line(it, use(it.name)!!) }
         stepDown(zoom, lat, lon, holdings, vector, dem, enlarged)?.let { out += it }
         under.forEach { out += line(it, UNDER) }
-        (vector.off + dem.off).map { it.name }.distinct().filter { it !in all }.forEach { out += it + SEP + DetailOutline.Level.OFF.label }
         networkLine(zoom, vector, dem, roads, demServes)?.let { out += it }
         if (shown.isEmpty() && under.isEmpty() && (net == null || !allowed)) out.add(0, NOTHING)
         return out

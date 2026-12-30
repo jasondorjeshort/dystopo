@@ -357,16 +357,6 @@ internal class WantBook(private val random: Random = Random.Default) {
         store = store.copy(wants = store.wants.mapNotNull { w -> if (w.id == n.id) n else w.takeIf { of.none { o -> o === w } } }, saveCount = store.saveCount + 1)
     }
 
-    /** T342 on a pack's want found by its file (no record shows it): its `off` flag; whether it changed. */
-    fun setFileOnlyOff(pack: String, off: Boolean): Boolean {
-        var changed = false
-        val out = store.wants.map { w ->
-            if (w.pack == pack && w.area == null && w.record == null && w.opaque == null && w.flags.off != off) { changed = true; w.copy(flags = w.flags.copy(off = off)) } else w
-        }
-        if (changed) store = store.copy(wants = out, saveCount = store.saveCount + 1)
-        return changed
-    }
-
     /** The maps whose want is off (`PackSet.storeOff` lists each, so a downgraded build keeps it off). */
     fun offPacks(): Set<String> = offPacksOf(store)
 

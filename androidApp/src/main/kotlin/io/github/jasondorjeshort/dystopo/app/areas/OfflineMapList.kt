@@ -124,8 +124,6 @@ object OfflineMapList {
         val removing: Set<String> = emptySet(),
         /** T242: the online cache's index is being built, so an area row's share is unknown: it says [INDEXING_LINE] instead. */
         val indexing: Boolean = false,
-        /** T342: the maps that are off ([io.github.jasondorjeshort.dystopo.app.packs.PackManager.offNames]). */
-        val off: Set<String> = emptySet(),
         /** T386: the changes freeing tiles now ([Areas.lowerings]): the row reads [RESHAPING] with their progress. */
         val lowerings: List<Areas.Lowering> = emptyList(),
         /** T386: per record whose raise of detail waits or runs, the estimated bytes of its added tiles ([Areas.raiseManifest]). */
@@ -402,11 +400,9 @@ object OfflineMapList {
     data class Row(
         val id: String, val name: String, val bytes: Long, val state: String, val tone: Tone, val detail: List<String>, val actions: List<String>,
         val bounds: List<Double>?, val pack: String?, val recordId: String?, val sortAt: Long,
-        /** T342: the row's "Use on this phone" switch: true when the map is off, false on, null for a row without one. */
-        val off: Boolean? = null,
         /**
          * T366: the detail its outline and swatch show ([DetailOutline.levelOf]: a pack by its archives' zooms, else by its newest
-         * record's; [DetailOutline.Level.OFF] while [off]); null for a row with nothing to say it by.
+         * record's); null for a row with nothing to say it by.
          */
         val level: DetailOutline.Level? = null,
         /** T421: the section it is listed under. */
@@ -423,7 +419,7 @@ object OfflineMapList {
 
         fun json(open: Boolean = false, night: Boolean = false): Map<String, Any?> = linkedMapOf(
             "id" to id, "name" to name, "bytes" to bytes, "state" to state, "tone" to tone.name.lowercase(), "detail" to detail, "actions" to actions,
-            "pack" to pack, "recordId" to recordId, "bounds" to bounds, "detailOpen" to open, "off" to off,
+            "pack" to pack, "recordId" to recordId, "bounds" to bounds, "detailOpen" to open,
             // T366: the level's key and its outline in the palette shown ([night]: the map's night style)
             "level" to level?.key, "outline" to level?.let { DetailOutline.look(it, night).json() + ("night" to night) },
             "section" to section.key, // T421
@@ -730,14 +726,13 @@ object OfflineMapList {
         }
         val sortAt = listOfNotNull(newest?.createdAt, pack?.modifiedAt, job?.createdAt, removal?.record?.createdAt).maxOrNull() ?: 0L
         val bytes = pack?.bytes ?: job?.let { it.bytesTotal ?: it.bytesDone } ?: newest?.bytes ?: removal?.record?.bytes ?: 0L
-        val off = if (usable && removal == null) p in i.off else null // T342: a switch on a map on the phone that opens
-        // T366: a pack by its archives (its metadata), else by the newest record naming it; off as its switch says
+        // T366: a pack by its archives (its metadata), else by the newest record naming it
         val level = when {
-            pack != null && (pack.vectorMaxZoom != null || pack.demMaxZoom != null) -> DetailOutline.levelOf(pack.vectorMaxZoom, pack.demMaxZoom, off == true)
-            newest != null -> recordLevel(newest).let { if (off == true) DetailOutline.Level.OFF else it }
+            pack != null && (pack.vectorMaxZoom != null || pack.demMaxZoom != null) -> DetailOutline.levelOf(pack.vectorMaxZoom, pack.demMaxZoom)
+            newest != null -> recordLevel(newest)
             else -> null
         }
-        return Row(PACK + p, newest?.name ?: removal?.record?.name ?: p, bytes, state, tone, detail, actions, bounds, p, newest?.id, sortAt, off, level)
+        return Row(PACK + p, newest?.name ?: removal?.record?.name ?: p, bytes, state, tone, detail, actions, bounds, p, newest?.id, sortAt, level)
     }
 
     /** [roads]: of a country's roads, whose line has no share: the user never drew its ground. */

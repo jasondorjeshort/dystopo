@@ -196,15 +196,15 @@ class OnlineOverlaySnapshotTest {
 
     // T343: the chip, the button and the Download card follow one rule (HeldHere over the view's box at the button's detail).
     private val box = io.github.jasondorjeshort.dystopo.packs.PackBounds(-121.78, 46.83, -121.74, 46.87) // near Mount Rainier's summit
-    private fun rainier(source: String, offAhead: Boolean = false) = OnlineView(46.85, -121.76, 13.0, box, source, offAhead = offAhead)
-    private fun map(name: String, vector: Int?, dem: Int?, off: Boolean = false) = io.github.jasondorjeshort.dystopo.packs.HeldHere.Holding(
+    private fun rainier(source: String) = OnlineView(46.85, -121.76, 13.0, box, source)
+    private fun map(name: String, vector: Int?, dem: Int?) = io.github.jasondorjeshort.dystopo.packs.HeldHere.Holding(
         name, io.github.jasondorjeshort.dystopo.packs.HeldHere.Kind.MAP, io.github.jasondorjeshort.dystopo.packs.PackBounds(-121.95, 46.68, -121.45, 46.98),
-        vector, dem, routing = vector != null, off = off,
+        vector, dem, routing = vector != null,
     )
     private fun held(vararg h: io.github.jasondorjeshort.dystopo.packs.HeldHere.Holding, detail: String = "full", routing: Boolean = true) =
         io.github.jasondorjeshort.dystopo.packs.HeldHere.held(box, io.github.jasondorjeshort.dystopo.packs.HeldHere.Ask(detail, routing), h.toList())
-    private fun ui(source: String, held: io.github.jasondorjeshort.dystopo.packs.HeldHere.Held?, offAhead: Boolean = false) =
-        OnlineUi("online", rainier(source, offAhead), direct = true, held = held)
+    private fun ui(source: String, held: io.github.jasondorjeshort.dystopo.packs.HeldHere.Held?) =
+        OnlineUi("online", rainier(source), direct = true, held = held)
 
     @Test
     fun theButtonIsOfferedOverACoarserMapAndSaysAlreadyWhereNothingIsNew() {
@@ -236,23 +236,6 @@ class OnlineOverlaySnapshotTest {
         assertNull(io.github.jasondorjeshort.dystopo.app.areas.heldLine(none.held))
         // Not worked out: as before T343, hidden over a map.
         assertFalse(ui(OnlineTiles.PACK, null).offerDownload)
-    }
-
-    @Test
-    fun theChipSaysAMapHereIsOffWhereTheMapWouldServeAhead() {
-        // T359: the lookup's answer ([OnlineView.offAhead]: an off map deeper than what serves), not the box's held list.
-        val off = ui(OnlineService.ONLINE, held(map("rainier-fine", 14, 14, off = true)), offAhead = true)
-        assertEquals(OnlineUi.Column.OFF, off.column)
-        assertEquals("Online · a map here is off", off.text)
-        assertEquals("A map here is off. Turn it on in Offline maps to use it.", off.sourceSentence)
-        assertEquals(OnlineUi.Link.OFFLINE_MAPS, off.link)
-        assertTrue(off.downloadEnabled, "an off map holds nothing: the download is offered")
-        // T359 (T343's follow-up): drawn from a coarser map while a finer one is off, the chip still says the finer one is off.
-        val onWide = ui(OnlineTiles.PACK, held(map("rainier-wide", 13, 11), map("rainier-fine", 14, 14, off = true)), offAhead = true)
-        assertEquals("Online · a map here is off", onWide.text)
-        // An off map coarser than the one that serves would not serve: the chip names the map that does.
-        val offCoarse = ui(OnlineTiles.PACK, held(map("rainier-wide", 13, 11, off = true), map("rainier-fine", 14, 14)), offAhead = false)
-        assertEquals("Online · on this phone", offCoarse.text)
     }
 
     @Test

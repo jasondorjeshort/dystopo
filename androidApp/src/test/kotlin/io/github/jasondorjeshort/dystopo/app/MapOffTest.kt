@@ -2,7 +2,6 @@ package io.github.jasondorjeshort.dystopo.app
 
 import io.github.jasondorjeshort.dystopo.app.areas.AreaFiles
 import io.github.jasondorjeshort.dystopo.app.areas.Areas
-import io.github.jasondorjeshort.dystopo.app.areas.OfflineMapList
 import io.github.jasondorjeshort.dystopo.app.areas.offPacksIn
 import io.github.jasondorjeshort.dystopo.app.firstrun.WorldOverview
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
@@ -19,8 +18,8 @@ import kotlin.test.assertTrue
 /**
  * T342: a map switched off stays on the phone and nothing reads it: [PackSet.open] leaves it closed (the filter every reader
  * goes through), the state lives on the map's area records ([Areas.Record.off], absent reads on) or, for a map no record names,
- * in the list beside the primary ([PackSet.OFF_FILE]), both read from files so they survive a restart; the list row carries the
- * switch (the map's message: `MapMessageTest`).
+ * in the list beside the primary ([PackSet.OFF_FILE]), both read from files so they survive a restart. T589:
+ * the switch is gone and the app opens with none off; what is stored is still read, for the import and an older build.
  */
 class MapOffTest {
     private val assets = File(System.getProperty("dystopo.mapAssets") ?: "build/generated/mapAssets")
@@ -103,18 +102,15 @@ class MapOffTest {
         assertTrue(Areas.Record.parse(MiniJson.parseObject(MiniJson.encode(off.json()))).off)
     }
 
+    /** T589: the app has no switch any more and opens with none off, so a map an older build switched off is used again; what that build wrote stays. */
     @Test
-    fun theRowHasTheSwitch() {
-        val packs = listOf(OfflineMapList.Pack("wide", 100, usable = true, hasDem = true, hasVector = true), OfflineMapList.Pack("fine", 100, usable = true, hasDem = true, hasVector = true))
-        val rows = OfflineMapList.rows(OfflineMapList.Inputs(packs = packs, off = setOf("fine")))
-        val fine = rows.single { it.pack == "fine" }
-        val wide = rows.single { it.pack == "wide" }
-        assertEquals(true, fine.off)
-        assertEquals(false, wide.off)
-        assertEquals(true, fine.json()["off"])
-        // A map not on the phone (a download under way) has no switch.
-        val job = OfflineMapList.Job("new", "running", "downloading")
-        assertNull(OfflineMapList.rows(OfflineMapList.Inputs(jobs = listOf(job))).single().off)
+    fun aMapAnOlderBuildSwitchedOffIsUsedAgain() {
+        val root = rootWithTwoMaps()
+        val roots = listOf(root)
+        writeRecords(root, Areas.Record(id = "a0003", name = "Rainier wide", area = box, createdAt = 1, state = "done", pack = "wide", off = true))
+        PackSet.storeOff(roots, "fine", true)
+        PackSet.open(roots, off = emptySet()).let { p -> try { assertEquals(listOf("fine", "wide"), names(p)); assertTrue(p.off.isEmpty()) } finally { p.close() } }
+        assertEquals(setOf("fine", "wide"), PackSet.offNames(roots))
     }
 
     @Test

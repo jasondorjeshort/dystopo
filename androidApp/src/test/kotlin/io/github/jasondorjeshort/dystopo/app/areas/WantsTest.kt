@@ -325,14 +325,6 @@ class WantsTest {
         // v0.1.54: mont-blanc's older record was off, glacier-waterton is in the list; the import keeps both off.
         val l = load(seed("v0.1.54"), "v0.1.54")
         assertEquals(setOf("mont-blanc", "glacier-waterton"), WantBook.offPacksOf(l.store))
-        // A map with no record turned off and on: its want's flag.
-        val book = WantBook()
-        book.adopt(l.store)
-        assertTrue(book.setFileOnlyOff("matterhorn", true))
-        assertTrue("matterhorn" in book.offPacks())
-        assertFalse(book.setFileOnlyOff("matterhorn", true))
-        assertTrue(book.setFileOnlyOff("matterhorn", false))
-        assertFalse(book.setFileOnlyOff("rainier-z13", true), "a map a record names is set through its record")
     }
 
     /** T573a: a save that the disk refused is made up for by the next, also when that one brings nothing new. */

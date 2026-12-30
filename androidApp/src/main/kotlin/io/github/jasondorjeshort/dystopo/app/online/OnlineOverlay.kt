@@ -88,7 +88,7 @@ class OnlineUi(
      * T236: the table's columns: where the view's map is. A network tile names its source: public, the user's server, a nearby
      * phone. T255: [WIDER], a tile the phone lacked, cut from the nearest one it holds at a wider zoom (T254, [OnlineTiles.WIDER]).
      */
-    enum class Column { PACK, NETWORK_PUBLIC, NETWORK_SERVER, NETWORK_PEER, CACHE_KEPT, CACHE, WIDER, WORLD, NO_DATA, OFF }
+    enum class Column { PACK, NETWORK_PUBLIC, NETWORK_SERVER, NETWORK_PEER, CACHE_KEPT, CACHE, WIDER, WORLD, NO_DATA }
 
     /** T236: the online tile cache's figures for the card, read with [TileCache]'s getters (never a whole-index method). */
     class CacheFigures(val bytes: Long, val pinnedBytes: Long, val capMb: Long, val partial: Boolean)
@@ -124,13 +124,11 @@ class OnlineUi(
 
     /**
      * T236: the view's column (a cache hit inside an offline map on the list is "kept"; T80: a network tile names its source).
-     * T359 (ADR 0066 build task 5): from the lookup, what serves the view's tiles ([OnlineView.source], [OnlineView.resolve]); a
-     * map that is off (T342) and would serve ahead of what serves now ([OnlineView.offAhead]) is [Column.OFF], "a map here is
-     * off", wherever another map serves. T343, one rule with the button ([held]): where the phone serves the view and holds it
+     * T359 (ADR 0066 build task 5): from the lookup, what serves the view's tiles ([OnlineView.source], [OnlineView.resolve]).
+     * T343, one rule with the button ([held]): where the phone serves the view and holds it
      * whole at the button's detail, a map among its holders makes it [Column.PACK], tile areas alone [Column.CACHE_KEPT].
      */
     val column: Column get() {
-        if (view?.offAhead == true) return Column.OFF
         val c = tileColumn
         val h = held
         if (h != null && h.verdict == HeldHere.Verdict.ALL && c in PHONE) return if (h.holders.any { it.atDetail && it.kind == HeldHere.Kind.MAP }) Column.PACK else Column.CACHE_KEPT
@@ -162,7 +160,6 @@ class OnlineUi(
         Column.CACHE -> VIEWED
         Column.WIDER -> WIDER_ZOOM
         Column.WORLD -> WORLD_OVERVIEW
-        Column.OFF -> MAP_OFF
     }
 
     /** T236: the chip's whole text. */
@@ -190,7 +187,6 @@ class OnlineUi(
         column == Column.CACHE_KEPT -> KEPT_TILES
         column == Column.WIDER -> CUT_FROM_WIDER
         column == Column.WORLD -> FROM_WORLD
-        column == Column.OFF -> OFF_SENTENCE // T343
         sourceText == NO_DATA -> "Nothing on this phone covers this view."
         sourceText == VIEWED -> "You viewed this part earlier. It stays until space is needed."
         else -> "This part of the map is coming over the network and is kept only until space is needed."
@@ -218,7 +214,7 @@ class OnlineUi(
     fun chipJson(open: Boolean): Map<String, Any?> = linkedMapOf(
         "text" to text, "word" to row.word, "source" to sourceText, "dot" to row.dot.name.lowercase(Locale.US), "row" to row.name.lowercase(Locale.US),
         "column" to column.name.lowercase(Locale.US), "open" to open, "hidden" to hidden, "network" to network, // T359: the one network rule
-        "served" to view?.served?.json(), "offAhead" to view?.offAhead, // T359: the lookup's answer the column is read from
+        "served" to view?.served?.json(), // T359: the lookup's answer the column is read from
         "detail" to listOf(stateSentence, sourceSentence), "figure" to cacheLine, "link" to link?.text,
         // T343: the button beside it, by the same rule (shown, its words, whether a tap opens the card, the maps it names), and the rule's answer.
         "download" to linkedMapOf(
@@ -272,14 +268,6 @@ class OnlineUi(
         const val ALREADY = "Already on this phone"
         /** T574 (ADR 0031): the view the editor cannot open on. */
         const val VIEW_CROSSES = "This view crosses the 180th meridian. Move the map to one side of it to download an area."
-        /** T343: the chip's source where a map that is off would hold the view; the card says [OFF_SENTENCE]. */
-        const val MAP_OFF = "a map here is off"
-
-        /**
-         * T343: the card's sentence for [Column.OFF]. The maps are not named (`held.off` in `GET /online` names them): at font 2.0 on
-         * its side the names took a line more and the layout rule hid the whole column for want of room.
-         */
-        const val OFF_SENTENCE = "A map here is off. Turn it on in ${Screens.OFFLINE_MAPS} to use it."
         private val NETWORK = setOf(Column.NETWORK_PUBLIC, Column.NETWORK_SERVER, Column.NETWORK_PEER)
         /** T359: the columns of a view the phone serves itself, which [column] may refine by [held]. */
         private val PHONE = setOf(Column.PACK, Column.CACHE_KEPT)

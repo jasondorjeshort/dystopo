@@ -88,10 +88,7 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   its download again runs or waits only stops it (`result.areaStopped`). T416: while the online cache's index is built, any of the
  *   three is queued for the count at once (`behind` `count`; the row adds "Starts by itself once the map tiles are counted.") and
  *   the count's end starts it, decided with the tiles counted.
- *   T342: each row's `off` is its "Use on this phone" switch (true: the map is off, false: on, null: a row without one);
- *   `POST /areas/rows/off?id=pack:<name>&off=1|0` sets it as the switch does, without a restart (`name=<pack>` for `id`), and
- *   answers its `result` (`off`, `records` changed, `listed`, `offNames`, `active`, `inUse`) with the rows after it.
- *   T366: each row's `level` (`full`, `medium`, `less`, `low`, `off`; [DetailOutline]) and `outline` (`colour`, `width`, `dash`,
+ *   T366: each row's `level` (`full`, `medium`, `less`, `low`; [DetailOutline]) and `outline` (`colour`, `width`, `dash`,
  *   `dots`, `fill`, `night`: how its outline and swatch are drawn in the map's palette now).
  *   T421 (ADR 0075): each row's `section` (`yours`, `app`: "Your areas", then "Downloaded by the app"); the app's rows are the sky
  *   views' kept reads (`area:<id>`), `app:trip` ("Held for this trip", while navigating) and `app:world` ("World overview (built
@@ -200,7 +197,7 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   does next to an open map ([Reconciler]): a tile an open map answers is left out of the cache but stays in the
  *   manifest, so the area holds fewer tiles than its shape (with the pack on, none). Answers `id`, `name`, `zooms`,
  *   `copied`, `skippedOpenMap` and `outsidePack` per zoom, `bytes`, `ms`, `keyPrefix`, `network` false and the record.
- *   `DELETE /areas/{id}` removes it with its tiles. The pack is read even while it is off (`POST /areas/rows/off`).
+ *   `DELETE /areas/{id}` removes it with its tiles.
  *   T378: `dem=1` (default off) also copies the pack's elevation tiles of the area's elevation rows (its download's `dem` item,
  *   to the detail's elevation zoom) under the keys a download writes, and the manifest gets that item: the area then holds its
  *   terrain with the pack off and no network (the sky views' step); answers add `demCopied` per zoom and `demBytes`.
@@ -420,12 +417,6 @@ object AreaRoutes {
             }
             "GET" to "/areas/files" -> return Response.json(io.github.jasondorjeshort.dystopo.app.packs.MapFiles.json()) // T585
             "GET" to "/areas/rows" -> return Response.json(rowsJson()) // T234
-            "POST" to "/areas/rows/off" -> { // T342: a map's "Use on this phone"
-                val name = r.query["name"] ?: r.query["id"]?.removePrefix(OfflineMapList.PACK)?.takeIf { r.query["id"]!!.startsWith(OfflineMapList.PACK) }
-                    ?: throw IllegalArgumentException("id=pack:<name> (GET /areas/rows) or name=<map>")
-                val off = when (r.query["off"]) { "1", "true" -> true; "0", "false" -> false; else -> throw IllegalArgumentException("off=1|0") }
-                return Response.json(linkedMapOf("id" to OfflineMapList.PACK + name, "result" to io.github.jasondorjeshort.dystopo.app.packs.PackManager.get(app).setOff(name, off)) + rowsJson())
-            }
             "POST" to "/areas/fixture/tiles" -> return Response.json(seedTileArea(app, r.query)) // T377: the wave's fixture
             "GET" to "/areas/roads" -> return Response.json(RoadsRows.json()) // T434
             "POST" to "/areas/roads/get" -> return Response.json(RoadsRows.get(r.query["country"] ?: throw IllegalArgumentException("country=<code> (GET /areas/roads offers)")) + rowsJson()) // T434

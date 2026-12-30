@@ -130,8 +130,8 @@ object FirstRun {
     /**
      * T359: an online source draws the view: the lookup's online member ([io.github.jasondorjeshort.dystopo.app.online.OnlineTiles.onlineMember])
      * allows a fetch now, which reads the one network rule. Before, a source being set was enough, so with direct reading
-     * on and no network a phone whose maps are all off, or that holds only an area, got no message (T342's and T332's
-     * follow-ups). Cached for a second: the map screen asks every half second.
+     * on and no network a phone that holds only an area got no message (T332's
+     * follow-up). Cached for a second: the map screen asks every half second.
      */
     private fun onlineDraws(app: DystopoApp): Boolean {
         val now = android.os.SystemClock.elapsedRealtime()
@@ -148,7 +148,6 @@ object FirstRun {
     fun mapMessage(app: DystopoApp, view: PackBounds?): MapMessage = MapMessage.choose(
         opened = io.github.jasondorjeshort.dystopo.app.areas.Areas.isRead,
         regions = regionBoxes(app), areas = areaBoxes(), view = view, online = onlineDraws(app), // T359: a fetch allowed, not a source set
-        heldOff = app.tiles.packs.off.isNotEmpty(), // T342: a map that is off is held and covers nothing
     )
 
     /** T332: what the map last chose (`GET /firstrun` `mapMessage`), set by the map screen each half second. */
@@ -300,7 +299,6 @@ object FirstRun {
             "mapHolds" to linkedMapOf(
                 "opened" to io.github.jasondorjeshort.dystopo.app.areas.Areas.isRead, "regions" to app.tiles.packs.regions.size, "areas" to areaBoxes().size,
                 "online" to onlineDraws(app), "sourceSet" to (app.tiles.online != null), // T359: the rule's `online` is a fetch allowed now
-                "off" to app.tiles.packs.off, // T342: maps on the phone that are off (held, covering nothing)
             ),
             "mapMessage" to lastMessage?.code, "textShown" to FirstRunCardState.text, "actionShown" to FirstRunCardState.action,
             "viewSource" to lastSource, "blank" to lastSource?.let { MapMessage.blank(it) }, // T418: the chip's source; nothing draws but the overview

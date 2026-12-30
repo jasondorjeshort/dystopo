@@ -16,7 +16,7 @@ import kotlin.math.floor
  *   point, for the vector tile at the zoom and the elevation tile one zoom deeper (`vector`, `dem`): `serves`, `servesKind`
  *   and `depth` (the holding that answers now and its stored maximum), `members` (every holding that answers the tile,
  *   T565b: the pick's order: `name`, `kind` map, area, cache or overview, `depth`, `holds` stores, synthesises or edge, `serves`,
- *   `chosen`, vector `profile`), `off` (the maps switched off that would), `network` (`storedMaxZoom`, `adds`: the deeper
+ *   `chosen`, vector `profile`), `off` (always empty since T589), `network` (`storedMaxZoom`, `adds`: the deeper
  *   zoom the network would add, `ahead`: it would go ahead under More detail from online, not yet used by a tile path;
  *   `allowed`, `onlineDetail`, `notAllowedBecause`), `tilePathServes` (what the tile paths answer: the maps and the
  *   overview, or T356's area or cached tile that answers in their place), `pick` (T565b, ADR 0089 item 5: which copy of the
@@ -85,7 +85,7 @@ object HoldingsRoutes {
 
     /**
      * T354: everything the phone holds, as the lookup's inputs: the open maps and the world overview ([PackSet.holdings]), the
-     * maps that are off and the finished tile areas (`Areas.lookupHoldings`), and the online tile cache (`cache`: a tile is
+     * finished tile areas (`Areas.areaHoldings`), and the online tile cache (`cache`: a tile is
      * held where the fetcher's cache has it, `TileCache.contains` through [io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher.hasCached];
      * its depth the online source's stored maximum; absent with no source set, when nothing reads it); with the online member.
      */
@@ -93,7 +93,7 @@ object HoldingsRoutes {
         val t = app.tiles
         val o = t.online
         val member = o?.onlineMember()
-        val areas = runCatching { io.github.jasondorjeshort.dystopo.app.areas.Areas.lookupHoldings() }.getOrDefault(emptyList())
+        val areas = runCatching { io.github.jasondorjeshort.dystopo.app.areas.Areas.areaHoldings() }.getOrDefault(emptyList())
         val cache = if (o == null || member == null) null else Holdings.Holding(
             "cache", Holdings.Kind.CACHE, Holdings.Stored(0, member.storedMaxZoom), Holdings.Stored(0, member.demMaxZoom ?: OnlineTiles.DEM_MAX_ZOOM),
             VectorProfile.OPENMAPTILES,

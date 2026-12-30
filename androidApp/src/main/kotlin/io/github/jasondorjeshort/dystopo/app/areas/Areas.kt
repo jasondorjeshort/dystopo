@@ -101,7 +101,7 @@ object Areas : VersionPins {
         /** T170 (T151's follow-up): the download makes the contour tiles too (`contours=1`), kept for its resume and Retry. */
         val contours: Boolean = false,
         /**
-         * T342: the map this record names ([pack]) is off: kept on the phone and in the list, read by nothing ([offPacksIn]).
+         * T342: the map this record names ([pack]) was switched off by an older build. T589: kept for that build, and changes nothing here.
          * Written only when set; a record without it reads on (ADR 0033: an older build's save drops it, the map then reads on).
          */
         val off: Boolean = false,
@@ -409,18 +409,17 @@ object Areas : VersionPins {
     /**
      * T343: everything on the phone as [HeldHere] holdings, for the status chip, the map's
      * Download button and the Download card: each offline map on the phone (its box and its archives' deepest zooms; with
-     * a map archive it brings routing and place search, as its row says; T342: [HeldHere.Holding.off] when it is off), and
+     * a map archive it brings routing and place search, as its row says), and
      * each finished tile area (its own cells at its zooms, map only). A map that does not open (T352) holds nothing. Any
      * thread but the UI one (it reads the maps' headers, cached by [PackManager]).
      */
     fun holdings(): List<HeldHere.Holding> {
         val pm = PackManager.get(app)
         val inUse = pm.inUse().toSet()
-        val off = pm.offNames()
-        val maps = pm.list().filter { it.info.name in inUse || it.info.name in off }.mapNotNull { l ->
+        val maps = pm.list().filter { it.info.name in inUse }.mapNotNull { l ->
             val box = l.info.bounds ?: return@mapNotNull null
             HeldHere.Holding(
-                l.info.name, HeldHere.Kind.MAP, box, l.info.vector?.maxZoom, l.info.dem?.maxZoom, routing = l.info.vector != null, off = l.info.name in off,
+                l.info.name, HeldHere.Kind.MAP, box, l.info.vector?.maxZoom, l.info.dem?.maxZoom, routing = l.info.vector != null,
             )
         }
         val filed = MapFiles.files.all().filter { it.mount in inUse && it.updating == null }.map { a -> // T585
@@ -510,20 +509,6 @@ object Areas : VersionPins {
     internal fun areaCopies(r: Record, copies: Map<String, List<String>> = listOf(AreaManifest.ROUTE_DEM, AreaManifest.ROUTE_OSM).associateWith { copiesOf(r, it) }, cover: () -> Map<Int, TileSet> = { pinCover(r.area) }): AreaCopies {
         val service = OnlineService.get(app)
         return AreaCopies(r, copies, service.heldReader, cover, { k -> service.cells.takeIf { it.ready }?.records(k) }, { AreaDownload.fetchedLogOf(r.id) }, keptWhole(r) || r.heldInPart)
-    }
-
-    /**
-     * T354: what `PackSet.holdings` does not list: each map that is off (T342: listed, holding nothing; its archives' zooms and
-     * boxes from [PackManager]'s headers) and each downloaded area ([areaHoldings]). Any thread but the UI one.
-     */
-    fun lookupHoldings(): List<io.github.jasondorjeshort.dystopo.packs.Holdings.Holding> {
-        val pm = PackManager.get(app)
-        val off = pm.offNames()
-        fun stored(a: io.github.jasondorjeshort.dystopo.packs.PackArchiveInfo?) = a?.let { io.github.jasondorjeshort.dystopo.packs.Holdings.Stored(it.minZoom, it.maxZoom, it.bounds) }
-        val offMaps = pm.list().filter { it.info.name in off }.map { l ->
-            io.github.jasondorjeshort.dystopo.packs.Holdings.Holding(l.info.name, io.github.jasondorjeshort.dystopo.packs.Holdings.Kind.MAP, stored(l.info.vector), stored(l.info.dem), off = true)
-        }
-        return offMaps + areaHoldings()
     }
 
     /** T95 ([VersionPins]): the pins with their versions, for the fetcher's lookups and version changes. */
@@ -726,20 +711,6 @@ object Areas : VersionPins {
         records[id] = n
         changed()
         return n
-    }
-
-    /**
-     * T342: sets [Record.off] on every readable record naming the map [pack]; the number of records changed or already so
-     * (0: no record names it, and the caller keeps the state in the list beside the primary, [io.github.jasondorjeshort.dystopo.app.PackSet.storeOff]).
-     */
-    @Synchronized
-    fun setPackOff(pack: String, off: Boolean): Int {
-        load()
-        val ids = records.values.filter { it.pack == pack && it.opaque == null }.map { it.id }
-        for (id in ids) records[id] = records[id]!!.copy(off = off)
-        val fileOnly = !legacy && book.setFileOnlyOff(pack, off) // T444c: a map no record names has a want of its own
-        if (ids.isNotEmpty()) changed() else if (fileOnly) saveWants()
-        return ids.size
     }
 
     // T444c

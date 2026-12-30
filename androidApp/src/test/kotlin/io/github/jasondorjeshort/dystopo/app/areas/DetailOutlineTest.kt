@@ -71,18 +71,17 @@ class DetailOutlineTest {
         assertEquals(Level.FULL, DetailOutline.levelOf(null, 14)) // terrain only: by the one it has
         assertEquals(Level.LESS, DetailOutline.levelOf(13, null))
         assertEquals(Level.LOW, DetailOutline.levelOf(null, null))
-        assertEquals(Level.OFF, DetailOutline.levelOf(14, 14, off = true))
         for (l in Level.values()) assertEquals(l, DetailOutline.byKey(l.key))
     }
 
     @Test
-    fun theKeyListsTheDraftThenFinestFirstThenNotUsed() {
+    fun theKeyListsTheDraftThenFinestFirst() {
         assertEquals(
-            listOf(Level.DRAFT, Level.FULL, Level.LESS, Level.LOW, Level.OFF),
-            DetailOutline.keyOrder(listOf(Level.LOW, Level.OFF, Level.FULL, Level.DRAFT, Level.LESS, Level.FULL)),
+            listOf(Level.DRAFT, Level.FULL, Level.LESS, Level.LOW),
+            DetailOutline.keyOrder(listOf(Level.LOW, Level.FULL, Level.DRAFT, Level.LESS, Level.FULL)),
         )
-        // Drawn coarse first, the finest on top, a map not used under all.
-        assertEquals(listOf(Level.OFF, Level.LOW, Level.LESS, Level.MEDIUM, Level.FULL, Level.DRAFT), Level.values().sortedBy { it.order })
+        // Drawn coarse first, the finest on top.
+        assertEquals(listOf(Level.LOW, Level.LESS, Level.MEDIUM, Level.FULL, Level.DRAFT), Level.values().sortedBy { it.order })
     }
 
     @Test

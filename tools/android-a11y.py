@@ -1192,27 +1192,6 @@ def end_panorama_elsewhere(c):
 # end T340
 
 
-# T342
-def scr_offline_maps_off(c):
-    """T342: the Offline maps list with a map switched off: the first row with a "Use on this phone" switch turned off
-    (`POST /areas/rows/off`), so the row draws the switch off and its line "Off: not used. ..."; put back on by
-    end_offline_maps_off, also after a failed setup."""
-    rows = (c.srv.ok("GET", "/areas/rows") or {}).get("rows") or []
-    row = next((r for r in rows if r.get("off") is not None), None)
-    if row is None:
-        raise RuntimeError("no row with a \"Use on this phone\" switch (no map on the phone)")
-    c.offline_off_id = row["id"]
-    c.srv.ok("POST", "/areas/rows/off?off=1&id=" + urllib.parse.quote(row["id"]), timeout=60.0)
-    c.srv.ok("POST", "/packs/ui?show=true")
-    time.sleep(2.0)  # the list's poll reads the rows again
-
-
-def end_offline_maps_off(c):
-    rid = getattr(c, "offline_off_id", None)
-    if rid:
-        c.srv.call("POST", "/areas/rows/off?off=0&id=" + urllib.parse.quote(rid))
-    c.srv.call("POST", "/packs/ui?show=false")
-# end T342
 
 
 # T348
@@ -1630,8 +1609,7 @@ def scr_coverage_panel(c):
     - the clock: the readout strip's caption follows the time since the last fix: a fix every second (FixFeed) from here to
       end_coverage_panel, after a reset (no climb left by an earlier screen's fixes);
     - the maps on the phone: the seeded Rainier map, which must be the first line, shown (checked, else the screen fails);
-    - the online tile cache: a terrain tile an earlier screen left there (offline-maps-off views the summit with the map
-      off, so the server's tiles are cached) is ranked by the server's stored depth, z15, ahead of the map's z14, and the
+    - the online tile cache: a terrain tile an earlier screen left there is ranked by the server's stored depth, z15, ahead of the map's z14, and the
       scene became "<map> · roads shown", "Viewed earlier · terrain shown" (the verifier's sweep). Pinned by emptying the
       cache's tiles first (`POST /online/cache/clear`; the offline areas' pinned tiles are kept): with the map on, a view
       at z13 over the map fetches nothing (the map stores the tiles the view asks), so the scene stays the map's. Not put
@@ -1971,9 +1949,6 @@ SCREENS = [
     # T497
     ("panorama-camera", scr_panorama_camera, end_panorama_camera, "screen"),
     # end T497
-    # T342
-    ("offline-maps-off", scr_offline_maps_off, end_offline_maps_off, "screen"),
-    # end T342
     # T348
     ("recording-stale", scr_recording_stale, end_recording_stale, "map"),
     # end T348
@@ -2101,11 +2076,12 @@ SCREENS = SCREENS + [("area-unreadable", scr_area_unreadable, end_area_unreadabl
 
 
 # T576: a saved area's row in Offline maps. area-held-back: blocks that three runs could not fetch: the closed words under the size, and the row
-# open on its Retry. Its area around Paradise is downloaded from the phone's server with the maps off: a row goes by its blocks only once a download
+# open on its Retry. Its area is downloaded from the phone's server at a place that no map on the phone covers (T589: the app has no switch that takes a
+# map off; before, the maps were switched off and the place was Paradise): a row goes by its blocks only once a download
 # has left them (T377's fixture does not say so while a tile of a view lies loose there), and a map over a block leaves nothing to fetch.
 # want-remove-confirm: the row's Remove asked, with what it frees and what stays, over T377's fixture (the Rainier pack's own tiles, no network).
-# Each removes its area, puts the maps back and closes the list.
-HELD_RING = "46.781,-121.752;46.781,-121.718;46.797,-121.718;46.797,-121.752"  # T377's ring around Paradise
+# Each removes its area and closes the list.
+HELD_RING = "45.915,6.850;45.915,6.884;45.931,6.884;45.931,6.850"  # around Chamonix (areas.json `mont-blanc`): no seeded map reaches it
 
 
 def listed_area(c, name):
@@ -2124,14 +2100,22 @@ def listed_row(c):
     return next((r for r in rows if r.get("recordId") == c.listed_area), None) or {}
 
 
+def over_ring(rows, ring=HELD_RING):
+    """The names of the user's maps and areas in [rows] whose box meets [ring]'s: what they hold there, a download leaves out."""
+    pts = [tuple(map(float, p.split(","))) for p in ring.split(";")]
+    s, n, w, e = min(p[0] for p in pts), max(p[0] for p in pts), min(p[1] for p in pts), max(p[1] for p in pts)
+    return [r.get("name") or r.get("id") for r in rows if r.get("section") != "app" and len(r.get("bounds") or []) == 4
+            and r["bounds"][0] <= e and r["bounds"][2] >= w and r["bounds"][1] <= n and r["bounds"][3] >= s]
+
+
 def in_blocks_area(c, name, timeout=180.0):
-    """An area around Paradise that a download left whole in its blocks, with the maps off and "Keep offline maps up to
-    date" on the tap (end_listed_area puts both back): the app's own refresh fetches a block made older, and one held back once more."""
+    """An area at HELD_RING that a download left whole in its blocks, with "Keep offline maps up to date" on the tap
+    (end_listed_area puts it back): the app's own refresh fetches a block made older, and one held back once more."""
+    there = over_ring((c.srv.ok("GET", "/areas/rows", timeout=60.0) or {}).get("rows") or [])
+    if there:
+        raise RuntimeError(f"the phone holds a map where the area is to be downloaded: {', '.join(map(str, there))}")
     c.keep_found = (c.srv.ok("GET", "/settings") or {}).get("keepMapsUpToDate") or "auto"
     c.srv.ok("POST", "/settings?keepMapsUpToDate=tap")
-    c.maps_off = [r["id"] for r in (c.srv.ok("GET", "/areas/rows", timeout=60.0) or {}).get("rows") or [] if r.get("pack") and r.get("off") is False]
-    for m in c.maps_off:
-        c.srv.ok("POST", "/areas/rows/off?off=1&id=" + urllib.parse.quote(m), timeout=60.0)
     c.listed_area = (c.srv.ok("POST", f"/areas/download?parts=before&made=1&state=partial&ring={HELD_RING}&detail=medium&name=" + urllib.parse.quote(name), timeout=120.0) or {}).get("id")
     if not c.listed_area:
         raise RuntimeError("no area was planted")
@@ -2148,7 +2132,7 @@ def in_blocks_area(c, name, timeout=180.0):
 
 
 def scr_area_held_back(c):
-    aid = in_blocks_area(c, "Paradise, not whole")
+    aid = in_blocks_area(c, "Chamonix, not whole")
     got = c.srv.ok("POST", f"/areas/fixture/cells?id={aid}&fail=2", timeout=60.0) or {}
     n = len(got.get("blocks") or [])
     if not n or sorted(got.get("heldBack") or []) != sorted(got["blocks"]):
@@ -2181,9 +2165,6 @@ def end_listed_area(c):
     if aid:
         c.srv.call("DELETE", f"/areas/{aid}")
     c.listed_area = None
-    for m in getattr(c, "maps_off", None) or []:
-        c.srv.call("POST", "/areas/rows/off?off=0&id=" + urllib.parse.quote(m))
-    c.maps_off = []
     if getattr(c, "keep_found", None):
         c.srv.call("POST", f"/settings?keepMapsUpToDate={c.keep_found}")
     c.keep_found = None
@@ -2251,12 +2232,12 @@ def standing_blocks(c, area):
     return n
 
 
-# T443c, T573a, T576: the Offline maps row of an area held at two versions, as an Update cut short at half leaves it: an area around Paradise
-# downloaded into its blocks with the maps off (in_blocks_area: an area seeded from the pack does not go by its blocks while a tile of a view
+# T443c, T573a, T576: the Offline maps row of an area held at two versions, as an Update cut short at half leaves it: an area
+# downloaded into its blocks where no map lies (in_blocks_area: an area seeded from the pack does not go by its blocks while a tile of a view
 # lies loose there), then half its blocks marked older (`POST /areas/fixture/older?blocks=`), opened, so it reads Update available with the
-# line "N of M places current" (at each font scale). end_listed_area removes the area, puts the maps back and closes the list.
+# line "N of M places current" (at each font scale). end_listed_area removes the area and closes the list.
 def scr_area_refreshing(c):
-    aid = in_blocks_area(c, "Paradise, refreshing")
+    aid = in_blocks_area(c, "Chamonix, refreshing")
     marked = c.srv.ok("POST", f"/areas/fixture/older?id={aid}&blocks={standing_blocks(c, aid) // 2}", timeout=60.0) or {}
     cur = marked.get("current")
     if not cur:
@@ -2290,29 +2271,22 @@ def end_storage_refresh(c):
     c.srv.call("POST", "/storage/ui?open=0")
 
 
-# T443d: the Offline maps row of an area whose automatic refresh goes on over days: T377's fixture (an area around Paradise kept
-# as tiles from the Rainier pack's tiles, its vector tiles at an older version, `older=osm`), then the opening's refresh planned with nothing
-# started (`POST /areas/refresh?now=1&start=0&asServer=1`) under a debug limit of about a third of its bytes, so the row reads
-# "Updating over about N days" with Update now. The pack is switched off for the screen (`POST /areas/rows/off`): a pack in use
-# covers the area, and the plan leaves what a pack covers to it; end_area_refresh_waiting puts the limit and the pack back and
-# removes the area.
+# T443d: the Offline maps row of an area whose automatic refresh goes on over days: an area downloaded into its blocks (in_blocks_area) with all
+# its blocks but one marked older, then the opening's refresh planned with nothing started (`POST /areas/refresh?now=1&start=0&asServer=1`)
+# under a debug limit of about a third of its bytes, so the row reads "Updating over about N days" with Update now. The limit is one byte
+# from before the updates are automatic again, so the app fetches nothing by itself meanwhile; end_area_refresh_waiting removes the area
+# and lifts the limit. T589: before, the fixture seeded from the pack's tiles with the pack switched off.
 def scr_area_refresh_waiting(c):
-    pack = paradise_pack(c)
-    if not pack:
-        raise RuntimeError("no pack on the phone covers Paradise: the fixture copies its tiles")
-    c.srv.ok("POST", "/areas/rows/off?off=1&id=" + urllib.parse.quote("pack:" + pack), timeout=60.0)
-    c.waiting_pack = pack
-    seeded = c.srv.ok("POST", "/areas/fixture/tiles?older=osm&pack=" + urllib.parse.quote(pack) + "&name=" + urllib.parse.quote("Paradise, updating"), timeout=120.0) or {}
-    c.waiting_area = seeded.get("id")
-    if not c.waiting_area:
-        raise RuntimeError(f"no area seeded: {json.dumps(seeded)[:200]}")
-    standing_blocks(c, c.waiting_area)
-    planned = c.srv.ok("POST", "/areas/refresh?now=1&start=0&asServer=1&limitBytes=0", timeout=60.0) or {}
+    aid = in_blocks_area(c, "Chamonix, updating")
+    c.srv.ok("POST", f"/areas/fixture/older?id={aid}&blocks={standing_blocks(c, aid) - 1}", timeout=60.0)
+    c.srv.ok("POST", "/areas/refresh?limitBytes=1", timeout=60.0)
+    c.srv.ok("POST", "/settings?keepMapsUpToDate=auto")
+    planned = c.srv.ok("POST", "/areas/refresh?now=1&start=0&asServer=1&limitBytes=1", timeout=60.0) or {}
     total = (((planned.get("check") or {}).get("plan") or {}).get("automatic") or {}).get("bytes") or 0
     if total < 3:
         raise RuntimeError(f"nothing planned for the area: {json.dumps(planned.get('check'))[:400]}")
     planned = c.srv.ok("POST", f"/areas/refresh?now=1&start=0&asServer=1&limitBytes={max(1, total // 3)}", timeout=60.0) or {}
-    row_id = "area:" + c.waiting_area
+    row_id = "area:" + aid
     c.srv.ok("POST", "/packs/ui?show=true")
 
     def row():
@@ -2327,16 +2301,8 @@ def scr_area_refresh_waiting(c):
 
 
 def end_area_refresh_waiting(c):
+    end_listed_area(c)  # the area first: without the limit the app would fetch its blocks
     c.srv.call("POST", "/areas/refresh?limitBytes=0")
-    pack = getattr(c, "waiting_pack", None)
-    if pack:
-        c.srv.call("POST", "/areas/rows/off?off=0&id=" + urllib.parse.quote("pack:" + pack))
-    c.waiting_pack = None
-    aid = getattr(c, "waiting_area", None)
-    if aid:
-        c.srv.call("DELETE", f"/areas/{aid}")
-    c.waiting_area = None
-    c.srv.call("POST", "/packs/ui?show=false")
 
 
 SCREENS = SCREENS + [("storage-refresh", scr_storage_refresh, end_storage_refresh, "screen"),

@@ -18,7 +18,7 @@ import io.github.jasondorjeshort.dystopo.search.TileListSource
  * T377: the read of an area kept as tiles: its vector tiles in the online cache, for the sky views' peak names (T378,
  * `HorizonData`) and the routes of an area above the pieces' zoom; search has only the areas and what each was to hold from here
  * and reads the tiles through the one door (T580, [PickedPlaces]). An area is "kept as tiles" when it is finished, has no pack and is
- * readable: the set [Areas.lookupHoldings] gives as `Kind.AREA` holdings (the vector profile OpenMapTiles, the online
+ * readable: the set [Areas.areaHoldings] gives as `Kind.AREA` holdings (the vector profile OpenMapTiles, the online
  * source's), here with their records (id, versions, source), which the holdings do not carry. Its vector tiles are the
  * `osm` item of its manifest (the rows its download walked, margin included), under the cache keys a download writes
  * ([Areas.keyPrefixes]: the current version of each source, then an older one a pin holds), gzipped or not
@@ -27,7 +27,7 @@ import io.github.jasondorjeshort.dystopo.search.TileListSource
  * cache's files and the manifest are read).
  */
 object AreaTiles {
-    /** The areas kept as tiles (finished, no pack, readable): [Areas.lookupHoldings]' `Kind.AREA` set, as records. T573b: and those not finished that have a block whole ([whole]). */
+    /** The areas kept as tiles (finished, no pack, readable): [Areas.areaHoldings]' `Kind.AREA` set, as records. T573b: and those not finished that have a block whole ([whole]). */
     fun areas(): List<Areas.Record> = Areas.all().filter { isMap(it) && (keptAsTiles(it) || it.pack == null && it.opaque == null && whole.of(it).squares.isNotEmpty()) }
 
     /**
@@ -76,7 +76,7 @@ object AreaTiles {
     fun searchKey(r: Areas.Record): String = "${r.id}|${versionsKey(r)}|${if (keptAsTiles(r)) heldKey(r) else "part"}"
 
     /**
-     * Pure: [r] is an area kept as tiles (the filter [Areas.lookupHoldings] applies, [Areas.keptWhole]). T386: also while a raise
+     * Pure: [r] is an area kept as tiles (the filter [Areas.areaHoldings] applies, [Areas.keptWhole]). T386: also while a raise
      * of detail downloads, waits (Later) or was cut short, since the area holds its old detail whole meanwhile; the index's
      * fingerprint counts the tiles present, so tiles the raise brings rebuild it on a later use. A first download not finished
      * (no raise) stays out.

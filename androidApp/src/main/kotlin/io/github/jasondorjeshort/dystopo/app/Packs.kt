@@ -281,7 +281,7 @@ class PackSet(val regions: List<Region>, val glyphDir: File?, val name: String? 
     /**
      * T354: the opened maps and the world overview as the lookup's holdings ([Holdings.tile]): each map's vector and elevation
      * archives' zooms and boxes, and T565b the tiles they hold of a block. The maps that are off are not opened:
-     * `Areas.lookupHoldings` lists them.
+     * `Areas.areaHoldings` lists them.
      */
     fun holdings(): List<Holdings.Holding> = regions.map { it.holding } + listOfNotNull(worldHolding)
 

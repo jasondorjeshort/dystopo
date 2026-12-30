@@ -94,12 +94,6 @@ class CoveragePanelTest {
     }
 
     @Test
-    fun aMapThatIsOffIsNotUsed() {
-        val l = lines(here(summit, 13.0, listOf(wide, map("rainier-fine", fineBox, 14, 14, off = true)), online()))
-        assertEquals(listOf("rainier-wide · Low detail · shown", "rainier-fine · Not used", "Online · finer here"), l)
-    }
-
-    @Test
     fun nothingHeld() {
         val out = 46.0 to -121.7
         assertEquals(listOf("Nothing on this phone here"), lines(here(out, 12.0, listOf(wide, fine), null)))

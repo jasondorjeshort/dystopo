@@ -624,8 +624,7 @@ finally:
     a11y.time.sleep = _sleep
 # end T340
 
-# T342: the Offline maps list with a map off: the first row with a switch is turned off, the list opened; the end turns it
-# back on and closes the list. A phone with no map has no such row: the setup says so.
+# A server with these rows, for the screens below.
 class RowsSrv:
     def __init__(self, rows):
         self.calls, self.rows = [], rows
@@ -639,29 +638,7 @@ class RowsSrv:
         return 200, {}
 
 
-om = [s for s in a11y.SCREENS if s[0] == "offline-maps-off"]
-assert len(om) == 1 and om[0][3] == "screen" and om[0][2] is a11y.end_offline_maps_off, om
 _sleep = a11y.time.sleep
-a11y.time.sleep = lambda s: None
-try:
-    osrv = RowsSrv([{"id": "area:a0001", "off": None}, {"id": "pack:rainier fine", "off": False}, {"id": "pack:b", "off": False}])
-    ctx = type("C", (), {"srv": osrv})()
-    om[0][1](ctx)
-    assert [p for _m, p in osrv.calls] == ["/areas/rows", "/areas/rows/off?off=1&id=pack%3Arainier%20fine", "/packs/ui?show=true"], osrv.calls
-    osrv.calls.clear()
-    om[0][2](ctx)
-    assert [p for _m, p in osrv.calls] == ["/areas/rows/off?off=0&id=pack%3Arainier%20fine", "/packs/ui?show=false"], osrv.calls
-    none = type("C", (), {"srv": RowsSrv([{"id": "area:a0001", "off": None}])})()
-    try:
-        om[0][1](none)
-        raise AssertionError("a list with no switch must fail the setup")
-    except RuntimeError as e:
-        assert "no row" in str(e), e
-    om[0][2](none)  # nothing turned off: nothing to put back but the list
-    assert [p for _m, p in none.srv.calls] == ["/areas/rows", "/packs/ui?show=false"], none.srv.calls
-finally:
-    a11y.time.sleep = _sleep
-# end T342
 
 # T348: the screen recording-stale records, makes the last fix read three days old, turns the card on, unfolds the bar
 # and waits for the question card; its end stops and deletes the recording.
@@ -1299,8 +1276,8 @@ finally:
 # end T385
 
 
-# T576: area-held-back (its area downloaded with the maps off) and want-remove-confirm (seeded from the pack over Paradise): what the row says is
-# checked, the area removed and the maps put back at the end; a row that says something else fails the screen, and so does a fixture that holds
+# T576: area-held-back (its area downloaded where no map lies) and want-remove-confirm (seeded from the pack over Paradise): what the row says is
+# checked, the area removed at the end; a row that says something else fails the screen, and so does a fixture that holds
 # nothing back or an area that never came to go by its blocks, each by its own words.
 class ListSrv:
     def __init__(self, line="2 places could not be fetched", frees=5000, held=("osm/11/1/1", "osm/11/2/1"), speaks=True, left=2, current=True):
@@ -1310,10 +1287,10 @@ class ListSrv:
     def ok(self, method, path, **kw):
         self.calls.append((method, path))
         if path == "/areas/rows":
-            return {"rows": [{"id": "pack:elsewhere", "pack": "elsewhere", "bounds": [10, 45, 11, 46], "off": True},
-                             {"id": "pack:rainier", "pack": "rainier", "bounds": [-121.9, 46.7, -121.5, 46.95], "off": False},
-                             {"id": "area:a1", "recordId": "a1", "stateLine": self.line, "actions": ["Retry"], "detailOpen": any("detail=area" in p for _, p in self.calls),
-                              "state": "Update available", "detail": ["1 of 3 places current"]}]}
+            return {"rows": [{"id": "pack:elsewhere", "pack": "elsewhere", "bounds": [10, 45, 11, 46]},
+                             {"id": "pack:rainier", "pack": "rainier", "bounds": [-121.9, 46.7, -121.5, 46.95]},
+                             {"id": "area:a1", "recordId": "a1", "stateLine": self.line, "actions": ["Retry", "Update now"], "detailOpen": any("detail=area" in p for _, p in self.calls),
+                              "state": "Update available", "detail": ["1 of 3 places current", "Updating over about 3 days"]}]}
         if path == "/settings":
             return {"keepMapsUpToDate": "auto"}
         if path.startswith(("/areas/fixture/tiles", "/areas/download?")):
@@ -1323,6 +1300,8 @@ class ListSrv:
         if path.startswith("/areas/fixture/older"):
             self.planted = True
             return {"blocks": ["osm/11/1/1"], "current": {"current": 1, "cells": 3} if self.current else None}
+        if path.startswith("/areas/refresh?now=1"):
+            return {"check": {"plan": {"automatic": {"bytes": 900}}}, "days": {}}
         if path.startswith("/areas/fixture/cells"):
             self.planted = True
             return {"blocks": ["osm/11/1/1", "osm/11/2/1"], "heldBack": self.held}
@@ -1337,7 +1316,6 @@ class ListSrv:
 
 a11y.time.sleep = lambda s: None
 try:
-    OFF = ("POST", "/areas/rows/off?off=1&id=pack%3Arainier")
     TAP, AUTO = ("POST", "/settings?keepMapsUpToDate=tap"), ("POST", "/settings?keepMapsUpToDate=auto")
     for name, wrong, opens in (("area-held-back", {"line": "Not finished"}, "/areas/ui?detail=area:a1"), ("want-remove-confirm", {"frees": 0}, "/areas/ui?remove=a1")):
         s = next(s for s in a11y.SCREENS if s[0] == name)
@@ -1346,17 +1324,16 @@ try:
         lctx = type("C", (), {"srv": ls})()
         s[1](lctx)
         held = name == "area-held-back"
-        if held:  # the maps that are on go off before the download, and the fixture comes after it
+        if held:  # the fixture comes after the download
             order = [p.split("?")[0] for _, p in ls.calls]
-            assert order.index("/areas/rows/off") < order.index("/areas/download") < order.index("/areas/a1/retry") < order.index("/areas/fixture/cells"), ls.calls
-            assert [x for x in ls.calls if "/rows/off" in x[1]] == [OFF], ls.calls
+            assert order.index("/areas/download") < order.index("/areas/a1/retry") < order.index("/areas/fixture/cells"), ls.calls
             assert ls.calls.index(TAP) < ls.calls.index(("POST", "/areas/fixture/cells?id=a1&fail=2")), ls.calls  # else the app fetches them itself
         else:
             assert any(p.startswith("/areas/fixture/tiles?pack=rainier&") for _, p in ls.calls), ls.calls
         assert ls.calls.index(("POST", "/packs/ui?show=true")) < ls.calls.index(("POST", opens)), ls.calls
         ls.calls.clear()
         s[2](lctx)
-        back = [("POST", "/areas/rows/off?off=0&id=pack%3Arainier"), AUTO] if held else []
+        back = [AUTO] if held else []
         assert ls.calls == [("POST", "/areas/ui?remove=0"), ("DELETE", "/areas/a1"), *back, ("POST", "/packs/ui?show=false")], ls.calls
         try:
             s[1](type("C", (), {"srv": ListSrv(**wrong)})())
@@ -1385,13 +1362,27 @@ try:
     assert ls.calls.index(TAP) < ls.calls.index(("POST", "/areas/fixture/older?id=a1&blocks=1")), ls.calls
     ls.calls.clear()
     s[2](lctx)
-    assert AUTO in ls.calls and ("DELETE", "/areas/a1") in ls.calls and ("POST", "/areas/rows/off?off=0&id=pack%3Arainier") in ls.calls, ls.calls
+    assert AUTO in ls.calls and ("DELETE", "/areas/a1") in ls.calls, ls.calls
     try:
         s[1](type("C", (), {"srv": ListSrv(current=False)})())
     except RuntimeError as e:
         assert "does not go by its blocks" in str(e), e
     else:
         raise AssertionError("area-refreshing passed without a count")
+    # T589: a map over the place of the download fails by its name; the app's own rows (a country's roads) do not count
+    assert a11y.over_ring([{"name": "Alps", "bounds": [6.0, 45.0, 7.0, 46.0]}, {"name": "Rainier", "bounds": [-121.9, 46.7, -121.5, 46.95]},
+                           {"name": "Roads", "section": "app", "bounds": [-5.0, 41.0, 10.0, 51.0]}, {"name": "no box"}]) == ["Alps"]
+    # area-refresh-waiting: the limit is there before the updates are automatic again, and the area goes before the limit does
+    s = next(s for s in a11y.SCREENS if s[0] == "area-refresh-waiting")
+    ls = ListSrv()
+    lctx = type("C", (), {"srv": ls})()
+    s[1](lctx)
+    paths = [p for _, p in ls.calls]
+    assert paths.index("/areas/fixture/older?id=a1&blocks=2") < paths.index("/areas/refresh?limitBytes=1") < paths.index(AUTO[1]), ls.calls
+    assert "/areas/refresh?now=1&start=0&asServer=1&limitBytes=300" in paths, ls.calls
+    ls.calls.clear()
+    s[2](lctx)
+    assert ls.calls.index(("DELETE", "/areas/a1")) < ls.calls.index(("POST", "/areas/refresh?limitBytes=0")), ls.calls
 finally:
     a11y.time.sleep = _sleep
 # end T576

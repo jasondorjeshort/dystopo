@@ -96,9 +96,6 @@ object HelpRegistry {
             // T333: the recording panel's weak-signal line.
             io.github.jasondorjeshort.dystopo.app.tracking.WEAK_SIGNAL_HELP +
             // end T333
-            // T342: an offline map's "Use on this phone".
-            io.github.jasondorjeshort.dystopo.app.areas.USE_ON_PHONE_HELP +
-            // end T342
             // T344: the List view, and the three sections' texts that moved there from the Panorama's pane.
             io.github.jasondorjeshort.dystopo.app.skylist.SKY_LIST_HELP +
             // end T344

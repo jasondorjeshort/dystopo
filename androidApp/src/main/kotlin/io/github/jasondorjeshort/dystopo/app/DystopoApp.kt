@@ -211,7 +211,7 @@ class DystopoApp : Application(), androidx.work.Configuration.Provider {
     /** The `packs` stage's body (T266), and a reload's first half. */
     private fun openPacks(skip: Set<String> = emptySet()): PackSet {
         StartupTrace.mark("PackSet.open")
-        val packs = PackSet.open(packRoots(), skip, mounts = io.github.jasondorjeshort.dystopo.app.packs.MapFiles.files.mounts()) // T41: every usable pack; T585: and the opened files
+        val packs = PackSet.open(packRoots(), skip, off = emptySet(), mounts = io.github.jasondorjeshort.dystopo.app.packs.MapFiles.files.mounts()) // T41: every usable pack; T585: and the opened files; T589: a map an older build switched off too (nothing switches it on again)
         // T33: the first pack opened seeds the units preference (once; see AppSettings.seedUnits).
         packs.dem?.header?.let { h -> AppSettings.seedUnits((h.minLat + h.maxLat) / 2, (h.minLon + h.maxLon) / 2, "pack:${packs.name ?: "default"}") }
         collectContourGarbage()
