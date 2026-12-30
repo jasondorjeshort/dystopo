@@ -386,7 +386,7 @@ internal fun firstMapOf(r: Areas.Record, percent: Double?, running: Boolean, tap
     }
 }
 
-/** What the first-run card says of a map on its way: its [title], its progress or failure [line], and whether one is [downloading] (no second one is offered then). */
+/** What the first-run card says of a map on its way: its [title], its progress or failure [line], and whether one is [downloading] or copied in (no second one is offered then). */
 internal data class FirstRunView(val title: String, val downloading: Boolean, val line: String?)
 
 /**
@@ -403,11 +403,13 @@ internal fun firstRunView(importing: String?, aroundMe: String, area: FirstMap?,
         downloading -> "Downloading a map..."
         else -> area?.line
     }
-    return FirstRunView(if (downloading) TITLE_DOWNLOADING else TITLE_NO_MAP, downloading, line)
+    val title = if (importing != null) TITLE_IMPORTING else if (downloading) TITLE_DOWNLOADING else TITLE_NO_MAP
+    return FirstRunView(title, downloading, line)
 }
 
 internal const val TITLE_NO_MAP = "No map on this phone yet"
 internal const val TITLE_DOWNLOADING = "Downloading your first map"
+internal const val TITLE_IMPORTING = "Importing your first map"
 internal const val FINDING_LOCATION = "Finding your location..."
 
 /** T220: how much a choice on the card asks for attention: filled (the primary one), outlined, or a text action. */

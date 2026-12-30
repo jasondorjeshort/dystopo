@@ -309,8 +309,8 @@ CARD_CHOICES = [
 ]
 
 
-# The card's title, and its title while the first map downloads (the button that started it is hidden meanwhile).
-CARD_TITLES = ("No map on this phone yet", "Downloading your first map")
+# The card's title, and its titles while the first map downloads or is imported ("Download the map around me" is hidden meanwhile).
+CARD_TITLES = ("No map on this phone yet", "Downloading your first map", "Importing your first map")
 
 
 def card_up(texts):

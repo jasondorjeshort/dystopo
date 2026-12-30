@@ -1041,7 +1041,7 @@ TRACKS_SCREEN = "^Tracks and routes$"
 TRACKS_LIST = r"^(Tracks and routes|Tracks · \d+|Sync status)$"
 SAVED_GPX = r"^Saved .* as a GPX file$"
 FIRST_RUN = "No map on this phone yet"
-FIRST_RUN_ANY = "^(No map on this phone yet|Downloading your first map)$"  # the card, also while the first map downloads
+FIRST_RUN_ANY = "^(No map on this phone yet|(Downloading|Importing) your first map)$"  # the card, also while the first map comes
 
 
 def release_with_pack(dev, args, apk=None, grant=True, fresh=True, before_open=None):

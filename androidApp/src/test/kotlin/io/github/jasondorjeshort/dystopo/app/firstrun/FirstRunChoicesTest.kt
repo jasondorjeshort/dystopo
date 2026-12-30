@@ -125,9 +125,11 @@ class FirstRunChoicesTest {
     }
 
     @Test
-    fun aMapFromTheServerOrAFileSaysTheSame() {
+    fun aMapFromTheServerOrAFile() {
         assertEquals(downloading("Downloading a map..."), firstRunView(null, "idle", null, catalogue = true))
-        assertEquals(downloading("Importing: 1.0 MB of 2.0 MB"), firstRunView(importLine(mapOf("bytesDone" to 1048576L, "bytesTotal" to 2097152L)), "idle", null, catalogue = false))
+        val importing = importLine(mapOf("bytesDone" to 1048576L, "bytesTotal" to 2097152L))
+        assertEquals(FirstRunView("Importing your first map", true, "Importing: 1.0 MB of 2.0 MB"), firstRunView(importing, "idle", null, catalogue = false))
+        assertEquals("Importing your first map", firstRunView(importing, "idle", FirstMap(true, "Downloading Around here"), catalogue = true).title) // the title is of the line below
         assertEquals(downloading("Downloading a map..."), firstRunView(null, "idle", FirstMap(false, "Download failed"), catalogue = true)) // an older failure is not the news
     }
 
