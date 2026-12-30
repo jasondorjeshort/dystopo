@@ -18,6 +18,8 @@ import tarfile
 import tempfile
 import textwrap
 import unittest
+import urllib.error
+import urllib.request
 from contextlib import redirect_stderr
 from unittest import mock
 
@@ -1839,6 +1841,100 @@ class ImportArea(unittest.TestCase):
             with read("outdoors") as a, read("other") as b, read("dem") as c, read("cut") as e:
                 self.assertNotEqual(a.read(), b.read())
                 self.assertEqual(c.read()[:-1000], e.read())
+
+
+class RefreshDifference(unittest.TestCase):  # T583b
+    HASH = "01" + "0a" * 15
+    ONE = {"listings": 1, "blocks": ["/blocks/osm/11/331/721"], "tiles": ["14/2648/5768"], "changed": "14/2648/5768", "servedAt": part.DIFFERENCE_VERSIONS[1], "asked": 1, "wants": 340, "lost": 0, "newer": 0,
+           "pending": 0, "dem": [], "low": [], "fetched": 1, "grown": 11, "marked": True}
+    OLDER = {**ONE, "blocks": [], "tiles": ["8/41/90"] * 340, "asked": 340, "low": ["osm/7/20/45"] * 2, "fetched": 341}
+
+    NONE = {**ONE, "blocks": [], "tiles": [], "fetched": 0, "moved": 0, "row": {"state": "Saved", "actions": ["Download again", "Remove"]}}
+    PAST = {**NONE, "again": NONE}
+    SAME = {**NONE, "blocks": ["/blocks/osm/10/165/360"], "tiles": ["10/165/360"], "fetched": 1}
+
+    def test_what_is_wrong(self):
+        self.assertEqual(part.difference_problems({"same": self.SAME, "one": self.ONE, "past": self.PAST, "older": self.OLDER}), [])
+        for more, says in (({"tiles": ["8/41/90"]}, "1 map tiles"), ({"fetched": 3}, "counts 3"), ({"moved": 2}, "2 tiles of the store"), ({"newer": 4}, "4 blocks still older"), ({"blocks": ["a"]}, "of 1 blocks"),
+                           ({"row": {"state": "Update available", "actions": ["Update"]}}, "reads Update available")):
+            for past in ({**self.PAST, **more}, {**self.PAST, "again": {**self.NONE, **more}}):
+                bad = part.difference_problems({"same": self.SAME, "one": self.ONE, "past": past, "older": self.OLDER})
+                self.assertEqual(len(bad), 1, bad)
+                self.assertIn(says, bad[0])
+        for more, says in (({"tiles": ["10/165/360", "11/331/721"], "fetched": 2}, "1 of them over z11"), ({"fetched": 2}, "counts 2"), ({"blocks": []}, "of 0 blocks"), ({"low": ["osm/7/20/45"]}, "under z8"), ({"lost": 1}, "1 tiles lost")):
+            bad = part.difference_problems({"same": {**self.SAME, **more}, "one": self.ONE, "past": self.PAST, "older": self.OLDER})
+            self.assertEqual(len(bad), 1, bad)
+            self.assertIn(says, bad[0])
+        for of, more, says in (("one", {"tiles": []}, "0 were asked for"), ("one", {"tiles": ["14/2648/5768", "14/2648/5769"]}, "2 were asked for"), ("one", {"listings": 2}, "2 times"), ("one", {"listings": 1, "pending": 1}, "1 answers with"), ("one", {"fetched": 2}, "counts 2 fetched"),
+                               ("one", {"grown": 0}, "grown by 0"), ("one", {"marked": False}, "is not in what"), ("one", {"low": ["osm/7/20/45"]}, "1 tiles under z8"), ("one", {"dem": ["13/1/1"]}, "1 elevation"),
+                               ("older", {"dem": ["13/1/1"]}, "1 elevation"), ("older", {"fetched": 340}, "340 and 1 under z8"), ("one", {"blocks": ["a", "b"]}, "of 2 blocks"), ("one", {"blocks": []}, "of 0 blocks"),
+                               ("one", {"servedAt": "20261220"}, "is read at"), ("one", {"lost": 1}, "1 tiles lost"), ("older", {"newer": 2}, "2 blocks still older"),
+                               ("older", {"asked": 339, "fetched": 340}, "339 map tiles"), ("older", {"listings": 0}, "0 times")):
+            bad = part.difference_problems({"same": self.SAME, "one": self.ONE, "past": self.PAST, "older": self.OLDER, of: {**(self.ONE if of == "one" else self.OLDER), **more}})
+            self.assertEqual(len(bad), 1, bad)
+            self.assertIn(says, bad[0])
+        self.assertEqual(part.difference_problems({"same": self.SAME, "one": {**self.ONE, "listings": 3, "pending": 2}, "past": self.PAST, "older": self.OLDER}), [], "what the server was working out is asked for again")
+
+    def test_the_bytes_of_a_tile_in_the_store(self):
+        names = {"no_backup/tiles/k/osm@a/14/2648/5768.pbf": (100, 0), "no_backup/tiles/k/osm@b/14/2648/5768.pbf": (111, 0), "no_backup/tiles/k/dem@b/14/2648/5768.png": (9, 0)}
+        self.assertEqual([part.stored_size(names, "14/2648/5768", v) for v in ("a", "b", "c")], [100, 111, None])
+
+    def test_one_block_and_one_tile_of_it_are_said_to_be_others(self):
+        groups = [{"version": "a", "hashes": {"9/82/180": self.HASH}}, {"version": "b", "hashes": {"11/332/721": self.HASH, "11/331/721": self.HASH}, "unknown": ["11/330/721"]}]
+        got, block = part.listing_with({"layer": "osm", "groups": groups}, None)
+        self.assertEqual(block, "11/331/721")
+        self.assertEqual([h for g in got["groups"] for h in g["hashes"].values()].count(self.HASH), 2)
+        self.assertRegex(got["groups"][1]["hashes"][block], "^01[0-9a-f]{30}$")
+        self.assertEqual(part.listing_with({"layer": "dem", "groups": groups}, None), ({"layer": "dem", "groups": groups}, None))
+        self.assertEqual(part.listing_with({"layer": "osm", "groups": groups}, "11/332/721")[1], "11/332/721")
+        got = part.listing_past({"layer": "osm", "groups": groups})["groups"]
+        self.assertEqual({(g["version"], g["dataMs"]) for g in got}, {("past", 1)})
+        self.assertNotIn(self.HASH, [h for g in got for h in g["hashes"].values()])
+        got, tile = part.tiles_with({"hash": None, "tiles": {"11/331/721": self.HASH, "14/2648/5768": self.HASH}}, None)
+        self.assertEqual((tile, got["hash"], got["tiles"]["11/331/721"]), ("14/2648/5768", None, self.HASH))
+        self.assertNotEqual(got["tiles"][tile], self.HASH)
+
+    def test_which_tiles_are_the_areas(self):
+        names = ["no_backup/tiles/k/osm/14/2648/5768.pbf", "no_backup/tiles/k/osm/7/20/45.pbf", "no_backup/tiles/k/osm/14/3008/5662.pbf", "no_backup/tiles/k/dem/14/2648/5768.png"]
+        self.assertEqual([n for n in names if part.of_the_area(n)], names[:1])
+
+    def test_a_tile_with_a_layer_more(self):
+        self.assertEqual(part.tile_with(b"\x1a\x02\x08\x01", False)[:4], b"\x1a\x02\x08\x01")
+        more = gzip.decompress(part.tile_with(gzip.compress(b""), True))
+        self.assertEqual((more[0], more[1]), (0x1a, len(more) - 2))
+
+    def test_the_stand_in_passes_all_on_until_it_is_renewed(self):
+        ctx, hashes = mock.Mock(server="http://10.0.2.2:1"), {"11/331/721": self.HASH}
+        behind = {"/version": {"osm": "old", "dem": "d"}, "/blocks": {"layer": "osm", "groups": [{"hashes": hashes}]},
+                  "/blocks/osm/11/331/721": {"hash": self.HASH, "tiles": {"14/2648/5768": self.HASH, "14/2648/5769": self.HASH}}}
+        said = lambda front, method, path, body, headers: (200, json.dumps(behind[path.split("?")[0]]).encode() if path.split("?")[0] in behind else b"", {"X-Dystopo-Version": "old"})
+        with mock.patch.object(part, "attach"), mock.patch.object(part.standin, "passed_on", side_effect=said), part.OneChanged(ctx) as at:
+            base = f"http://127.0.0.1:{at.server.server_address[1]}"
+
+            def ask(path, body=None):
+                with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(base + path, data=body, timeout=20) as a:
+                    return a.read(), a.headers["X-Dystopo-Version"]
+            self.assertEqual(json.loads(ask("/blocks", b"{}")[0]), behind["/blocks"])
+            at.renew("new")
+            self.assertEqual(json.loads(ask("/version")[0]), {"osm": "new", "dem": "d"})
+            self.assertNotEqual(json.loads(ask("/blocks", b"{}")[0]), behind["/blocks"])
+            ask("/blocks/osm/11/331/721?depth=14")
+            self.assertEqual(at.tile, "14/2648/5768")
+            self.assertEqual([ask(f"/osm/14/2648/{y}.pbf") for y in (5768, 5769)], [(part.tile_with(b"", False), "new"), (b"", "new")])
+            with self.assertRaisesRegex(urllib.error.HTTPError, "404"):  # the pinned set has none there
+                ask("/dem/14/3008/5662.png")
+            for path in ("/osm/14/3008/5662.pbf", "/dem/14/2648/5768.png", "/dem/7/20/45.png", "/osm/3/7/2.pbf"):  # the view's, and what no refresh should ask for
+                ask(path)
+            self.assertEqual((at.listings, at.pending, len(at.blocks), at.tiles, at.dem, at.low), (1, 0, 1, ["14/2648/5768", "14/2648/5769"], ["14/2648/5768"], ["dem/7/20/45", "osm/3/7/2"]))
+            hashes.clear()
+            behind["/blocks"]["groups"][0]["pending"] = ["11/331/721"]
+            ask("/blocks", b"{}")
+            self.assertEqual((at.listings, at.pending), (2, 1))
+            at.older = True
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                ask("/blocks", b"{}")
+            self.assertEqual(e.exception.code, 404)
+            e.exception.close()
 
 
 class CountedTogether(unittest.TestCase):
