@@ -1260,6 +1260,87 @@ class ServerPieces(unittest.TestCase):  # T583a
             part.pieces_ground, part.server_pieces_ground = kept
 
 
+class Joined(unittest.TestCase):  # T578e
+    AT = "http://10.0.2.2:8816"
+
+    def ctx(self, *rows):
+        return type("C", (), {"server": self.AT, "ask": lambda self, path: {"rows": list(rows)}})()
+
+    def test_the_ground_of_the_drive(self):
+        self.assertIsNone(part.joined_ground(self.ctx(), FakeServer()))
+        self.assertIn("vector tiles for circle D: 1 of ", part.joined_ground(self.ctx(), FakeServer({(14, 3006, 5656)})))
+        self.assertIn("vector tiles for circle W: 1 of ", part.joined_ground(self.ctx(), FakeServer({(14, 2648, 5778)})), "both ends are needed")
+        self.assertIn("major roads between circles D and W: 2 of 8 tiles at z7", part.joined_ground(self.ctx(), FakeServer({(7, 21, 45), (7, 22, 44)})))
+        self.assertIn("does not say which major roads", part.between_problems(self.AT, lambda url: (404, b"", "HTTP 404"))[0])
+        server = FakeServer()
+        part.joined_ground(self.ctx(), server)
+        self.assertEqual({u.split("8816/")[1].split("?")[0].split("/")[0] for u in server.asked}, {"live", "dem"}, "no vector tile is asked for, which the server would fetch")
+
+    def test_the_drive_starts_and_ends_in_its_circles(self):
+        for (lat, lon), name in zip(part.JOINED_DRIVE, "DW"):
+            w, s, e, n = part.circle_box(name)
+            self.assertTrue(w < lon < e and s < lat < n)
+
+    def test_joined_problems(self):
+        last = {"cost": 1399670.0, "straight": False, "unbuilt": 0}
+        met = [{"cost": None}, {"asked": 1, "rule": 1}, {**last, "cost": 1450000.0, "unbuilt": 2}, {"asked": 2, "rule": 4}, last]
+        said = [["Route: planning", "Planning the route..."], ["Route: preparing", "Preparing routes: 0 of 3 pieces"], [None, None]]
+        x = {"distanceM": 1000600.0, "s": 20.0, "timedOut": False, "end": [None, None], "says": said, "plans": met, "how": "joined", "straight": False, "built": 7, "areas": ["ready"]}
+        good = {"roadsTiles": 8, "hostFetches": 0, "goes": 2, "left": 0, "whole": {**x, "plans": [{"cost": 1399670.0}], "built": 0}, "missing": x, "again": x}
+        self.assertEqual(part.joined_problems(good), [])
+        for key, more, says in (("whole", {"distanceM": None}, "no drive joined"), ("whole", {"how": "one map"}, "no drive joined"), ("whole", {"plans": met}, "still asked for pieces after 2 goes"),
+                                ("whole", {"straight": True}, "with every piece there: a straight line"), ("whole", {"straight": None}, "with every piece there: a straight line"),
+                                ("missing", {"distanceM": 1185674.0}, "missing: the drive is 1185674.0 m"), ("again", {"distanceM": None, "end": ["No route", "no route across the major roads"]}, "again: no route: ['No route'"),
+                                ("again", {"timedOut": True}, "still at work"), ("missing", {"end": [None, part.WAY_UNBUILT]}, "is right says"), ("missing", {"plans": [last], "built": 0}, "no round"), ("again", {"plans": [last]}, "again: no round"),
+                                ("missing", {"plans": met + [{"asked": 9, "rule": 3, "last": True}, last]}, "or a last round"), ("again", {"plans": [{"asked": 1, "rule": 3}] * 9}, "9 rounds"),
+                                ("missing", {"plans": met[:3] + [{"asked": 2}, last]}, "missing: a round by no rule of a joined drive"),
+                                ("missing", {"plans": met[:4] + [{**last, "unbuilt": 1}]}, "missing: the last plan still runs over"), ("again", {"plans": met[:4] + [{**last, "straight": True}]}, "again: the last plan still runs over"),
+                                # A last round found no way, so the route of the plan before it stands: that is the lost drive, not a good end.
+                                ("missing", {"plans": met + [{"asked": 1, "rule": 3}, {"cost": None}, {**last, "kept": True}]}, "missing: the last plan found no way"),
+                                ("again", {"plans": met + [{"asked": 1, "rule": 3}, {"cost": None}]}, "again: the last plan found no way"),
+                                ("missing", {"says": said + [["No route", None]]}, "no route while pieces were missing")):
+            got = part.joined_problems({**good, key: {**good[key], **more}})
+            self.assertEqual(len(got), 1, got)
+            self.assertIn(says, got[0])
+        # What is judged is the route shown: one that stands over a straight line is that too, whatever the plan after it came to.
+        got = part.joined_problems({**good, "missing": {**x, "plans": met + [{"asked": 1, "rule": 3}, {"cost": None}, {**last, "straight": True, "kept": True}]}})
+        self.assertEqual(len(got), 2, got)
+        # A failed plan on the way does no harm where a later one found the drive.
+        self.assertEqual(part.joined_problems({**good, "missing": {**x, "plans": met + [{"asked": 1, "rule": 3}, {"cost": None}, {"asked": 1, "rule": 1}, last]}}), [])
+        # Another drive than the one meant, however well both passes come to it again.
+        other = part.joined_problems({**good, **{k: {**good[k], "distanceM": 901641.0} for k in ("whole", "missing", "again")}})
+        self.assertEqual(len(other), 1, other)
+        self.assertIn("some 1,000 km", other[0])
+        for key, value, says in (("left", 3, "3 pieces were left"), ("roadsTiles", 24, "24 tiles of the major roads, 8 were looked for"), ("hostFetches", 3, "3 tiles from the public map host"), ("hostFetches", None, "does not say")):
+            got = part.joined_problems({**good, key: value})
+            self.assertEqual(len(got), 1, got)
+            self.assertIn(says, got[0])
+
+    def test_the_major_roads_a_download_takes(self):
+        """Every z7 tile that the download may ask the server for is looked for first: the box's, and the margin the app takes with them."""
+        with open(os.path.join(part.HERE, "..", "shared", "src", "commonMain", "kotlin", "io", "github", "jasondorjeshort", "dystopo", "routing", "RoadsLayer.kt"), encoding="utf-8") as f:
+            self.assertEqual(part.ROADS_MARGIN, int(re.search(r"const val MARGIN = (\d+)", f.read()).group(1)))
+        x0, y0, x1, y1 = part.between_tiles()
+        self.assertEqual((x0, y0, x1, y1), (20, 44, 23, 45))
+        kept = part.ROADS_MARGIN
+        try:
+            part.ROADS_MARGIN = 1
+            self.assertEqual(part.between_tiles(), (19, 43, 24, 46))
+            self.assertIn("1 of 24 tiles at z7", part.between_problems(self.AT, FakeServer({(7, 19, 43)}))[0])
+        finally:
+            part.ROADS_MARGIN = kept
+
+    def test_without_its_ground_the_step_is_skipped(self):
+        kept, steps = part.joined_ground, dict(part.STEPS)
+        try:
+            part.joined_ground = lambda ctx: "no second circle"
+            rep = part.run(FakeCtx(), ["joined"])
+            self.assertEqual(rep["steps"], [{"step": "joined", "skipped": "no second circle", "error": None, "ok": True, "seconds": 0}])
+        finally:
+            part.joined_ground = kept
+            part.STEPS.update(steps)
+
+
 class PiecesOnUse(unittest.TestCase):  # T578b
     def test_plans_problems(self):  # T578c
         bike = [{"cost": 200.0}, {"asked": 2, "last": False}, {"cost": 145.0}, {"asked": 8, "last": False}, {"cost": 145.0}]
