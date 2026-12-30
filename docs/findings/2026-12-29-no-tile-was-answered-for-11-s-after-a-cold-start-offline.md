@@ -51,7 +51,7 @@ camera had left that view after 1.6 s: a contour tile once begun is finished. Th
 MapLibre before a thread took them. When the first were done, others took 16 to 281 ms. So the generation pool was full, not stopped. The two slow starts of the mended app look the same.
 
 **The slow map tiles** are the same three of z14 in every slow start: 7.6, 8.3 and 9.4 s with the old client, 5.4 to 9.9 s in the mended app, while a fourth beside them took 15 ms and elevation tiles
-under 0.2 s. They waited 0.1 s at most for a thread. A cliff line runs through that view, so it is probably the turning of cliff lines by the elevation. Not proven: no stack caught it.
+under 0.2 s (both old client). There they waited 0.1 s at most for a thread. A cliff line runs through that view, so it is probably the turning of cliff lines by the elevation. Not proven: no stack caught it.
 
 **What the work is, as far as seen.** The stacks are of two of the quick starts. In three of the four dumps with contours at work, each running generation thread was decoding an elevation PNG in our own
 Kotlin decoder (`Inflate`, `PngDecoder`); in the fourth all three were blending elevation (`DepthBlend.weights`). Once a generation and a tile thread waited for the lock of one open block
