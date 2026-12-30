@@ -4145,9 +4145,10 @@ def step_unfinished(ctx):
     over ground that it still brings is planned again at its end, once for each build the answer waited for, and stays on the card. The area's own routes are built once, when it is finished."""
     ctx.clear()
     find, r = Search(ctx), {"work": {}, "builds": {}}
+    began = ctx.dev.shell("date +%s", timeout=30)[1].strip()
 
-    def log():
-        code, out = ctx.dev.adb("logcat", "-d", "-s", "DystopoRouting:I", "DystopoLoop:I", timeout=60)
+    def log():  # T620: from this step's start on: a step before it may have built the routes of a circle of the same name
+        code, out = ctx.dev.adb("logcat", "-d", "-T", f"{began}.000", "-s", "DystopoRouting:I", "DystopoLoop:I", timeout=60)
         if code:
             raise RuntimeError(f"reading the log: exit {code} {out.strip()[-200:]}")
         return out
@@ -5857,6 +5858,7 @@ WHOLE_BEHIND = {"dystopo-whole-blocks", "dystopo-search", "dystopo-area-routing"
 WHOLE_MADE = (376 + 20, 767 + 12)  # a z11 square far inside the made-up area (`ManyBlocks`), whole
 WHOLE_DELAY_S = 0.6  # before each tile's answer, so that circle E is on its way for a minute and more
 WHOLE_LANDING = 4  # rounds of asks while tiles land
+WHOLE_ROUNDS = 12  # and as many at most, as a round can be over before the next tile is counted
 WHOLE_MORE = 4  # map blocks of the made-up area that land at once before the slow download; one more does while it runs
 WHOLE_LOOKS = 100  # at most, for those: it has some 1,600
 WHOLE_BOX_S = 40  # for the search box to know what it has
@@ -5994,7 +5996,7 @@ def step_whole_blocks(ctx):
                 break
             time.sleep(0.1)
         r["box"][name] = said
-        r["looking"].setdefault(name, "the look ended too soon to be caught")
+        r["looking"].setdefault(name, "the look ended too soon to be caught" if said else "the box said nothing")
         r["png"][name] = ctx.window(f"whole-blocks-box-{name}")
         ctx.ask("/search/ui?focus=0", "POST")
 
@@ -6040,12 +6042,14 @@ def step_whole_blocks(ctx):
                 j = ctx.ask("/areas/download")
                 return (j.get("done") or 0) if j.get("id") == area and j.get("state") not in ENDED else None
             at = ctx.until("circle E at work", lambda: (lambda n: n if n and n > 5 else None)(done()), 120, 0.2)
-            for _ in range(WHOLE_LANDING):
+            r["progress"] = [at]
+            while r["landed"] < WHOLE_LANDING and len(r["progress"]) <= WHOLE_ROUNDS and at is not None:
                 for ask in (in_w, place, in_large, query):
                     ask("landing")
                 now = done()
                 r["landed"] += now is not None and now > at
-                at = now if now is not None else at
+                at = now
+                r["progress"].append(now)
             r["whole"]["landing"] = whole()
             inside("landing", 1)  # after the asks: it looks at every block of the area, which they would find done
             if r["inside"]:
