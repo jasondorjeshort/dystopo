@@ -1740,6 +1740,54 @@ class ListOpens(unittest.TestCase):
         self.assertEqual(len(problems("Waiting", "Saved")), 1, "it never said that it downloads")
 
 
+class WholeBlocks(unittest.TestCase):
+    """T620."""
+    ASKS = ("route", "place", "route in the large area", "query in the large area")
+
+    def good(self, **k):
+        counted = {"counted": {"a1": {"whole": 1300, "tookMs": 900}}}
+        return {"made": {"id": "a1", "blocks": 24000}, "landed": part.WHOLE_LANDING, "box": {"W": [[0.4, "vector"]], "large": [[0.3, "looking"], [1.2, "vector"]]}, "tells": True,
+                "inside": [{"when": "rest", "squares": 4, "whole": [1300, 1304], "looks": [1700, 1705]}, {"when": "landing", "squares": 1, "whole": [1304, 1305], "looks": [1705, 3400]}],
+                "whole": {"start": counted, "landing": counted},
+                "asks": [{"when": w, "what": a, "ms": 1500, "waitMs": 60.0, "got": "something"} for w in ("start", "landing") for a in self.ASKS], **k}
+
+    def test_what_the_step_finds_wrong(self):
+        self.assertEqual(part.whole_problems(self.good()), [])
+        first = lambda **k: self.good(asks=[{**self.good()["asks"][0], **k}] + self.good()["asks"][1:])
+        self.assertEqual(part.whole_problems(first(waitMs=None)), [], "an app that does not tell its wait, and is quick")
+        self.assertEqual(part.whole_problems(self.good(tells=False, inside=[], whole={})), [], "an app from before T620")
+        box = self.good()["box"]
+        rest = lambda **k: self.good(inside=[{**self.good()["inside"][0], **k}])
+        for r, says in ((first(waitMs=1000), "start: the route waited 1000 ms"), (first(waitMs=None, ms=74000), "start: the route took 74000 ms"), (first(got=None), "start: the route found nothing"),
+                        (self.good(made={"id": "a1", "blocks": 19999}), "holds 19999 blocks"), (self.good(asks=self.good()["asks"][:-1]), "landing: not asked: query in the large area"),
+                        (self.good(landed=1), "between 1 of the asks"), (self.good(box={**box, "W": [[0.2, "tiles-only"], [0.9, "vector"]]}), "area W said ['tiles-only'"), (self.good(box={**box, "large": [[0.2, "no-map"], [0.9, "vector"]]}), "area large said ['no-map'"),
+                        (self.good(box={"W": box["W"]}), "area large said []"), (self.good(box={**box, "large": [[0.2, "looking"]]}), "area large said ['looking']"),
+                        (self.good(inside=[]), "no tile landed inside"), (rest(whole=[1300, 1300]), "its whole ones went [1300, 1300]"), (rest(looks=[1700, 3300]), "the looks went [1700, 3300]"),
+                        (rest(looks=[1700, 1700]), "the looks went [1700, 1700]"), (self.good(whole={"start": self.good()["whole"]["start"], "landing": {"counted": {}}}), "landing: the count")):
+            got = part.whole_problems(r)
+            self.assertEqual(len(got), 1, (says, got))
+            self.assertIn(says, got[0])
+
+    def test_a_route_that_denies_the_map_is_no_answer(self):
+        for line, reason in (("Routes need an offline map or a downloaded area here", "no-map"), ("Routes need an offline map or a downloaded area here; this view has map tiles only", "tiles-only")):
+            for j in ({"error": "empty_graph", "message": line}, {"error": "empty_graph", "message": "x", "reason": reason}):
+                self.assertIsNone(part.route_answer(j), j)
+        self.assertIsNone(part.route_answer({"error": "No map here"}))
+        self.assertIsNone(part.route_answer({}))
+        self.assertEqual(part.route_answer({"error": "empty_graph", "message": "No path near the start", "reason": "vector"}), "No path near the start")
+        self.assertEqual(part.route_answer({"route": {"distanceM": 5}}), "a route")
+
+    def test_the_wait_is_of_the_threads_that_somebody_waits_for(self):
+        read = lambda **ms: {"looks": 1, "waits": {k.replace("_", "-"): {"times": 1, "ms": v, "longestMs": v} for k, v in ms.items()}}
+        self.assertEqual(part.waited(read(dystopo_route_plan=5.0, dystopo_search=10.0), read(dystopo_route_plan=9.5, dystopo_http_debug=2.0, dystopo_search=70000.0, dystopo_whole_blocks=8.0)), 6.5)
+        self.assertEqual(part.waited(read(), read()), 0)
+        self.assertIsNone(part.waited(None, None))
+
+    def test_a_point_of_the_made_up_area(self):
+        lat, lon = part.tile_point(376, 767)
+        self.assertTrue(40 < lat < 42 and -115 < lon < -113, "the Bonneville Salt Flats")
+
+
 class ImportArea(unittest.TestCase):
     """T585: the made map files, and what step import-area finds wrong."""
     STANDS = {"area": "a1", "copies": 0, "gone": [True, True], "tiles": 101, "trunks": 2, "names": ["t585"], "line": None}
