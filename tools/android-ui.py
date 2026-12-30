@@ -4209,6 +4209,7 @@ def names_back(dev, names):
         names.back()
 
 
+HEADS_UP = "heads_up_notifications_enabled"
 UPGRADE_GROUPS = ["data", "area", "packs"]  # T587: --groups runs some of them, for a short repeat
 OFFLINE_MOVING = {"Downloading", "Waiting", "Paused", "Updating", "Building", "Saved", "Update queued"}
 SWITCH_WORDS = {"Use on this phone", "Help: Use on this phone"}
@@ -4347,6 +4348,9 @@ def part_upgrade(args):
                 **({} if ok else {"error": f"Offline maps lost lines at the upgrade: {lost[:5]}"})}
     # end T444c
 
+    # T587b: with the name lookup off Android says that the private DNS cannot be reached, over the app's top row, where a tap then opens the system's settings.
+    was = (dev.shell("settings", "get", "global", HEADS_UP, check_ok=False) or "").strip()
+    dev.shell("settings", "put", "global", HEADS_UP, "0", check_ok=False)
     try:
         only = [g for g in (getattr(args, "groups", "") or "").split(",") if g] or UPGRADE_GROUPS
         if "data" in only:
@@ -4359,6 +4363,7 @@ def part_upgrade(args):
             run.group(upgraded_packs(dev, args, new_apk, names), {"packs-previous"})  # T587
     finally:
         names_back(dev, names)
+        dev.shell("settings", *(("put", "global", HEADS_UP, was) if was in ("0", "1") else ("delete", "global", HEADS_UP)), check_ok=False)
     return run.report(**({} if set(only) == set(UPGRADE_GROUPS) else {"groupsOnly": only}), previous=os.path.basename(args.prev_apk), apk=os.path.basename(new_apk))
 
 

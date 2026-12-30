@@ -2298,7 +2298,7 @@ try:
         for _public, _want in ((True, []), (False, ["off", "previous", "uninstall", "back"])):
             _did.clear()
             _rep = ui.part_upgrade(_args)
-            assert _did == _want and _rep["steps"][0]["ok"] is False, (_public, _did)
+            assert _did == ["get", "put", *_want, "delete"] and _rep["steps"][0]["ok"] is False, (_public, _did)  # T587b: the heads-up notices, off and put back
             assert ("the older app was not started" in _rep["steps"][0]["error"]) == _public, _rep["steps"][0]
         ui.upgraded_area, _public = _real["upgraded_area"], True
         ui.install = lambda d, apk, **k: _did.append("previous")
