@@ -6,6 +6,7 @@ import android.util.Log
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.Foreground
 import io.github.jasondorjeshort.dystopo.app.areas.Areas
+import io.github.jasondorjeshort.dystopo.app.packs.FileAreas
 import io.github.jasondorjeshort.dystopo.app.online.HeapGuard
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
 import io.github.jasondorjeshort.dystopo.app.online.OnlineTiles
@@ -574,7 +575,8 @@ object PlaceSearch {
         }
         if (none && all.any { it.status != "ready" }) return null
         val areas = areaRecords().map(::refOf)
-        val hits = found.hits.map { h -> if (h.pack.startsWith(SHARD)) PackHit(nameAt(h, areas, holdings, look), h.hit) else h }
+        val records = runCatching { Areas.all() }.getOrDefault(emptyList())
+        val hits = found.hits.map { h -> PackHit(shownName(if (h.pack.startsWith(SHARD)) nameAt(h, areas, holdings, look) else h.pack, records), h.hit) }
         return MultiPackSearch.Found(hits, found.cutShort)
     }
 
@@ -602,6 +604,10 @@ object PlaceSearch {
     /** Whether shard [k] has places of a map or area in use: those planned over its ground, or before the first look those whose box touches it. */
     private fun answers(k: ShardKey, look: PickedPlaces.Look?, holdings: List<Holdings.Holding>): Boolean =
         if (look != null) look.plan.keys.any { it.meets(k) } else k.overview || boxOf(k).let { b -> holdings.any { h -> h.vector?.bounds?.let { meets(it, b) } ?: true } }
+
+    /** T587b: the name the user knows the map [name] by: a file's area is mounted under a name no map can have ([FileAreas.isMount]), its record on the list has its own. Pure. */
+    fun shownName(name: String, records: List<Areas.Record>): String =
+        if (!FileAreas.isMount(name)) name else records.filter { it.pack == name && it.opaque == null }.maxByOrNull { it.createdAt }?.name ?: name
 
     /** What the map or area is called that a shard's hit is shown to be from: the smallest area there, else a map there, else one the shard is over. */
     private fun nameAt(h: PackHit, areas: List<AreaRef>, holdings: List<Holdings.Holding>, look: PickedPlaces.Look?): String {
@@ -643,7 +649,8 @@ object PlaceSearch {
 
     /** The states without starting anything, from memory alone. */
     fun peek(app: DystopoApp = DystopoApp.instance): List<State> {
-        val maps = app.tiles.packs.regions.filter { it.osm != null }.map { r -> stateOf("map:${r.name}", r.name, null, r.osmCoverage?.bounds) }
+        val records = runCatching { Areas.all() }.getOrDefault(emptyList())
+        val maps = app.tiles.packs.regions.filter { it.osm != null }.map { r -> stateOf("map:${r.name}", shownName(r.name, records), null, r.osmCoverage?.bounds) }
         val last = if (Holdings.From.CACHE in members()) listOf(viewedState()) else emptyList()
         return (maps + areaRecords().map { stateOf(refOf(it)) } + last).also { states = it }
     }
