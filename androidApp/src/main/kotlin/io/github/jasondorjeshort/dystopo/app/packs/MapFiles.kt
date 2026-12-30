@@ -117,6 +117,12 @@ internal object MapFiles : FileAreas.Host {
     /** Something may go on: a file came, or an area that takes a file's place ended. */
     fun wake() = worker.execute { run { files.work() } }
 
+    /** T590: the area [by], which took a file's place, was removed by the user. */
+    fun givesBack(by: String) = worker.execute {
+        run { files.giveBack(by) }
+        run { files.work() }
+    }
+
     private fun run(what: () -> Unit) {
         runCatching(what).onFailure(::brokeOff)
     }

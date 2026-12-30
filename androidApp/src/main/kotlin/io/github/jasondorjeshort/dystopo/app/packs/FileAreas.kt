@@ -407,6 +407,17 @@ class FileAreas(
         }
     }
 
+    /**
+     * T590: the user removed area [by] in this process: the file's map whose place it had is back at once, also at a start that lost the area list ([Host.listWhole]).
+     * [work] does nothing then, and the map was on no list until the next start. Deletes nothing.
+     */
+    fun giveBack(by: String) {
+        for (id in all().filter { it.updating == by }.map { it.id }) locked(id) {
+            val a = get(id)?.takeIf { !it.removed && it.updating == by } ?: return@locked
+            if (host.areas()?.contains(by) == false) replaced(a)
+        }
+    }
+
     /** T590: the packs' files whose unpacking waited ([Host.isHeld]), and those that lacked the room. */
     fun goOn() {
         for (a in all()) if (a.pack != null && a.archives.any { it.first == null && !it.gone && (it.stays == null || it.stays == Stays.SPACE) }) work(a.id)
