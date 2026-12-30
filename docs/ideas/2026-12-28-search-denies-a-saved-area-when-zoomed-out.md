@@ -13,3 +13,15 @@ The area's names should be found from there.
 
 Not known: whether the view's width or the open editor causes it, or the area's count, which was still under way ("Counting the map
 tiles"). Nothing was typed in the recording, so it does not show whether a search would have found a place all the same.
+
+## What the code says (T620, by reading alone; no device has shown it)
+
+- The width of the view and the open editor play no part: the box asks for the area at the view's centre (`PlaceSearch.areaAt`).
+- A finished area is never denied there. An area that is **not finished** was: until every block of it had been looked at after a start,
+  the UI's thread was told that it has no whole block, so the box fell back to `SEARCH_TILES_ONLY`. T618 measured such a look at 74 s for
+  28,000 blocks on an emulator. That fits the recording, if the area's download was not finished.
+- Since T620 the box says "Checking the downloaded area here..." until the one block under the centre has been looked at.
+
+Two other cases would still say it, and rightly by today's rule: the centre lies outside the area, or in a block that is not whole yet.
+Open: whether the area in the recording was finished. If it was, the cause is another. The step `whole-blocks` of `tools/areas-part.py`
+reads what the box says after a start; delete this file once it has passed on a device and the owner no longer sees the line.

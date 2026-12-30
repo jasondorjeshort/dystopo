@@ -559,4 +559,15 @@ class AreaRemovalTest {
         phone.store.reload()
         assertEquals(staged.bytes, phone.store.totals.staged)
     }
+
+    /** T586: a tile seen from another phone in use is no part of an area whose tiles are all in blocks. */
+    @Test
+    fun whatWasSeenFromAnotherPhoneIsNotInTheSizeOfAnAreaInBlocks() {
+        val item = byPrefix(a).values.first()
+        val under = mapOf("srv_80/dem" to item, "srv_80/dem@v2" to item, "10.0.2.16_8841/dem" to item)
+        val phones = setOf("10.0.2.16_8841")
+        assertEquals(setOf("srv_80/dem", "srv_80/dem@v2"), countedPrefixes(under, phones, blocksOnly = true).keys)
+        assertEquals(under, countedPrefixes(under, phones, blocksOnly = false), "an older area may have come through one")
+        assertEquals(under, countedPrefixes(under, emptySet(), blocksOnly = true))
+    }
 }

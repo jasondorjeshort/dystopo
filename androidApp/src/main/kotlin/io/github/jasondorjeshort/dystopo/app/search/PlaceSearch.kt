@@ -168,7 +168,8 @@ object PlaceSearch {
     /** Whether something is loaded or built now. */
     val busy: Boolean get() = states.any { it.busy }
 
-    private fun areaKeys(): List<String> = areaRecords().map(AreaTiles::searchKey)
+    /** T620: without an area nobody has counted yet: it comes in once it has a block whole, as before. */
+    private fun areaKeys(): List<String> = areaRecords { AreaTiles.counted(uncounted = false) }.map(AreaTiles::searchKey)
 
     /**
      * Has the shards and the map viewed earlier's index brought up to date in the background when that is due; cheap when it is not,
@@ -200,7 +201,7 @@ object PlaceSearch {
     /** What the phone holds now, as search reads it. */
     private fun picked(app: DystopoApp): PickedPlaces {
         val t = app.tiles
-        val kept = areaRecords().associate { "area:${it.id}" to it.heldArea.maxZoom } // less than its own while a raise of its detail is not finished
+        val kept = areaRecords(AreaTiles::areas).associate { "area:${it.id}" to it.heldArea.maxZoom } // less than its own while a raise of its detail is not finished
         val held = OnlineService.get(app).heldReader
         return PickedPlaces(t.held, { AreaTiles.whole.without(t.picks.block(it)) }, t.picks.holdings.filter { it.kind != Holdings.Kind.AREA || it.id in kept }, { h -> h.vector!!.maxZoom.let { minOf(it, kept[h.id] ?: it) } }, sizes) { h ->
             if (h.ofMap) t.packs.sizeOf(h.copy, h.z, h.x, h.y) else held.size(h.copy, h.z, h.x, h.y, AreaTiles.EXT)
@@ -217,7 +218,7 @@ object PlaceSearch {
         runs.incrementAndGet()
         try {
             olds = findOlds(app)
-            val asked = areaRecords().associate { r ->
+            val asked = areaRecords(AreaTiles::areas).associate { r ->
                 val tiles = AreaTiles.vectorItem(r)?.tiles.orEmpty()
                 "area:${r.id}" to if (tiles.isEmpty()) emptyMap() else SearchIndexBuilder.zoomsFor(tiles.keys.min(), tiles.keys.max()).mapNotNull { z -> tiles[z]?.let { z to it } }.toMap()
             }
@@ -473,7 +474,7 @@ object PlaceSearch {
                 v.status = "loading"
                 readViewed(v)?.let { cache.put(viewedName(v), it) }
             }
-            val found = CacheTiles.scan(app, areaRecords())
+            val found = CacheTiles.scan(app, areaRecords(AreaTiles::areas))
             v.found = found
             v.checks++
             v.checkedAt = SystemClock.elapsedRealtime()
@@ -785,9 +786,10 @@ object PlaceSearch {
 
     /**
      * T377: the area records kept as tiles, or none when the records cannot be read (before the app is up). T405: smallest
-     * first ([smallestFirst]), so a small area inside a large one is the one [areaAt] names.
+     * first ([smallestFirst]), so a small area inside a large one is the one [areaAt] names. T620: nobody waits here for a large area to be counted;
+     * only the worker does ([AreaTiles.areas]), before it reads the tiles.
      */
-    private fun areaRecords(): List<Areas.Record> = runCatching { smallestFirst(AreaTiles.areas()) { it.area.bounds } }.getOrDefault(emptyList())
+    private fun areaRecords(of: () -> List<Areas.Record> = { AreaTiles.counted() }): List<Areas.Record> = runCatching { smallestFirst(of()) { it.area.bounds } }.getOrDefault(emptyList())
 
     /** T405: [items] by the size of their box ([bounds]), smallest first (stable). Pure. */
     fun <T> smallestFirst(items: List<T>, bounds: (T) -> PackBounds): List<T> =
@@ -896,7 +898,15 @@ object PlaceSearch {
 
     /** T377: the state of the smallest area kept as tiles that covers [lat], [lon], or null. */
     @Suppress("UNUSED_PARAMETER")
-    fun areaAt(app: DystopoApp, lat: Double, lon: Double): State? = areaRecords().map(::refOf).firstOrNull { it.covers(lat, lon) && AreaTiles.holds(it.record, io.github.jasondorjeshort.dystopo.app.routing.RouteBlocks.at(lat, lon)) }?.let(::stateOf)
+    fun areaAt(app: DystopoApp, lat: Double, lon: Double): State? = areaOver(lat, lon).first
+
+    /** T620: [areaAt], and whether an area over the place is still being looked at there (on the UI's thread only, [AreaTiles.holds]): then no area says nothing yet. */
+    private fun areaOver(lat: Double, lon: Double): Pair<State?, Boolean> {
+        var looking = false
+        val here = io.github.jasondorjeshort.dystopo.app.routing.RouteBlocks.at(lat, lon)
+        val found = areaRecords(AreaTiles::tiled).map(::refOf).firstOrNull { a -> a.covers(lat, lon) && AreaTiles.holds(a.record, here).also { if (it == null) looking = true } == true }
+        return found?.let(::stateOf) to looking
+    }
 
     /** T255: [coverage] at the camera's centre on the UI thread, with the chip's last source; null while the map is not up. */
     fun coverageOnMain(app: DystopoApp = DystopoApp.instance): MapCoverage? {
@@ -907,8 +917,8 @@ object PlaceSearch {
     /** T377: [searchCoverage] at the camera's centre on the UI thread, and the area there; null while the map is not up. */
     fun searchCoverageOnMain(app: DystopoApp = DystopoApp.instance): Pair<MapCoverage, State?>? {
         val v = OnlineView.currentOnMain(app) ?: return null
-        val area = areaAt(app, v.lat, v.lon)
-        return MapCoverage.forSearch(coverage(app, v.lat, v.lon, v.zoom, v.source), area != null) to area
+        val (area, looking) = areaOver(v.lat, v.lon)
+        return MapCoverage.forSearch(coverage(app, v.lat, v.lon, v.zoom, v.source), area != null, looking) to area
     }
 
     const val TAG = "DystopoSearch"
@@ -928,7 +938,9 @@ enum class MapCoverage(val code: String) {
     /** Only map tiles draw there: nothing to search or to route on. */
     TILES_ONLY("tiles-only"),
     /** Nothing on the phone draws there. */
-    NO_MAP("no-map");
+    NO_MAP("no-map"),
+    /** T620, for the search box alone: a downloaded area covers the place and whether it has all of it here is not known yet. */
+    LOOKING("looking");
 
     companion object {
         /** Pure, tested: a vector archive's cover wins; else the view's source ([OnlineTiles.viewSource]) says whether tiles draw there. */
@@ -967,9 +979,10 @@ enum class MapCoverage(val code: String) {
 
         /**
          * T377, pure, tested: search's coverage from the route's [c]: where an area kept as tiles covers the place ([areaCovers])
-         * search reads its index, so it is [VECTOR] for search; the route keeps [c] ([ofRoute] of the route's two ends).
+         * search reads its index, so it is [VECTOR] for search; the route keeps [c] ([ofRoute] of the route's two ends). T620: [LOOKING] while
+         * that is still being looked at.
          */
-        fun forSearch(c: MapCoverage, areaCovers: Boolean): MapCoverage = if (areaCovers) VECTOR else c
+        fun forSearch(c: MapCoverage, areaCovers: Boolean, looking: Boolean = false): MapCoverage = if (areaCovers) VECTOR else if (looking && c != VECTOR) LOOKING else c
 
         /**
          * T432, pure, tested: the route's coverage at one end from [c] ([coverage]): where an area kept as tiles covers it
@@ -983,6 +996,7 @@ enum class MapCoverage(val code: String) {
             VECTOR -> if (hits > 0) null else SEARCH_NO_MATCH
             TILES_ONLY -> SEARCH_TILES_ONLY
             NO_MAP -> SEARCH_NO_MAP
+            LOOKING -> SEARCH_LOOKING
         }
     }
 }

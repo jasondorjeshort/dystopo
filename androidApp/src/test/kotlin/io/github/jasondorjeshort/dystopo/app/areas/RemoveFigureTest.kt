@@ -605,8 +605,15 @@ class UnusedMapsTest {
     fun whatIsNoDownloadIsNeverCounted() {
         val k = BlockKey(BlockLayer.MAP, 11, 340, 720)
         ph.save(k, 14, BlockOrigin.FILE, "file")
-        ph.save(BlockKey(BlockLayer.MAP, 11, 341, 720), 14, BlockOrigin.PEER)
         assertNull(unused())
+    }
+
+    /** T586: what another phone sent goes with the area it came for, as a download does. */
+    @Test
+    fun whatAnotherPhoneSentIsCountedOnceNoAreaUsesIt() {
+        val k = BlockKey(BlockLayer.MAP, 11, 341, 720)
+        ph.save(k, 14, BlockOrigin.PEER)
+        assertEquals(listOf(k), unused()!!.blocks.walk().map { it.first }.toList())
     }
 
     @Test

@@ -298,6 +298,9 @@ internal fun areaFewerZoomsLine(name: String): String = "Larger places only in $
 /** T580 (ADR 0031: listed for the owner): the box's line when the time was up before every index that may hold the name was read. */
 internal const val SEARCH_CUT_SHORT = "More places may match farther away"
 
+/** T620 (ADR 0031: listed for the owner): the box's line, for a moment, while the downloaded area in view is looked at ([MapCoverage.LOOKING]). */
+const val SEARCH_LOOKING = "Checking the downloaded area here..."
+
 /** The box's line where nothing on the phone covers the view ([MapCoverage.NO_MAP]). */
 const val SEARCH_NO_MAP = "No map data here to search"
 

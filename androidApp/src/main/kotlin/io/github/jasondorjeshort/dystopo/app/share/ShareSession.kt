@@ -78,7 +78,6 @@ class ShareSession private constructor(private val app: DystopoApp) {
             startedAt = System.currentTimeMillis()
             nsd.register(deviceName, s.localPort, mapOf("id" to store.deviceId.take(8), "maps" to "1"))
             nsd.startDiscovery()
-            serve.warm() // T78: the catalog's archive hashes, so a peer's first catalog request is quick
             Log.i(TAG, "share listener on port ${s.localPort}")
         }
         return status()

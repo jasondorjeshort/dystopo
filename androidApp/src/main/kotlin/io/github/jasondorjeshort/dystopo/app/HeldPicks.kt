@@ -6,6 +6,7 @@ import io.github.jasondorjeshort.dystopo.areas.BlockLayer
 import io.github.jasondorjeshort.dystopo.areas.CellKey
 import io.github.jasondorjeshort.dystopo.packs.HeldBlock
 import io.github.jasondorjeshort.dystopo.packs.Holdings
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -23,6 +24,9 @@ import java.util.concurrent.atomic.AtomicLong
  * kept in memory under (block, number); a download elsewhere does not turn it over. Outside both: browsed tiles, which are in no
  * block. A block asked for after [KEEP] others gets a new number though nothing changed, and numbers start again with the app, so
  * what is kept for long is kept under [HeldBlock.id].
+ *
+ * T620: [groundOf] is a third number, of one z11 square: what lies on it may be another only when that number is, also for blocks forgotten
+ * since. Who kept an answer over many squares asks again only where it moved.
  *
  * While the tile cache's index loads ([loading]) every key of every area is told in turn: [generation] then moves, and a pick is
  * worked out again, at most once in [LOAD_MS] (what the index lacks a pick looks for on the disk, so it is right before).
@@ -55,6 +59,13 @@ class HeldPicks(
     }
 
     private val changes = AtomicLong()
+
+    /** T620, for [groundOf]: the changes on each tile's ground, at z11 or its own zoom if that is less; and those that may be anywhere. */
+    private val grounds = ConcurrentHashMap<Triple<Int, Int, Int>, AtomicLong>()
+    private val everywhere = AtomicLong()
+
+    /** A tile went while the index loads: a pick may still name it until [generation] moves for that. */
+    @Volatile private var wentLoading = false
     private val numbers = AtomicLong()
 
     /** Keys the index's load told of since [changes] last moved for them, at [movedAt]. */
@@ -67,6 +78,7 @@ class HeldPicks(
             if (pending && (!loading() || now - movedAt !in 0 until LOAD_MS)) {
                 pending = false
                 movedAt = now
+                if (wentLoading) { wentLoading = false; everywhere.incrementAndGet() }
                 changes.incrementAndGet()
             }
         }
@@ -82,7 +94,7 @@ class HeldPicks(
         val a = areas()
         now.let { if (it.maps === m && it.areas === a) return it }
         return synchronized(this) {
-            now.takeIf { it.maps === m && it.areas === a } ?: Now(m, a, m + a).also { changes.incrementAndGet(); now = it }
+            now.takeIf { it.maps === m && it.areas === a } ?: Now(m, a, m + a).also { now = it; everywhere.incrementAndGet(); changes.incrementAndGet() }
         }
     }
 
@@ -114,6 +126,22 @@ class HeldPicks(
     /** The number of [key]'s answer now: another whenever the answer is another (see the class), never [generation]'s. */
     fun generationOf(key: BlockKey): Long = kept(key).generation
 
+    /**
+     * T620: another number whenever a map or elevation tile over z11 square [x]/[y] may have come or gone, or the maps and areas changed. Read it before
+     * the blocks: an answer from them holds while the number does. Any thread but the UI's.
+     */
+    fun groundOf(x: Int, y: Int): Long {
+        now()
+        generation // a load's changes counted by now
+        return everywhere.get() + (LEAST_ZOOM..SQUARE).sumOf { z -> grounds[Triple(z, x shr (SQUARE - z), y shr (SQUARE - z))]?.get() ?: 0L }
+    }
+
+    /** What may have changed [key], after its entry was touched and before [generation] moves. */
+    private fun moved(key: BlockKey) {
+        val up = maxOf(0, key.z - SQUARE)
+        if (key.z >= LEAST_ZOOM) grounds.getOrPut(Triple(key.z - up, key.x shr up, key.y shr up)) { AtomicLong() }.incrementAndGet()
+    }
+
     private val rewrittenCount = AtomicLong()
 
     /**
@@ -131,6 +159,8 @@ class HeldPicks(
         landed = key.takeIf { present }
         if (!present && !loading() && counts(key)) rewrittenCount.incrementAndGet()
         synchronized(entries) { entries[b] }?.touched?.incrementAndGet() // before [generation] moves, for whoever looks again because it did
+        moved(b)
+        if (!present && loading()) wentLoading = true
         if (loading()) pending = true else if (counts(key)) changes.incrementAndGet()
     }
 
@@ -142,6 +172,7 @@ class HeldPicks(
         if (!counts(key)) return
         if (!new) rewrittenCount.incrementAndGet()
         synchronized(entries) { entries[b] }?.let { it.stored.incrementAndGet(); it.touched.incrementAndGet() }
+        moved(b)
         changes.incrementAndGet()
     }
 
@@ -152,6 +183,7 @@ class HeldPicks(
     fun blockChanged(key: BlockKey, again: Boolean) {
         if (again) rewrittenCount.incrementAndGet()
         synchronized(entries) { entries[key] }?.let { if (again) it.stored.incrementAndGet(); it.touched.incrementAndGet() }
+        moved(key)
         changes.incrementAndGet()
     }
 
@@ -175,6 +207,7 @@ class HeldPicks(
         for (y in 0 until cell.side step step) for (x in 0 until cell.side step step) {
             val b = BlockKey.of(layer, cell.z, (cell.cx shl cell.shift) + x, (cell.cy shl cell.shift) + y) ?: continue
             synchronized(entries) { entries[b] }?.touched?.incrementAndGet()
+            moved(b)
         }
         changes.incrementAndGet()
     }
@@ -182,6 +215,7 @@ class HeldPicks(
     /** Works every pick out again: what the copies are judged by became known (the cells' records, read after the tiles' index). */
     fun reconsider() {
         synchronized(entries) { entries.values.forEach { it.touched.incrementAndGet() } }
+        everywhere.incrementAndGet()
         changes.incrementAndGet()
     }
 
@@ -195,5 +229,9 @@ class HeldPicks(
 
         /** Blocks kept: a screen draws some twenty of each layer. */
         const val KEEP = 2048
+
+        /** The zoom of [groundOf]'s squares, a map block's, and the shallowest tile that counts on one (`PickedTiles.LEAST_HEIGHT_ZOOM`). */
+        const val SQUARE = 11
+        const val LEAST_ZOOM = 10
     }
 }

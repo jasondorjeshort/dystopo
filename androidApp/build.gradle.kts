@@ -283,6 +283,7 @@ dependencies {
     implementation(libs.compose.foundation)
     implementation(libs.activity.compose)
     implementation(libs.maplibre.android)
+    implementation(libs.okhttp) // T586: MapHttp.kt; what MapLibre brings, no new dependency
     implementation(libs.sqldelight.android.driver)
     // T156 (ADR 0046): interrupted area downloads resume through a WorkManager chain (areas/DownloadWorker.kt).
     implementation(libs.work.runtime)

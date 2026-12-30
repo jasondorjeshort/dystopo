@@ -113,6 +113,12 @@ of the same server only, never with the record's own `version`, which is the rou
 version) is refreshed once and has it then. One made of tiles that lay on the phone already has the listed group only where its hash is the listed one, else the group of the block before it. An app that does not know it keeps it unread. So blocks of one route version may lie in several folders,
 one a group.
 
+What another phone sends (T586) is the file of one block with `origin` `peer` and `dataset` `phone`, a name for the way only: no key of the sender's
+source and no `owner` goes. The receiving phone writes the block anew under its own names: `<its source>/<route>` when the block comes from the source
+it has itself, at whatever version, so that the source renews it like its own; else `phone-<8 hex digits>/<route>`, one such name per sending phone.
+`origin` stays `peer`. **No reader depends on the name:** after its own copies' names an area asks for `+any/<route>` (`BothStores.any`), every saved
+copy of the block, whoever brought it. That name is only asked by; nothing is written under it.
+
 ## The trunk file
 
 One a dataset: every tile an unpacked archive holds outside the blocks (z0 to z10 and past z15 of a map, z0 to z12 and past z15

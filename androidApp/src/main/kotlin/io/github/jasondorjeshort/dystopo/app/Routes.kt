@@ -16,7 +16,7 @@ import java.io.File
  *
  * Debug builds only ([BuildConfig.DEBUG_ENDPOINTS]), for agents through `adb forward`; T57: on the debug
  * server's random port (logcat line `debug server on port N token T`), or on 8686 with `debugFixedPort=1`:
- * - `GET /health`: JSON (server load and refusals, packs, map state: `map.idle` with
+ * - `GET /health[?repair=0]`: JSON (server load and refusals, packs, map state: `map.idle` with
  *   `map.notIdleBecause`, see [MapController.idleBlockers]; T123: `map.activity`, `started` or why not).
  * - `GET /screenshot`: PNG of the map (MapLibre snapshot). `?mode=window` captures the app's content
  *   area, map plus overlays (see [MapController.windowPng]); `?wait=<ms>` (default 15000) waits for the
@@ -92,6 +92,7 @@ class Routes(private val app: DystopoApp) {
         if (!BuildConfig.DEBUG_ENDPOINTS) return admitAndRoute(raw, debug)
         // T123: the request log (debug builds; `GET /stats/requests`). A handler that throws is logged as LocalServer answers it.
         val started = System.currentTimeMillis()
+        MapHttp.holdBack(raw.path) // T586
         val res = try {
             admitAndRoute(raw, debug)
         } catch (e: Exception) {
@@ -223,7 +224,7 @@ class Routes(private val app: DystopoApp) {
         OpenWithRoutes.handle(app, r)?.let { return it } // T505: GET /openwith, POST /openwith/hold
         io.github.jasondorjeshort.dystopo.app.blocks.BlockRoutes.handle(app, r)?.let { return it } // T570: GET /blocks, POST /blocks/fixture
         return when (r.method to r.path) {
-            "GET" to "/health", "GET" to "/" -> Response.json(health())
+            "GET" to "/health", "GET" to "/" -> Response.json(health(repair = r.query["repair"] != "0"))
             "GET" to "/stats" -> Response.json(stats())
             "GET" to "/why" -> WhyRoutes(app).handle(r) // T341
             "GET" to "/stats/requests" -> { // T123
@@ -309,7 +310,7 @@ class Routes(private val app: DystopoApp) {
         )
     }
 
-    private fun health(): Map<String, Any?> {
+    private fun health(repair: Boolean = true): Map<String, Any?> {
         val t = app.tiles
         val m = app.map
         return mapOf(
@@ -324,7 +325,7 @@ class Routes(private val app: DystopoApp) {
                 "styleError" to m.styleError, "styleLoads" to m.styleLoads.get(), "framesRendered" to m.framesRendered, // T138: styleLoads
                 "lastScreenshotIdle" to lastScreenshotIdle,
                 "activity" to (m.backgroundReason() ?: "started"), // T123: what the background guard reads
-            ) + m.idleJson(),
+            ) + m.idleJson(repair),
             "tileServices" to app.tileServicesJson(), // T144: open counts every service not yet closed (1 at rest)
             "watchdog" to MainWatchdog.summary(), // T144
 

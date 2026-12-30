@@ -387,8 +387,7 @@ without `.pmtiles`, `"single": true`, and its one file's role comes from the til
   so a rebuilt graph is not a new offline map and an offline map's hash is the same with or without one. Readers before T189
   (v0.1.14 and older) ignore the key and build the graph on the phone; a reader that knows it fetches the graph only
   when `format`, `version`, `tileZoom` and both fingerprints match what it holds, and builds otherwise (ADR 0033 §2:
-  derived data is rebuilt, never refused). The phone's peer catalog (T78) lists its own graph the same way when it
-  matches its archives. The catalog's `version` stays 1.
+  derived data is rebuilt, never refused). The catalog's `version` stays 1.
 
 `devtool serve` (both modes) answers `/catalog` and `/catalog/refresh` too (no token there).
 
@@ -496,8 +495,7 @@ again after a restart, each on its first ask. The folder may be deleted at any t
 "Tell us where you are going": a box, a route corridor or (T140, ADR 0041) a polygon with a zoom range, expanded to a **manifest** of
 everything the map needs there offline, with sizes. The phone downloads it item by item, verifies what it
 gets, and pins the result so its caches do not evict it (docs/PLANNING.md, Design goals, principle 4). The
-format is the one a phone will publish to other phones on a trip (T78), so it is versioned and documented
-field by field here. Code: `shared/.../areas/` (`AreaOfInterest`, `AreaManifest`, `TileCover`, `AreaPins`,
+format is versioned and documented field by field here. Code: `shared/.../areas/` (`AreaOfInterest`, `AreaManifest`, `TileCover`, `AreaPins`,
 `PolygonRings`, `AreaLimit`), the server side in `BuildRoutes.kt`; `devtool area-plan` plans one offline.
 
 ```
@@ -587,8 +585,8 @@ area's) and `details` (`full`, `medium`, `less`, T449 `roads` at z7 alone, each 
 - `name`: the area's name, else the offline map name (box) or the id.
 - `status`: `ready` (every item can be fetched now), `building` (HTTP 202: an offline map is being built; `build`
   is the `/build` job, ask again when it is done) or `failed` (`notes` says why).
-- `source`: who made the manifest when it is not the server answering (`phone`, `phone (public sources)`;
-  a phone publishing to another phone puts its address here). Null from the server.
+- `source`: who made the manifest when it is not the server answering (`phone`, `phone (public sources)`).
+  Null from the server.
 - `generatedAt`: ISO-8601 UTC.
 - `versions` (T95, optional): the source's content versions (`dem`, `osm`, as `GET /version` names them) the
   tiles were fetched at; a phone writes it when a download completes, and keeps a pinned area's tiles at these

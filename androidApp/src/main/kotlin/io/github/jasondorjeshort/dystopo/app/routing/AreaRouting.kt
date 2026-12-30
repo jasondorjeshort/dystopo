@@ -227,8 +227,15 @@ object AreaRouting {
     /** T578b: the graphs the areas read above z11 have open, for [RoutePlanner.standing]. */
     fun opened(): Map<String, GraphTileArchive> = states.mapNotNull { (id, s) -> s.archive?.let { id to it } }.toMap()
 
-    /** T578a: the blocks of every area read at z11 or deeper. */
-    fun blocks(): Set<Square> = AreaTiles.areas().flatMapTo(HashSet()) { blocksOf(it.id) }
+    /** T578a: the blocks of every area read at z11 or deeper. T620: asked one at a time, of an unfinished area without counting the others. */
+    fun blocks(): Ground = Ground(AreaTiles.tiled())
+
+    class Ground(areas: List<Areas.Record>) {
+        private val unfinished = areas.filter(AreaTiles::isUnfinished)
+        private val finished = areas.filter(AreaTiles::keptAsTiles).flatMapTo(HashSet()) { blocksOf(it) }
+
+        operator fun contains(s: Square): Boolean = s in finished || unfinished.any { AreaTiles.holds(it, s) == true }
+    }
 
     /** The area's tile item at its deepest zoom (capped at 14): the zoom and the tile ids its shape holds. */
     private fun deepest(r: Areas.Record): Pair<Int, List<Long>>? {
@@ -240,6 +247,9 @@ object AreaRouting {
         set.forEachRow { y, x0, x1 -> for (x in x0..x1) ids += TileIds.fromZxy(z, x, y) }
         return z to ids
     }
+
+    /** The zoom of [deepest]. T620: of an unfinished area without looking for its whole blocks. */
+    private fun deepestZoom(r: Areas.Record): Int? = AreaTiles.vectorItem(r, all = true)?.tiles?.keys?.maxOrNull()?.let { minOf(it, RoutingGraphBuilder.MAX_ZOOM) }
 
     private fun demKey(r: Areas.Record): String = "area-dem:" + AreaTiles.versionsKeyOf(r.versions, null)
 
@@ -641,17 +651,17 @@ object AreaRouting {
     }
 
     /**
-     * T473: the areas whose graph is owed now ([graphNeeded] over [AreaTiles.areas] and their files): with a state this process
+     * T473: the areas whose graph is owed now ([graphNeeded] over [AreaTiles.finished] and their files): with a state this process
      * already ended at the area's stamp (an error, a refusal the guard may lift later) left out, so no stage runs it twice; a
      * state still busy is owed (the stage adopts it).
      */
     fun owed(app: DystopoApp): List<Pair<Areas.Record, String>> {
-        val records = runCatching { AreaTiles.areas() }.getOrDefault(emptyList())
+        val records = runCatching { AreaTiles.finished() }.getOrDefault(emptyList()) // T573b: an unfinished one is never owed
         val files = records.associate { r -> r.id to GraphFiles(kept(app, r), readMark(app, r.id)) }
         val byId = records.associateBy { it.id }
         // T578a: and an area whose mark stands while blocks of it are brought up to date for another copy's tiles
         val needed = graphNeeded(records, files)
-        val changed = records.filter { r -> AreaTiles.keptAsTiles(r) && needed.none { it.id == r.id } && states[r.id]?.let { it.stamp == stampOf(r) && it.busy && it.rebuildReason != null } == true }.map { Owed(it.id, "changed") }
+        val changed = records.filter { r -> needed.none { it.id == r.id } && states[r.id]?.let { it.stamp == stampOf(r) && it.busy && it.rebuildReason != null } == true }.map { Owed(it.id, "changed") }
         return (needed + changed).mapNotNull { o ->
             val r = byId.getValue(o.id)
             val s = states[r.id]?.takeIf { it.stamp == stampOf(r) }
@@ -743,7 +753,7 @@ object AreaRouting {
     /** T473: `GET /route/status` `build`: the last build this process (`{area, name, done, of, state}`), the areas owed and marked. */
     fun buildJson(app: DystopoApp): Map<String, Any?> {
         val s = GraphBuilds.last
-        val records = runCatching { AreaTiles.areas() }.getOrDefault(emptyList())
+        val records = runCatching { AreaTiles.tiled() }.getOrDefault(emptyList())
         val marks = records.mapNotNull { r -> readMark(app, r.id)?.let { m -> linkedMapOf("area" to r.id, "name" to r.name, "mark" to m.word, "current" to (m.stamp == stampOf(r) || m.holds(r))) } } + RoutePlanner.marksJson(app) // T559: the packs' too
         val base: Map<String, Any?> = if (s != null) linkedMapOf("area" to s.buildId, "name" to s.buildName, "done" to s.done, "of" to s.total, "state" to buildWord(s))
         else marks.firstOrNull { it["current"] == true && it["mark"] != BuildMark.BUILT }?.let { linkedMapOf("area" to it["area"], "name" to it["name"], "done" to null, "of" to null, "state" to it["mark"]) }
@@ -838,13 +848,15 @@ object AreaRouting {
      * when an end's disc does not fit at [EndDiscs.MIN_M].
      */
     private fun discsFor(r: Areas.Record, ends: List<Pair<Double, Double>>): List<Disc> {
-        val (z, _) = deepest(r) ?: return emptyList()
-        val item = AreaTiles.vectorItem(r) ?: return emptyList()
+        val z = deepestZoom(r) ?: return emptyList()
+        val item = AreaTiles.vectorItem(r, all = true) ?: return emptyList()
+        val up = z - PartitionedGraphBuild.ZOOM
+        val whole = { x: Int, y: Int -> AreaTiles.keptAsTiles(r) || up >= 0 && AreaTiles.holds(r, Square(x shr up, y shr up)) == true } // T620: of the blocks the disc reaches
         val set = item.tiles[z] ?: return emptyList()
         val pre = AreaTiles.prefixes(r)
         val memo = HashMap<Long, EndDiscs.TileStats>()
         fun stats(id: Long): EndDiscs.TileStats = memo.getOrPut(id) { val t = TileIds.toZxy(id); EndDiscs.TileStats.of(AreaTiles.vectorTile(r, t.z, t.x, t.y, pre)) }
-        val held = { x: Int, y: Int -> set.contains(x, y) && AreaTiles.present(z, x, y, pre) }
+        val held = { x: Int, y: Int -> set.contains(x, y) && whole(x, y) && AreaTiles.present(z, x, y, pre) }
         val fits = { est: Long -> est <= limitNow() }
         val out = ArrayList<Disc>()
         val todo = ends.filter { (la, lo) -> keptAt(r.id, la, lo)?.also { if (it !in out) out += it } == null }
@@ -979,7 +991,7 @@ object AreaRouting {
             records[r.id] = r
             // T473: a route asks the build under the notification (its cancel mark goes): the build-only work watches it
             // T559: a re-plan the app makes itself ([asks] false) leaves a build the user cancelled alone
-            val pieces = blocksOf(r.id).isNotEmpty()
+            val pieces = !AreaTiles.keptAsTiles(r) || blocksOf(r.id).isNotEmpty() // an unfinished one is here by the end's own block, whole ([areaAt])
             val here = pieces && has(la, lo)
             if (!AreaTiles.keptAsTiles(r)) { // T573b: what the route lacks there it has asked for itself ([RouteAsk]); the rest waits for the area's end
                 if (here) out += End(la, lo, "area", r)
@@ -1085,6 +1097,7 @@ object AreaRouting {
      * (the densest partition over the heap) puts it on discs; a building or ready graph routes the whole area in full detail.
      */
     fun nearEndsOnly(r: Areas.Record): Boolean {
+        if (AreaTiles.isUnfinished(r)) return false // T620: it has a block whole at z11 or deeper, or none: see [nearEndsBySize]
         states[r.id]?.takeIf { it.stamp == stampOf(r) }?.let { s ->
             if (s.status == "refused") return true
             if (s.routable || s.busy) return false
@@ -1127,15 +1140,10 @@ object AreaRouting {
         "replan" to GraphBuilds.replanJson(), // T559 (2)
     )
 
-    /** The areas' boxes (minLon, minLat, maxLon, maxLat), for the server fallback: an end in an area never goes to the server. T573b: of an unfinished one what lies in each block it has whole. */
-    fun boxes(): List<DoubleArray> = runCatching {
-        AreaTiles.areas().flatMap { r ->
-            val b = r.area.bounds
-            if (AreaTiles.keptAsTiles(r)) return@flatMap listOf(doubleArrayOf(b.minLon, b.minLat, b.maxLon, b.maxLat))
-            AreaTiles.whole.of(r).squares.map { s -> io.github.jasondorjeshort.dystopo.packs.PackPrecedence.tileBounds(PartitionedGraphBuild.ZOOM, s.x, s.y) }.filter { it.minLon < b.maxLon && it.maxLon > b.minLon && it.minLat < b.maxLat && it.maxLat > b.minLat }
-                .map { t -> doubleArrayOf(maxOf(b.minLon, t.minLon), maxOf(b.minLat, t.minLat), minOf(b.maxLon, t.maxLon), minOf(b.maxLat, t.maxLat)) }
-        }
-    }.getOrDefault(emptyList())
+    /** Whether a point lies in an area's box, for the server fallback: an end in an area never goes to the server. T573b: of an unfinished one, in a block it has whole; T620: that block alone is looked at. */
+    fun covers(lat: Double, lon: Double): Boolean = runCatching {
+        AreaTiles.tiled().any { r -> r.area.bounds.let { b -> lon in b.minLon..b.maxLon && lat in b.minLat..b.maxLat } && AreaTiles.holds(r, RouteBlocks.at(lat, lon)) == true }
+    }.getOrDefault(false)
 
     /** Drops every area graph and disc (`POST /route/build?areas=1` rebuilds on the next use). */
     /** Drops every area graph and disc held in memory; with [app], deletes the area graphs' files too, so the next route
@@ -1416,7 +1424,7 @@ object AreaRouting {
             }
             "disc" -> {
                 val d = e.disc ?: return null
-                val z = deepest(r)?.first ?: return null
+                val z = deepestZoom(r) ?: return null
                 val ts = d.tiles.map { TileIds.toZxy(it) }
                 fun lon(x: Int) = x / Math.pow(2.0, z.toDouble()) * 360 - 180
                 fun lat(y: Int) = Math.toDegrees(Math.atan(Math.sinh(Math.PI * (1 - 2.0 * y / (1 shl z)))))

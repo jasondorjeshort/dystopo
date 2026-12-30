@@ -320,6 +320,14 @@ internal class LoopPartsTest {
         assertTrue(n.calls.all { "10.0.2.3" in it })
     }
 
+    /** T586: on a phone with no map source of its own the phone nearby is the first one asked: what it lacks is not on it, and may well exist. */
+    @Test
+    fun whatAPhoneNearbyLacksIsNeverSaidToBeNone() {
+        val n = Net("peer://10.0.2.3:8765") { HttpReply(404, ByteArray(0)) }
+        for (layer in BlockLayer.entries) assertFalse(assertIs<Fetch.Unavailable>(n.get(layer)).reached)
+        assertEquals(emptyList(), n.source.peers)
+    }
+
     // ---- What the notification reads ----
 
     private var stands: AreaStanding? = null

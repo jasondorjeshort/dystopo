@@ -4145,9 +4145,10 @@ def step_unfinished(ctx):
     over ground that it still brings is planned again at its end, once for each build the answer waited for, and stays on the card. The area's own routes are built once, when it is finished."""
     ctx.clear()
     find, r = Search(ctx), {"work": {}, "builds": {}}
+    began = ctx.dev.shell("date +%s", timeout=30)[1].strip()
 
-    def log():
-        code, out = ctx.dev.adb("logcat", "-d", "-s", "DystopoRouting:I", "DystopoLoop:I", timeout=60)
+    def log():  # T620: from this step's start on: a step before it may have built the routes of a circle of the same name
+        code, out = ctx.dev.adb("logcat", "-d", "-T", f"{began}.000", "-s", "DystopoRouting:I", "DystopoLoop:I", timeout=60)
         if code:
             raise RuntimeError(f"reading the log: exit {code} {out.strip()[-200:]}")
         return out
@@ -6025,6 +6026,222 @@ def step_list_opens(ctx):
 # end T618
 
 
+# T620
+WHOLE_BLOCKS = 27000  # asked of the fixture; the store then holds 85 of 100 of its area's blocks beside circles W and E
+WHOLE_LEAST = 20000
+WHOLE_WAIT_MS = 1000  # for one route or one query, in `WholeBlocks`
+WHOLE_BEHIND = {"dystopo-whole-blocks", "dystopo-search", "dystopo-area-routing"}  # threads nobody waits for: they count and build beside the asks
+WHOLE_MADE = (376 + 20, 767 + 12)  # a z11 square far inside the made-up area (`ManyBlocks`), whole
+WHOLE_DELAY_S = 0.6  # before each tile's answer, so that circle E is on its way for a minute and more
+WHOLE_LANDING = 4  # rounds of asks while tiles land
+WHOLE_ROUNDS = 12  # and as many at most, as a round can be over before the next tile is counted
+WHOLE_MORE = 4  # map blocks of the made-up area that land at once before the slow download; one more does while it runs
+WHOLE_LOOKS = 100  # at most, for those: it has some 1,600
+WHOLE_BOX_S = 40  # for the search box to know what it has
+WHOLE_DENIED = ("tiles-only", "no-map")  # `MapCoverage` of a place that the phone has no map of
+
+
+def tile_point(x, y, z=11):
+    """The latitude and longitude of tile coordinates, which may lie inside a tile."""
+    n = 1 << z
+    return math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * y / n)))), x / n * 360 - 180
+
+
+def waited(before, after):
+    """The ms that threads somebody waits for were in `WholeBlocks` between two reads of `picks.whole` of `GET /holdings`; None: an app from before T620, which does not say."""
+    if before is None or after is None:
+        return None
+    ms = lambda w: {k: v["ms"] for k, v in w["waits"].items() if k not in WHOLE_BEHIND}
+    was = ms(before)
+    return round(sum(v - was.get(k, 0) for k, v in ms(after).items()), 1)
+
+
+def route_answer(j):
+    """What a route answers over made-up tiles, which have no path; None where it says that there is no map or only its tiles (`routeSentence`): T620's fault itself."""
+    if j.get("route"):
+        return "a route"
+    said = j.get("message") or j.get("error")
+    return None if j.get("reason") in WHOLE_DENIED or re.search(r"need an offline map|no( offline)? map", said or "", re.I) else said
+
+
+def whole_problems(r):
+    """What was wrong with the routes and queries over a large unfinished area. An app that does not tell its waits is judged by the asks' own times."""
+    bad = []
+    if r["made"]["blocks"] < WHOLE_LEAST:
+        bad.append(f"the store holds {r['made']['blocks']} blocks")
+    for a in r["asks"]:
+        what = f"{a['when']}: the {a['what']}"
+        if a["waitMs"] is not None and a["waitMs"] >= WHOLE_WAIT_MS:
+            bad.append(f"{what} waited {a['waitMs']} ms for the whole blocks")
+        if a["waitMs"] is None and a["ms"] >= WHOLE_WAIT_MS * 10:
+            bad.append(f"{what} took {a['ms']} ms, and this app does not tell its wait for the whole blocks")
+        if a["got"] is None:
+            bad.append(f"{what} found nothing")
+    for when in ("start", "landing"):
+        lacks = {"route", "place", "route in the large area", "query in the large area"} - {a["what"] for a in r["asks"] if a["when"] == when}
+        if lacks:
+            bad.append(f"{when}: not asked: {', '.join(sorted(lacks))}")
+    if r["landed"] < WHOLE_LANDING:
+        bad.append(f"tiles landed between {r['landed']} of the asks only")
+    for name in ("W", "large"):
+        codes = [code for _, code in r["box"].get(name) or []]
+        if set(codes) & set(WHOLE_DENIED) or codes[-1:] != ["vector"]:
+            bad.append(f"the search box over the area {name} said {codes} after the start")
+    if r["tells"]:
+        rest = [x for x in r["inside"] if x["when"] == "rest"]
+        if not rest:
+            bad.append("no tile landed inside the large area")
+        for x in r["inside"]:
+            if x["squares"] < 1 or x["whole"][1] - x["whole"][0] != x["squares"]:
+                bad.append(f"{x['when']}: {x['squares']} blocks landed inside the large area, and its whole ones went {x['whole']}")
+        for x in rest:
+            if not x["squares"] <= x["looks"][1] - x["looks"][0] <= WHOLE_LOOKS:
+                bad.append(f"{x['squares']} blocks landed inside the large area, and the looks went {x['looks']}")
+        for when in ("start", "landing"):
+            if (((r["whole"].get(when) or {}).get("counted") or {}).get(r["made"]["id"]) or {}).get("tookMs") is None:
+                bad.append(f"{when}: the count of the large area does not tell its time")
+    return bad
+
+
+def step_whole_blocks(ctx):
+    """T620: a store with one very large unfinished area (made up, as `list-opens` has it) and circle W, all there but not finished either: a route inside W, a
+    place of W, and a route and a query inside the large area, each asked first of all after a start and again while the tiles of circle E land. Of each its time and
+    how long it was in `WholeBlocks`, with all that this tells (`picks.whole`) after it. What the search box says over W and over the large area from the start on. And
+    blocks that land inside the large area: how many of its blocks are looked at again. Runs against an app from before T620 too: then `waitMs` is null and nothing lands inside."""
+    r, find = {"asks": [], "box": {}, "looking": {}, "png": {}, "landed": 0, "whole": {}, "inside": []}, Search(ctx)
+    a, b = USE_IN_W
+    x, y = WHOLE_MADE
+    c, d = tile_point(x + 0.3, y + 0.3), tile_point(x + 0.7, y + 0.7)
+
+    def whole():
+        return ctx.ask("/holdings", timeout=300)["picks"].get("whole")
+
+    def restarted():
+        ctx.dev.restart()
+        ctx.until("the tiles listed", lambda: ctx.ask("/areas/opens")["listed"], 120, 0.2)  # not ctx.ready(): GET /areas counts every area
+
+    def asked(when, what, path, method, read):
+        was, t0 = whole(), time.time()
+        st, j, err = ctx.dev.call(path, method, 330)
+        ms = round((time.time() - t0) * 1000)
+        now = whole()
+        one = {"when": when, "what": what, "ms": ms, "waitMs": waited(was, now), "status": st, "got": read(j or {}), "error": err}
+        if now:
+            one["looks"], one["whole"] = now["looks"] - was["looks"], now
+        r["asks"].append(one)
+        return one
+
+    def route(when, name, p, q, read):
+        out = asked(when, name, f"/route?from={p[0]:.5f},{p[1]:.5f}&to={q[0]:.5f},{q[1]:.5f}&mode=hike&wait=300000", "POST", read)
+        ctx.ask("/route/clear", "POST")
+        return out
+
+    def in_w(when):
+        return route(when, "route", a, b, lambda j: (j.get("route") or {}).get("distanceM"))
+
+    def in_large(when):  # the made-up tiles have no path and no name: the answer is that there is none, never that there is no map
+        return route(when, "route in the large area", c, d, route_answer)
+
+    def place(when):
+        lat, lon = CIRCLES["W"]
+        return asked(when, "place", f"/search?q={SHARDS_NAMES['W']}&lat={lat}&lon={lon}&limit=20", "GET",
+                     lambda j: next((h["name"] for h in j.get("hits") or [] if h["name"] == SHARDS_NAMES["W"] and h.get("source") != "cache"), None))
+
+    def query(when):
+        return asked(when, "query in the large area", f"/search?q={SHARDS_NAMES['W']}&lat={c[0]:.5f}&lon={c[1]:.5f}&limit=20", "GET",
+                     lambda j: j.get("coverage") if j.get("coverage") == "vector" else None)
+
+    def box(name, at):
+        """What the search box says over [at] from the start of the app on, each code with its second, and its look while it says that it is still looking."""
+        def camera():
+            return ctx.dev.call(f"/camera?lat={at[0]:.5f}&lon={at[1]:.5f}&zoom=13", "POST", 30)[0] == 200
+        coverage = lambda: ctx.ask("/search/status")["ui"]["coverage"]
+        ctx.until("the camera", camera, 60)
+        ctx.dev.restart()
+        t0, said = time.time(), []
+        ctx.until("the camera after the start", camera, 60, 0.1)
+        ctx.ask("/search/ui?focus=1&q=&wait=0", "POST")
+        while time.time() - t0 < WHOLE_BOX_S:
+            code = coverage()
+            if code and (not said or said[-1][1] != code):
+                said.append([round(time.time() - t0, 1), code])
+            if code == "looking" and name not in r["looking"]:
+                path = ctx.window(f"whole-blocks-looking-{name}")
+                r["looking"][name] = path if coverage() == "looking" else f"over before the frame was taken: {path}"
+            if code == "vector":
+                break
+            time.sleep(0.1)
+        r["box"][name] = said
+        r["looking"].setdefault(name, "the look ended too soon to be caught" if said else "the box said nothing")
+        r["png"][name] = ctx.window(f"whole-blocks-box-{name}")
+        ctx.ask("/search/ui?focus=0", "POST")
+
+    def inside(when, squares):
+        """Blocks land inside the large area; an app from before T620 has no such route."""
+        if r["tells"]:
+            r["inside"].append({"when": when, **ctx.ask(f"/areas/fixture/large?id={made['large']['id']}&more={squares}", "POST", 330)})
+            r["whole"][f"{when}, inside"] = whole()
+
+    ids = ctx.only("W")
+    ctx.ask(f"/camera?lat={CIRCLES['W'][0]}&lon={CIRCLES['W'][1]}&zoom=13", "POST")
+    ctx.ask(f"/areas/fixture/state?id={ids['W']}&as=closed", "POST")
+    made = ctx.ask(f"/areas/fixture/large?blocks={WHOLE_BLOCKS}&part=85", "POST", 900)
+    r["made"] = {"id": made["large"]["id"], "blocks": made["blocks"], "asked": made["large"]["asked"], "ms": made["ms"]}
+    r["tells"] = whole() is not None
+    try:
+        # What is made once, the pieces under the route and the shards of the names, is there before anything is measured.
+        ctx.until("the place in the shards", lambda: find.listed(SHARDS_NAMES["W"]), 900, 2)
+        in_w("before")
+        in_large("before")
+        r["asks"].clear()
+
+        box("W", CIRCLES["W"])
+        box("large", tile_point(x + 0.5, y + 0.5))
+        restarted()  # each first ask is of an app just started
+        in_w("start")
+        restarted()
+        place("start")
+        restarted()
+        in_large("start")
+        restarted()
+        query("start")
+        if r["tells"]:
+            ctx.ask(f"/areas/fixture/large?id={made['large']['id']}&more=0", "POST", 330)  # the whole area counted, by whoever began it
+            r["whole"]["start"] = whole()
+            inside("rest", WHOLE_MORE)
+
+        with Slow(ctx, WHOLE_DELAY_S):
+            area = ctx.ask("/areas/download?parts=before&made=1&state=partial&" + ctx.query("E"), "POST", 120)["id"]
+            ctx.ask(f"/areas/{area}/retry", "POST", 120)
+
+            def done():
+                j = ctx.ask("/areas/download")
+                return (j.get("done") or 0) if j.get("id") == area and j.get("state") not in ENDED else None
+            at = ctx.until("circle E at work", lambda: (lambda n: n if n and n > 5 else None)(done()), 120, 0.2)
+            r["progress"] = [at]
+            while r["landed"] < WHOLE_LANDING and len(r["progress"]) <= WHOLE_ROUNDS and at is not None:
+                for ask in (in_w, place, in_large, query):
+                    ask("landing")
+                now = done()
+                r["landed"] += now is not None and now > at
+                at = now
+                r["progress"].append(now)
+            r["whole"]["landing"] = whole()
+            inside("landing", 1)  # after the asks: it looks at every block of the area, which they would find done
+            if r["inside"]:
+                r["inside"][-1]["circleE"] = [at, done()]
+            if done() is not None:
+                ctx.ask("/areas/download", "DELETE")
+                ctx.until("the Cancel", lambda: done() is None, 120)
+    finally:
+        ctx.ask("/route/clear", "POST")
+        ctx.ask("/search/clear", "POST")
+        ctx.clear()
+    bad = whole_problems(r)
+    return {**r, "error": "; ".join(bad) or None, "ok": not bad}
+# end T620
+
+
 STEPS = {
     "circle-full": step_circle_full,  # T571
     "overlap-remove": step_overlap_remove,  # T571
@@ -6041,6 +6258,7 @@ STEPS = {
     "edit-shape": step_edit_shape,  # T575
     "list-states": step_list_states,  # T576
     "list-opens": step_list_opens,  # T618
+    "whole-blocks": step_whole_blocks,  # T620
     "import-area": step_import_area,  # T585
     "refresh-difference": step_refresh_difference,  # T583b
     "area-readers": step_area_readers,  # T567

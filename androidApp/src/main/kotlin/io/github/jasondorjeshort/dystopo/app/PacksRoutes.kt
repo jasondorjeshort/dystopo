@@ -25,7 +25,7 @@ import kotlin.math.floor
  *   tile's `block` every reader uses: `copy`, `step` `only`, `complete`, `deeper`, `rank`, `newer` or `key`, the step that put it
  *   over the next, `wantedDepth` the saved areas ask for there, `copies`, best first, each with its `holders`, `depth` complete
  *   by the tiles it holds, `tiles`, `rank`, `date` and whether it `holdsTile`, `id` and `generation`: when the answer last
- *   changed); `picks` (the generation of everything held, the picks kept, made with their times, the tiles drawn again); `overviewRule` (T341's answer for the vector tile, `GET /why`'s `online.vector`); `readZoom`
+ *   changed); `picks` (the generation of everything held, the picks kept, made with their times, the tiles drawn again; T620 `whole`: `WholeBlocks.json`); `overviewRule` (T341's answer for the vector tile, `GET /why`'s `online.vector`); `readZoom`
  *   (the zoom the sky views read the point at; T368: the network's stored zoom where it goes ahead under More detail from
  *   online with a fetch allowed, as `TerrainRead` reads; T572d: no coarser than what the phone holds at the point,
  *   `Holdings.pointDepth`), `mapReadZoom` (T368: the maps' own); `holdings` (every input: `name`, `kind`, `vector` and `dem` zooms and box,
