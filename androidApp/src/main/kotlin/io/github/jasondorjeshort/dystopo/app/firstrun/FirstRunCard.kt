@@ -80,17 +80,12 @@ fun FirstRunCard(message: MapMessage?, blank: Boolean = true) {
         }
     }
     val ui = remember(tick) {
-        val region = OnlineService.get(app).region
-        val r = region.json()
         val manager = PackManager.get(app)
         val imp = manager.importState
         val progress = when {
             manager.importRunning -> "Importing: ${mb((imp["bytesDone"] as? Number)?.toLong() ?: 0L)}" + ((imp["bytesTotal"] as? Number)?.toLong()?.let { " of ${mb(it)}" } ?: "")
-            region.running -> String.format(Locale.US, "%s %s: %.0f%%", if (r["state"] != "building") "Downloading" else if (OnlineService.get(app).isDirect) "Building on this phone" else "Building on the server", r["name"], (r["percent"] as? Number)?.toDouble() ?: 0.0)
-            r["state"] == "failed" -> "Download failed: ${r["error"]}"
             FirstRun.aroundMe == "locating" -> "Finding your location..."
-            manager.downloads.activeCount() > 0 -> "Downloading a map..."
-            else -> null
+            else -> FirstRun.progressLine() ?: if (manager.downloads.activeCount() > 0) "Downloading a map..." else null
         }
         OnlineService.get(app).let { o -> CardUi(AppSettings.server, progress, manager.importRunning, o.isDirect, if (o.isDirect) o.direct.notice() else null) }
     }

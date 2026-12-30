@@ -955,9 +955,9 @@ class RoutePieces(unittest.TestCase):
                 "typed": {"letters": [{"q": "p", "ms": 700, "cutShort": True, "top": None}, {"q": "paradise", "ms": 700, "cutShort": False, "top": "Paradise"}], "boxMs": 900}}
         p, paradise = good["typed"]["letters"]
         self.reds(part.map_problems, good, (
-            ({"first": {**good["first"], "cutShort": True}}, "first query"), ({"files": 1}, "old index file"), ({"switched": {**good["switched"], "top": None}}, "switched off and on"),
-            ({"switched": {**good["switched"], "error": "closed"}}, "switched off and on"), ({"again": {"blocksCounted": 3, "lookMs": 200, "rebuilt": 0}}, "second start"),
-            ({"again": {"blocksCounted": 0, "lookMs": 900, "rebuilt": 0}}, "second start"), ({"typed": {"letters": [{**p, "ms": 2600}, paradise], "boxMs": 900}}, "past their time"),
+            ({"first": {**good["first"], "cutShort": True}}, "first query"), ({"files": 1}, "old index file"), ({"switched": {**good["switched"], "top": None}}, "removed and added"),
+            ({"switched": {**good["switched"], "error": "closed"}}, "removed and added"), ({"again": {"blocksCounted": 3, "lookMs": 200, "rebuilt": 0}}, "second start"),
+            ({"again": {"blocksCounted": 0, "lookMs": 200, "rebuilt": 1}}, "second start"), ({"typed": {"letters": [{**p, "ms": 2600}, paradise], "boxMs": 900}}, "past their time"),
             ({"typed": {"letters": [p, {**paradise, "cutShort": True}], "boxMs": 900}}, "does not give the place"), ({"typed": {"letters": [p, paradise], "boxMs": 9000}}, "letter by letter")))
 
     def test_what_search_gets_wrong_about_a_lake(self):
@@ -1104,16 +1104,9 @@ class RoutePieces(unittest.TestCase):
                          {"osm": ({(332, 721), (333, 721), (332, 722)}, 14), "dem": ({(332, 721)}, 13)})
         self.assertEqual(part.needs_of({}), {})
 
-    def test_which_circles_the_ground_is_asked_for(self):  # T578c
-        rainier = {"pack": "rainier", "off": True, "bounds": [-121.95, 46.68, -121.45, 46.98]}
-        no_lake = {(14, 3006, 5656)}
-
-        def ctx(*rows):
-            return type("C", (), {"server": "http://10.0.2.2:8816", "ask": lambda self, path: {"rows": list(rows)}})()
-        self.assertIsNone(part.pieces_ground(ctx({"id": "a1", "bounds": None}), FakeServer(no_lake)), "circle W is free: nothing of the lake is needed")
-        self.assertIn("for circle D", part.pieces_ground(ctx(rainier), FakeServer(no_lake)))
-        self.assertIsNone(part.pieces_ground(ctx(rainier), FakeServer()))
-        self.assertIn("lies under an offline map", part.pieces_ground(ctx(rainier, {**rainier, "bounds": None}), FakeServer()))
+    def test_which_circles_the_ground_is_asked_for(self):  # T578c, T589
+        ctx = type("C", (), {"server": "http://10.0.2.2:8816"})()
+        self.assertIsNone(part.pieces_ground(ctx, FakeServer({(14, 3006, 5656)})), "nothing of the lake is needed")
 
     def test_piece_blocks(self):
         self.assertEqual(part.piece_blocks(["330-722-p1-1f.idx", "330-722-p1-2a.idx", "331-721-p1-1f.idx", "332-721-p1-1f.idx.tmp", "stamps.json"]), {"330/722", "331/721"})

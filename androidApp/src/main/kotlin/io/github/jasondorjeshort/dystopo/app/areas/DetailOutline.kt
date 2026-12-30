@@ -6,7 +6,7 @@ import io.github.jasondorjeshort.dystopo.packs.HeldHere
  * T366 (finding `docs/findings/2026-11-23-outline-colours-by-map-detail.md`): one function from an offline map's detail to how
  * its outline is drawn, by day and by night ([look]). One hue, indigo, ordered by lightness, so more detail reads stronger
  * against the paper (darker by day, lighter by night); width and dash rise with detail too ("thicker and more solid is
- * finer"), so the order survives without colour. A map that is off is grey and dotted; the area being drawn keeps the teal
+ * finer"), so the order survives without colour. The area being drawn keeps the teal
  * and is the only filled shape. Saved outlines are drawn on a paper-coloured casing ([casingWidth]), coarse first and the
  * finest on top ([Level.order]). The key on the picker's card and the swatch on each Offline maps row use the same looks.
  *
@@ -15,7 +15,7 @@ import io.github.jasondorjeshort.dystopo.packs.HeldHere
  */
 object DetailOutline {
     /**
-     * The levels, coarse to fine, then the two that are not a detail. [key] is [HeldHere.detailOf]'s word (`GET /areas/rows`
+     * The levels, coarse to fine, then the one that is not a detail. [key] is [HeldHere.detailOf]'s word (`GET /areas/rows`
      * `level`); [label] the name the key, the row and the outline's label show (ADR 0031: the owner's to adjust).
      */
     enum class Level(val key: String, val label: String, val order: Int) {
@@ -24,8 +24,6 @@ object DetailOutline {
         LESS("less", "Less detail", 2),
         MEDIUM("medium", "Medium detail", 3),
         FULL("full", "Full detail", 4),
-        /** A map that is off (T342): kept, read by nothing. Drawn first, under every other outline. */
-        OFF("off", "Not used", 0),
         /** The area being drawn ([PickerLayer]): never a saved outline. */
         DRAFT("draft", "Area being drawn", 5),
     }
@@ -56,7 +54,6 @@ object DetailOutline {
         Level.LESS -> Look(if (night) "#a29dd3" else "#4c4d95", 2f, listOf(2f, 2f))
         Level.MEDIUM -> Look(if (night) "#c8b4f2" else "#38287d", 2.5f, listOf(5f, 2f))
         Level.FULL -> Look(if (night) "#f0e6ff" else "#1f0a58", 3f, null)
-        Level.OFF -> Look(if (night) "#a09a8f" else "#67625a", 1.5f, listOf(0.4f, 3f), dots = true)
         Level.DRAFT -> Look(if (night) "#4fd1be" else "#00796b", 3.5f, null, fill = 0.12f)
     }
 
@@ -75,17 +72,17 @@ object DetailOutline {
 
     /**
      * A map's level from its deepest zooms ([HeldHere.detailOf]); a map with one kind only (a terrain-only or a map-only pack)
-     * by the one it has; [off] wins (T342). Null zooms on both sides: [Level.LOW].
+     * by the one it has. Null zooms on both sides: [Level.LOW].
      */
-    fun levelOf(vectorMaxZoom: Int?, demMaxZoom: Int?, off: Boolean = false): Level =
-        if (off) Level.OFF else byKey(HeldHere.detailOf(vectorMaxZoom ?: demMaxZoom, demMaxZoom ?: vectorMaxZoom))
+    fun levelOf(vectorMaxZoom: Int?, demMaxZoom: Int?): Level =
+        byKey(HeldHere.detailOf(vectorMaxZoom ?: demMaxZoom, demMaxZoom ?: vectorMaxZoom))
 
     /** The level of [key] (a [Level.key]); an unknown word is [Level.LOW]. */
     fun byKey(key: String?): Level = Level.entries.firstOrNull { it.key == key } ?: Level.LOW
 
-    /** The levels of [shown] in the key's order: the area being drawn first, then finest to coarsest, then a map not used. */
+    /** The levels of [shown] in the key's order: the area being drawn first, then finest to coarsest. */
     fun keyOrder(shown: Collection<Level>): List<Level> =
-        shown.distinct().sortedBy { if (it == Level.DRAFT) -1 else if (it == Level.OFF) 99 else 10 - it.order }
+        shown.distinct().sortedBy { if (it == Level.DRAFT) -1 else 10 - it.order }
 
     /** The label on an outline: the level's name, and the map's ([name]) after it where it fits (the long label). */
     fun longLabel(level: Level, name: String?): String = if (name.isNullOrBlank()) level.label else "${level.label} · $name"

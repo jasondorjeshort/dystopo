@@ -169,7 +169,7 @@
   {"id": "app-route-layout", "files": ["{app}/ControlsRoutes.kt", "{app}/LayoutRoutes.kt"], "parts": ["device-tour", "a11y", "features", "features-sky"], "why": "debug routes of the layout and controls"},
   {"id": "app-route-nav", "files": ["{app}/NavRoutes.kt", "{app}/RouteRoutes.kt"], "parts": ["device-tour", "routes", "a11y", "features"], "why": "debug routes of routes and navigation"},
   {"id": "app-route-online", "files": ["{app}/OnlineRoutes.kt"], "parts": ["device-tour", "a11y", "startup", "two-maps", "features", "features-sky"], "why": "the online debug routes"},
-  {"id": "app-route-packs", "files": ["{app}/PacksRoutes.kt"], "parts": ["two-maps", "a11y", "features", "features-sky"], "why": "the packs' debug routes"},
+  {"id": "app-route-packs", "files": ["{app}/PacksRoutes.kt", "{app}/HoldingsRoutes.kt"], "parts": ["two-maps", "a11y", "features", "features-sky"], "why": "the packs' debug routes"},
   {"id": "app-route-search", "files": ["{app}/SearchRoutes.kt"], "parts": ["search", "device-tour", "two-maps", "features"], "why": "search's debug routes"},
   {"id": "app-route-settings", "files": ["{app}/SettingsRoutes.kt"], "parts": ["device-tour", "a11y", "two-maps", "bothunits", "features", "features-sky"], "why": "the settings' debug routes (T431: features-sky's settings-mirrors)"},
   {"id": "app-route-share", "files": ["{app}/ShareRoutes.kt", "{app}/SyncRoutes.kt"], "parts": ["bothunits", "probe", "a11y", "features"], "why": "share and sync debug routes"},

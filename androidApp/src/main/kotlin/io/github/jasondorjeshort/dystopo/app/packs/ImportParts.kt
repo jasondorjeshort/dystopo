@@ -3,7 +3,7 @@ package io.github.jasondorjeshort.dystopo.app.packs
 import java.io.File
 
 /**
- * T593: the part files an import copies into the packs folder [dir] ([PackManager.importFiles] deletes its own when it ends).
+ * T593: the part files an import copies into the packs folder [dir] ([PackManager.importArea] deletes its own when it ends).
  * One found when this is made, at the app's start, is of an import that died with its process: up to a whole map's bytes that
  * nothing reads. [clearLeft] deletes those and no other, so an import that begins meanwhile keeps its files.
  */

@@ -69,14 +69,12 @@ import io.github.jasondorjeshort.dystopo.app.online.OnlineView
 import io.github.jasondorjeshort.dystopo.areas.AreaAsk
 import io.github.jasondorjeshort.dystopo.areas.AreaDetail
 import io.github.jasondorjeshort.dystopo.areas.AreaLimit
-import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaPoint
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
 import io.github.jasondorjeshort.dystopo.areas.BlockSet
 import io.github.jasondorjeshort.dystopo.areas.Blocks
 import io.github.jasondorjeshort.dystopo.areas.PolygonRings
-import io.github.jasondorjeshort.dystopo.areas.TilesItem
 import io.github.jasondorjeshort.dystopo.boundaries.Countries
 import io.github.jasondorjeshort.dystopo.boundaries.Country
 import io.github.jasondorjeshort.dystopo.packs.HeldHere
@@ -588,10 +586,6 @@ object AreaPicker {
 
     /** T343, T574: the line in place of Download where this very area is saved already ([alreadyKept]); held by another, it is still downloaded. */
     fun nothingNewOf(s: Summary?): String? = if (s != null && detailOf(s) in s.kept) NOTHING_NEW else null
-
-    /** T192: the estimated trail graph of [p]'s vector tiles ([graphEstimateBytes]), for the first run's map. */
-    fun graphBytesOf(p: AreaDownload.Plan): Long =
-        graphEstimateBytes(p.manifest.items.filterIsInstance<TilesItem>().filter { it.route == AreaManifest.ROUTE_OSM }.sumOf { it.bytes })
 
     /** T157: the line under the live line: what the medium detail keeps and drops (T449: what main roads only holds); null at the other details. */
     fun hintOf(s: Summary?): String? = if (s == null || s.error != null) null else when (detailOf(s)) {

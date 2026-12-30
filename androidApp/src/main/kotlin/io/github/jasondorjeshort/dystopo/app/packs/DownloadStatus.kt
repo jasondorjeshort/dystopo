@@ -29,7 +29,6 @@ object DownloadStatus {
         NOT_FOUND("notFound", "the server no longer has this file"),
         DAMAGED("damaged", "the file arrived damaged"),
         REFUSED("refused", "the server sent it to an address this app refuses"),
-        BUILD("build", "the map could not be built"),
         SPACE("space", "there is not enough space"),
         OTHER("other", "something went wrong"),
     }
@@ -42,14 +41,13 @@ object DownloadStatus {
         fun json(): Map<String, Any?> = linkedMapOf("word" to word, "sentence" to sentence, "actions" to actions.map { it.label })
     }
 
-    const val WORD_BUILDING = "building"
     const val WORD_DOWNLOADING = "downloading"
     const val WORD_WAITING = "waiting"
     const val WORD_PAUSED = "paused"
     const val WORD_STOPPED = "stopped"
 
     /**
-     * The row of a download in [state] (a [PackDownloader.Job]'s, or a region job's): [awaiting] is a job picked up again at
+     * The row of a download in [state] (a [PackDownloader.Job]'s): [awaiting] is a job picked up again at
      * launch that has received nothing yet, which reads as paused until the bytes flow.
      */
     fun of(state: String?, failure: Failure? = null, shortBytes: Long? = null, percent: Double? = null, awaiting: Boolean = false): Row = when {
@@ -57,7 +55,6 @@ object DownloadStatus {
             Row(WORD_PAUSED, pausedSentence(percent), listOf(Action.RESUME_NOW, Action.REMOVE))
         state == "queued" -> Row(WORD_WAITING, null)
         state == "running" || state == "downloading" -> Row(WORD_DOWNLOADING, null)
-        state == "building" -> Row(WORD_BUILDING, null)
         state == "failed" -> if (failure == Failure.SPACE) Row(WORD_STOPPED, spaceSentence(shortBytes), listOf(Action.STORAGE, Action.RETRY, Action.REMOVE))
             else Row(WORD_STOPPED, stoppedSentence(failure), listOf(Action.RETRY, Action.REMOVE))
         else -> Row(state ?: "", null)
@@ -97,25 +94,12 @@ object DownloadStatus {
         val text = e.message.orEmpty()
         return when {
             "not found (HTTP" in text -> Failure.NOT_FOUND
-            "server build" in text || "server refused" in text || "build status" in text -> Failure.BUILD
             "not a PMTiles archive" in text || "the header needs" in text -> Failure.DAMAGED
             Regex("""HTTP \d{3}""").containsMatchIn(text) -> Failure.SERVER
             e is IOException && text.contains("connection", ignoreCase = true) -> Failure.CONNECTION
             else -> Failure.OTHER
         }
     }
-
-    /** The word on a pack's row: one of PRIMARY, ON MAP, MAP ONLY, INCOMPLETE. */
-    fun packWord(primary: Boolean, onMap: Boolean, usable: Boolean, hasDem: Boolean, hasVector: Boolean): String = when {
-        !usable && hasDem -> "INCOMPLETE"
-        primary -> "PRIMARY"
-        onMap -> "ON MAP"
-        !hasDem && hasVector -> "MAP ONLY"
-        else -> "INCOMPLETE"
-    }
-
-    /** What the row's detail says the pack holds. */
-    fun contentsWord(hasDem: Boolean, hasVector: Boolean): String = if (!hasVector) "terrain only" else if (!hasDem) "map only" else "terrain + map"
 
     /** A count with its singular: "1 pack", "3 packs". */
     fun count(n: Int, singular: String): String = if (n == 1) "1 $singular" else "$n ${singular}s"
@@ -157,10 +141,6 @@ object DownloadStatus {
 
         @Suppress("UNCHECKED_CAST")
         val graph: Map<String, Any?>? get() = m["graph"] as? Map<String, Any?>
-
-        /** The region job's wrap-up, kept so that it runs when the download finishes after a kill ([io.github.jasondorjeshort.dystopo.app.online.RegionDownload]). */
-        @Suppress("UNCHECKED_CAST")
-        val region: Map<String, Any?>? get() = m["region"] as? Map<String, Any?>
 
         @Suppress("UNCHECKED_CAST")
         val files: List<Map<String, Any?>> get() = (m["files"] as? List<Map<String, Any?>>).orEmpty()

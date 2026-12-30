@@ -18,8 +18,8 @@ import kotlin.test.fail
 
 /**
  * T234 (ADR 0056, B1a): the one list's join and state words ([OfflineMapList]), total over proposal 0056's two tables. Every way
- * a map arrives (imported, from the catalog, from a link, from a nearby phone, a region download, a drawn area, a disc, a
- * corridor, a trip's corridor, a record this build cannot read) is crossed with every pack state, download, region job, record
+ * a map arrives (imported, from the catalog, from a nearby phone, a drawn area, a disc, a
+ * corridor, a trip's corridor, a record this build cannot read) is crossed with every pack state, download, record
  * state, error, pin, catalog status, removal, older version, queue and tile download; each input must give one row per map with
  * one word, the word the tables' first matching line names, and the Remove the join table's last column names. A failure prints
  * the input ([Case]) and the rows it gave. Public places only (Rainier).
@@ -39,13 +39,12 @@ class OfflineMapListTest {
 
     enum class PackState { ABSENT, USABLE, INCOMPLETE, VECTOR_ONLY, TERRAIN_ONLY }
     enum class JobKind { NONE, QUEUED, RUNNING, PAUSED, FAILED, UPDATE_QUEUED, UPDATE_RUNNING, UPDATE_FAILED, GRAPH_RUNNING, GRAPH_FAILED, DONE }
-    enum class RegionKind { NONE, BUILDING, DOWNLOADING, PAUSED, FAILED, IDLE, DONE }
     enum class Removal { NONE, COUNTING, PART }
     enum class AreaJobKind { NONE, NEW, AGAIN, ENDING, FINISHED }
 
     /** One input: one map, as [source] says, in every state the code can give it. */
     data class Case(
-        val source: Source, val pack: PackState = PackState.ABSENT, val job: JobKind = JobKind.NONE, val region: RegionKind = RegionKind.NONE,
+        val source: Source, val pack: PackState = PackState.ABSENT, val job: JobKind = JobKind.NONE,
         val catalog: CatalogStatus? = null, val removal: Removal = Removal.NONE, val removing: Boolean = false,
         val state: String = "done", val error: Boolean = false, val pinned: Boolean = true, val twoRecords: Boolean = false,
         val older: Boolean? = null, val queued: Boolean = false, val areaJob: AreaJobKind = AreaJobKind.NONE,
@@ -79,10 +78,6 @@ class OfflineMapListTest {
             JobKind.GRAPH_FAILED -> listOf(job("failed", "stopped", graph = true))
             JobKind.DONE -> listOf(job("done", "done"))
         }
-        val region = when (c.region) {
-            RegionKind.NONE -> null
-            else -> L.RegionJob(p, c.region.name.lowercase(), percent = 30.0, actions = if (c.region == RegionKind.FAILED) listOf("Retry", "Remove") else emptyList(), bounds = listOf(-121.9, 46.7, -121.5, 46.95))
-        }
         val area = when (c.source) { Source.DISC -> disc; Source.CORRIDOR, Source.TRIP -> corridor; Source.DRAWN -> polygon; else -> box }
         val records = ArrayList<Areas.Record>()
         if (c.source.record) {
@@ -108,9 +103,9 @@ class OfflineMapListTest {
         }
         val rowIds = buildSet { if (c.removing) { add(L.PACK + p); add(L.AREA + "a0001") } }
         return L.Inputs(
-            packs = packs, records = records, removals = removals, jobs = jobs, regionJob = region, areaJob = areaJob,
+            packs = packs, records = records, removals = removals, jobs = jobs, areaJob = areaJob,
             queued = if (c.queued) setOf("t1") else emptySet(), catalog = c.catalog?.let { mapOf(p to it) }.orEmpty(),
-            older = c.older?.let { mapOf("a0001" to it) }.orEmpty(), active = null, removing = rowIds,
+            older = c.older?.let { mapOf("a0001" to it) }.orEmpty(), removing = rowIds,
             areaQueued = if (c.areaQueued) setOf("a0001") else emptySet(),
         )
     }
@@ -123,20 +118,16 @@ class OfflineMapListTest {
     private fun packWord(i: L.Inputs): String? {
         val pack = i.packs.firstOrNull()
         val job = i.jobs.firstOrNull { jobShown(it) }
-        val region = i.regionJob?.takeIf { it.state in setOf("building", "downloading", "paused", "failed") && job == null }
         val table = listOf<Pair<String, () -> Boolean>>(
             "Removing 30%" to { i.removals.any { it.record.pack == p && it.total == 100 } },
             "Removing" to { i.removals.any { it.record.pack == p } || L.PACK + p in i.removing },
             "Fetching the trail network" to { job?.graphOnly == true && job.state == "running" },
             "Updating 40%" to { job?.update == true && job.state == "running" },
             "Downloading 40%" to { job != null && job.state == "running" },
-            "Building" to { region?.state == "building" },
-            "Downloading 30%" to { region?.state == "downloading" },
             "Paused at 40%" to { job?.state == "paused" },
-            "Paused at 30%" to { region?.state == "paused" },
             "Update queued" to { job?.state == "queued" && job.update }, // T406
             "Waiting" to { job?.state == "queued" },
-            "Download stopped" to { job?.state == "failed" || region?.state == "failed" },
+            "Download stopped" to { job?.state == "failed" },
             "Not on this phone" to { pack == null },
             "Incomplete" to { pack != null && !pack.usable && !(pack.hasVector && !pack.hasDem) },
             "Update available" to { i.catalog[p] == CatalogStatus.UPDATE },
@@ -177,7 +168,7 @@ class OfflineMapListTest {
         if (rows.map { it.id }.toSet().size != rows.size) no("a row id repeats")
         // The join: which rows must exist.
         val packNamed = i.packs.isNotEmpty() || i.records.any { it.pack == p && it.opaque == null } || i.jobs.any { jobShown(it) } ||
-            i.regionJob?.state in setOf("building", "downloading", "paused", "failed") || i.removals.any { it.record.pack == p && it.record.opaque == null }
+            i.removals.any { it.record.pack == p && it.record.opaque == null }
         val packRows = rows.filter { it.id == L.PACK + p }
         if (packRows.size != (if (packNamed) 1 else 0)) no("${packRows.size} rows for the pack, want ${if (packNamed) 1 else 0}")
         val areaRecord = i.records.firstOrNull { it.pack == null || it.opaque != null }
@@ -236,10 +227,10 @@ class OfflineMapListTest {
         for (s in Source.entries) {
             if (s.pack) {
                 val states = if (s.record) listOf("done", "failed") else listOf("done")
-                for (pk in PackState.entries) for (j in JobKind.entries) for (g in RegionKind.entries) for (cat in listOf(null, CatalogStatus.UPDATE, CatalogStatus.INSTALLED))
+                for (pk in PackState.entries) for (j in JobKind.entries) for (cat in listOf(null, CatalogStatus.UPDATE, CatalogStatus.INSTALLED))
                     for (rm in Removal.entries) for (removing in listOf(false, true)) for (st in states) for (err in listOf(false, true).takeIf { s.record } ?: listOf(false))
                         for (two in listOf(false, true).takeIf { s.record } ?: listOf(false)) {
-                            check(Case(s, pk, j, g, cat, rm, removing, state = st, error = err, twoRecords = two)); n++
+                            check(Case(s, pk, j, cat, rm, removing, state = st, error = err, twoRecords = two)); n++
                         }
             } else {
                 for (st in recordStates) for (err in listOf(false, true)) for (pin in listOf(false, true)) for (old in listOf(null, false, true))
@@ -280,7 +271,7 @@ class OfflineMapListTest {
         val i = L.Inputs(packs = listOf(usable))
         val row = L.rows(i).single()
         assertEquals(p, row.name)
-        assertEquals(listOf(L.SHOW_ON_MAP, L.START_HERE, L.EDIT_SHAPE, L.REMOVE), row.actions)
+        assertEquals(listOf(L.SHOW_ON_MAP, L.EDIT_SHAPE, L.REMOVE), row.actions)
         assertEquals(L.RemovePlan(deletePack = p), L.removePlan(row, i))
         assertTrue(L.NEVER_CLEARED in row.detail && L.HOLDS_ALL in row.detail, row.detail.toString())
         assertTrue(row.detail.none { it.startsWith("From ") }, "a pack with no record says nothing of where it came from")
@@ -346,19 +337,6 @@ class OfflineMapListTest {
     }
 
     @Test
-    fun aRegionJobBeforeItsDownloadIsThePacksRow() {
-        val building = L.Inputs(regionJob = L.RegionJob(p, "building", percent = 10.0))
-        assertEquals("Building", L.rows(building).single().state)
-        assertEquals(L.RemovePlan(cancelRegion = true, dismissRegion = p), L.removePlan(L.rows(building).single(), building))
-        val failed = L.Inputs(regionJob = L.RegionJob(p, "failed", actions = listOf("Retry", "Remove")))
-        assertEquals("Download stopped", L.rows(failed).single().state)
-        assertEquals(L.RemovePlan(dismissRegion = p), L.removePlan(L.rows(failed).single(), failed))
-        assertTrue(L.rows(L.Inputs(regionJob = L.RegionJob(p, "done"))).isEmpty(), "a finished region job is its pack's row, not one of its own")
-        val downloading = L.Inputs(regionJob = L.RegionJob(p, "downloading", bounds = listOf(-121.76, 46.77, -121.70, 46.80)), jobs = listOf(L.Job(p, "running", "downloading", percent = 10.0)))
-        assertEquals(listOf(L.SHOW_ON_MAP, L.EDIT_SHAPE, L.REMOVE), L.rows(downloading).single().actions, "the region's box while its download runs")
-    }
-
-    @Test
     fun aRemovalKeepsItsPlaceAndTheRunningRowsComeFirst() {
         val old = rec("a0001", null, 1, area = disc)
         val gone = rec("a0002", null, 2, area = disc)
@@ -372,14 +350,10 @@ class OfflineMapListTest {
 
     @Test
     fun aCatalogUpdateIsTheRowsUpdate() {
-        val i = L.Inputs(packs = listOf(usable), catalog = mapOf(p to CatalogStatus.UPDATE), active = p)
+        val i = L.Inputs(packs = listOf(usable), catalog = mapOf(p to CatalogStatus.UPDATE))
         val row = L.rows(i).single()
         assertEquals("Update available", row.state)
-        assertEquals(listOf(L.SHOW_ON_MAP, L.UPDATE, L.EDIT_SHAPE, L.REMOVE), row.actions, "the primary pack has no Start here")
-        assertTrue(L.STARTS_HERE in row.detail)
-        // T361: the owner's name, and the line that is true since depth comes first (T354).
-        assertEquals("Start here", L.START_HERE)
-        assertEquals("The app opens on this map. Where another map is just as detailed, this one is shown.", L.STARTS_HERE)
+        assertEquals(listOf(L.SHOW_ON_MAP, L.UPDATE, L.EDIT_SHAPE, L.REMOVE), row.actions)
     }
 
     /**
@@ -438,9 +412,9 @@ class OfflineMapListTest {
         val fine = L.Pack("rainier-fine", 9_000_000, true, true, true, listOf(-121.82, 46.80, -121.68, 46.90), 8, 14, vectorMaxZoom = 14, demMaxZoom = 14)
         val wide = L.Pack("rainier-wide", 9_000_000, true, true, true, listOf(-121.9, 46.7, -121.5, 46.95), 8, 13, vectorMaxZoom = 13, demMaxZoom = 11)
         val medium = rec("a0001", null, 1, area = box.at(io.github.jasondorjeshort.dystopo.areas.AreaDetail.MEDIUM))
-        val rows = L.rows(L.Inputs(packs = listOf(fine, wide), records = listOf(medium), off = setOf("rainier-wide"))).associateBy { it.id }
+        val rows = L.rows(L.Inputs(packs = listOf(fine, wide), records = listOf(medium))).associateBy { it.id }
         assertEquals(DetailOutline.Level.FULL, rows.getValue(L.PACK + "rainier-fine").level)
-        assertEquals(DetailOutline.Level.OFF, rows.getValue(L.PACK + "rainier-wide").level, "a map that is off")
+        assertEquals(DetailOutline.Level.LOW, rows.getValue(L.PACK + "rainier-wide").level)
         assertEquals(DetailOutline.Level.MEDIUM, rows.getValue(L.AREA + "a0001").level)
         val j = rows.getValue(L.PACK + "rainier-fine").json(night = true)
         assertEquals("full", j["level"])

@@ -1160,7 +1160,6 @@ class DirectSources(private val context: android.content.Context, private val ca
     // ---- OpenFreeMap ----
 
     @Volatile private var ofm: Pair<String, String>? = null
-    @Volatile private var ofmLayers: List<Any?> = emptyList()
 
     /** The OpenFreeMap tile URL template and build id from its TileJSON (cached a day on disk; a stale copy offline). */
     fun openFreeMap(): Pair<String, String> {
@@ -1182,14 +1181,7 @@ class DirectSources(private val context: android.content.Context, private val ca
         val template = (json["tiles"] as? List<*>)?.firstOrNull() as? String ?: throw IOException("OpenFreeMap TileJSON without tiles")
         require("{z}" in template && "{x}" in template && "{y}" in template) { "unexpected OpenFreeMap tile URL $template" }
         val build = template.substringBefore("/{z}").substringAfterLast('/').filter { it.isLetterOrDigit() || it == '_' || it == '-' }
-        ofmLayers = io.github.jasondorjeshort.dystopo.packs.OsmPackWriter.vectorLayers(json)
         return (template to build).also { ofm = it }
-    }
-
-    /** `vector_layers` of the OpenFreeMap TileJSON (trimmed), for a vector pack's metadata. */
-    fun openFreeMapLayers(): List<Any?> {
-        openFreeMap()
-        return ofmLayers
     }
 
     /**

@@ -15,9 +15,9 @@ class OnlineOverlaySnapshotTest {
     private fun view(source: String, kept: Boolean) = view(source).withSource(source, kept)
 
     @Test
-    fun hiddenWithNoServerAndNothingRunning() {
-        assertTrue(OnlineUi("none", null, mapOf("state" to "idle"), running = false).hidden)
-        assertFalse(OnlineUi("none", null, mapOf("state" to "downloading"), running = true).hidden)
+    fun hiddenWithNoServerAndNoPublicSources() {
+        assertTrue(OnlineUi("none", null).hidden)
+        assertFalse(OnlineUi("online", null).hidden)
     }
 
     /**
@@ -65,7 +65,7 @@ class OnlineOverlaySnapshotTest {
             else -> null
         }
         return OnlineUi(
-            state, v, mapOf("state" to "idle"), running = mode == Mode.NONE,
+            state, v,
             notice = if (row == OnlineUi.Row.PAUSED) "Paused: the session limit is reached." else null,
             direct = mode == Mode.DIRECT, network = row != OnlineUi.Row.OFFLINE_RED, serverSet = mode == Mode.SERVER,
             server = if (mode == Mode.SERVER) server else null,
@@ -92,21 +92,21 @@ class OnlineOverlaySnapshotTest {
     @Test
     fun theRedDotStaysWhereItWasAndOnlyTheWordChanges() {
         // T192: no server set (the public sources directly): offline is grey, not an error; with a server it is red either way.
-        assertEquals("Offline" to OnlineUi.Dot.GREY, OnlineUi("offline", null, emptyMap(), false, direct = true).label)
-        assertEquals("Server offline" to OnlineUi.Dot.RED, OnlineUi("offline", null, emptyMap(), false, network = true).label)
-        assertEquals("Offline" to OnlineUi.Dot.RED, OnlineUi("offline", null, emptyMap(), false, network = false).label)
+        assertEquals("Offline" to OnlineUi.Dot.GREY, OnlineUi("offline", null, direct = true).label)
+        assertEquals("Server offline" to OnlineUi.Dot.RED, OnlineUi("offline", null, network = true).label)
+        assertEquals("Offline" to OnlineUi.Dot.RED, OnlineUi("offline", null, network = false).label)
         // A fetcher of nearby phones alone (no server, direct off): the grey row, and its network column names the phone.
-        val peers = OnlineUi("offline", view(OnlineService.ONLINE), emptyMap(), false, direct = false, serverSet = false)
+        val peers = OnlineUi("offline", view(OnlineService.ONLINE), direct = false, serverSet = false)
         assertEquals("Offline · viewed earlier" to OnlineUi.Dot.GREY, peers.text to peers.label.second)
-        assertEquals("Online · from a nearby phone", OnlineUi("online", view(OnlineService.ONLINE), emptyMap(), false, serverSet = false).text)
+        assertEquals("Online · from a nearby phone", OnlineUi("online", view(OnlineService.ONLINE), serverSet = false).text)
         // With no network the state is never Online (the phone's own reader answers its probe without one), and no download is offered.
-        val noNet = OnlineUi("online", view(OnlineService.CACHED), mapOf("state" to "idle"), false, direct = true, network = false)
+        val noNet = OnlineUi("online", view(OnlineService.CACHED), direct = true, network = false)
         assertEquals("Offline · viewed earlier" to OnlineUi.Dot.GREY, noNet.text to noNet.label.second)
         assertFalse(noNet.offerDownload)
-        assertEquals(OnlineUi.Row.OFFLINE_RED, OnlineUi("online", null, emptyMap(), false, network = false).row)
+        assertEquals(OnlineUi.Row.OFFLINE_RED, OnlineUi("online", null, network = false).row)
         // ADR 0023: Paused (the session limit or mobile data off) and Connecting keep their words and grey.
-        assertEquals("Paused" to OnlineUi.Dot.GREY, OnlineUi("online", view(OnlineService.ONLINE), emptyMap(), false, notice = "limit", direct = true).label)
-        assertEquals("Connecting" to OnlineUi.Dot.GREY, OnlineUi("unknown", null, emptyMap(), false).label)
+        assertEquals("Paused" to OnlineUi.Dot.GREY, OnlineUi("online", view(OnlineService.ONLINE), notice = "limit", direct = true).label)
+        assertEquals("Connecting" to OnlineUi.Dot.GREY, OnlineUi("unknown", null).label)
     }
 
     /** T236: the card's second table: the first sentence and link by state, the second sentence and link by source. */
@@ -153,21 +153,21 @@ class OnlineOverlaySnapshotTest {
     /** T255: the grey row's two first sentences (no network at all, or a network and the public sources failing), and the wider column's JSON. */
     @Test
     fun noConnectionOnlyWithoutANetworkAndAWiderViewIsNotNoData() {
-        val noNet = OnlineUi("offline", view(OnlineService.CACHED), emptyMap(), false, direct = true, network = false)
+        val noNet = OnlineUi("offline", view(OnlineService.CACHED), direct = true, network = false)
         assertEquals(OnlineUi.Row.OFFLINE_GREY, noNet.row)
         assertEquals("No connection. The map still works where it is on this phone.", noNet.stateSentence)
-        val failing = OnlineUi("offline", view(OnlineService.CACHED), emptyMap(), false, direct = true, network = true)
+        val failing = OnlineUi("offline", view(OnlineService.CACHED), direct = true, network = true)
         assertEquals(OnlineUi.Row.OFFLINE_GREY, failing.row)
         assertEquals(OnlineUi.SOURCES_NOT_ANSWERING, failing.stateSentence)
         // A fetcher of nearby phones alone: no public sources to blame.
-        assertEquals("No connection. The map still works where it is on this phone.", OnlineUi("offline", null, emptyMap(), false, direct = false, serverSet = false).stateSentence)
-        val wider = OnlineUi("offline", view(OnlineTiles.WIDER), emptyMap(), false, direct = true, network = false).chipJson(open = true)
+        assertEquals("No connection. The map still works where it is on this phone.", OnlineUi("offline", null, direct = false, serverSet = false).stateSentence)
+        val wider = OnlineUi("offline", view(OnlineTiles.WIDER), direct = true, network = false).chipJson(open = true)
         assertEquals("Offline · from a wider zoom", wider["text"])
         assertEquals("wider", wider["column"])
         assertEquals(listOf("No connection. The map still works where it is on this phone.", OnlineUi.CUT_FROM_WIDER), wider["detail"])
         assertEquals("Offline maps ›", wider["link"])
         // T264: the built-in world overview names itself.
-        val world = OnlineUi("offline", view(OnlineTiles.WORLD), emptyMap(), false, direct = true, network = false).chipJson(open = true)
+        val world = OnlineUi("offline", view(OnlineTiles.WORLD), direct = true, network = false).chipJson(open = true)
         assertEquals("Offline · from the world overview", world["text"])
         assertEquals("world", world["column"])
         assertEquals(listOf("No connection. The map still works where it is on this phone.", OnlineUi.FROM_WORLD), world["detail"])
@@ -178,34 +178,33 @@ class OnlineOverlaySnapshotTest {
     @Test
     fun theCardsFigureWaitsForTheIndex() {
         fun figure(partial: Boolean) = OnlineUi(
-            "online", view(OnlineService.CACHED), emptyMap(), false,
+            "online", view(OnlineService.CACHED),
             cache = OnlineUi.CacheFigures(bytes = 300L * 1024 * 1024, pinnedBytes = 180L * 1024 * 1024, capMb = 2048, partial = partial),
         ).cacheLine
         assertEquals(TileCache.INDEXING_LINE, figure(partial = true))
         assertEquals("Viewed earlier: 120 MB of 2 GB", figure(partial = false))
-        assertNull(OnlineUi("online", null, emptyMap(), false).cacheLine)
+        assertNull(OnlineUi("online", null).cacheLine)
     }
 
     @Test
-    fun downloadOfferedOnlyOnlineOverNonPackGroundWithNothingRunning() {
-        assertTrue(OnlineUi("online", view(OnlineService.CACHED), mapOf("state" to "idle"), false).offerDownload)
-        assertFalse(OnlineUi("online", view(OnlineTiles.PACK), mapOf("state" to "idle"), false).offerDownload)
-        assertFalse(OnlineUi("offline", view(OnlineService.CACHED), mapOf("state" to "idle"), false).offerDownload)
-        assertFalse(OnlineUi("online", null, mapOf("state" to "idle"), false).offerDownload)
-        assertFalse(OnlineUi("online", view(OnlineService.CACHED), mapOf("state" to "building"), true).offerDownload)
+    fun downloadOfferedOnlyOnlineOverNonPackGround() {
+        assertTrue(OnlineUi("online", view(OnlineService.CACHED)).offerDownload)
+        assertFalse(OnlineUi("online", view(OnlineTiles.PACK)).offerDownload)
+        assertFalse(OnlineUi("offline", view(OnlineService.CACHED)).offerDownload)
+        assertFalse(OnlineUi("online", null).offerDownload)
     }
 
     // T343: the chip, the button and the Download card follow one rule (HeldHere over the view's box at the button's detail).
     private val box = io.github.jasondorjeshort.dystopo.packs.PackBounds(-121.78, 46.83, -121.74, 46.87) // near Mount Rainier's summit
-    private fun rainier(source: String, offAhead: Boolean = false) = OnlineView(46.85, -121.76, 13.0, box, source, offAhead = offAhead)
-    private fun map(name: String, vector: Int?, dem: Int?, off: Boolean = false) = io.github.jasondorjeshort.dystopo.packs.HeldHere.Holding(
+    private fun rainier(source: String) = OnlineView(46.85, -121.76, 13.0, box, source)
+    private fun map(name: String, vector: Int?, dem: Int?) = io.github.jasondorjeshort.dystopo.packs.HeldHere.Holding(
         name, io.github.jasondorjeshort.dystopo.packs.HeldHere.Kind.MAP, io.github.jasondorjeshort.dystopo.packs.PackBounds(-121.95, 46.68, -121.45, 46.98),
-        vector, dem, routing = vector != null, off = off,
+        vector, dem, routing = vector != null,
     )
     private fun held(vararg h: io.github.jasondorjeshort.dystopo.packs.HeldHere.Holding, detail: String = "full", routing: Boolean = true) =
         io.github.jasondorjeshort.dystopo.packs.HeldHere.held(box, io.github.jasondorjeshort.dystopo.packs.HeldHere.Ask(detail, routing), h.toList())
-    private fun ui(source: String, held: io.github.jasondorjeshort.dystopo.packs.HeldHere.Held?, offAhead: Boolean = false) =
-        OnlineUi("online", rainier(source, offAhead), mapOf("state" to "idle"), false, direct = true, held = held)
+    private fun ui(source: String, held: io.github.jasondorjeshort.dystopo.packs.HeldHere.Held?) =
+        OnlineUi("online", rainier(source), direct = true, held = held)
 
     @Test
     fun theButtonIsOfferedOverACoarserMapAndSaysAlreadyWhereNothingIsNew() {
@@ -228,7 +227,7 @@ class OnlineOverlaySnapshotTest {
         // the button's "nothing new" (the phone holds the view at the detail) no longer makes the chip say on this phone.
         assertEquals("Online · viewed earlier", ui(OnlineService.CACHED, held(map("rainier-fine", 14, 14))).text)
         // Kept tiles served by the phone where a map holds the view at the detail: the map's column.
-        assertEquals(OnlineUi.Column.PACK, OnlineUi("online", OnlineView(46.85, -121.76, 13.0, box, OnlineService.CACHED, kept = true), mapOf("state" to "idle"), false,
+        assertEquals(OnlineUi.Column.PACK, OnlineUi("online", OnlineView(46.85, -121.76, 13.0, box, OnlineService.CACHED, kept = true),
             direct = true, held = held(map("rainier-fine", 14, 14))).column)
         // Nothing held: the plain button, no card line.
         val none = ui(OnlineService.ONLINE, held())
@@ -237,23 +236,6 @@ class OnlineOverlaySnapshotTest {
         assertNull(io.github.jasondorjeshort.dystopo.app.areas.heldLine(none.held))
         // Not worked out: as before T343, hidden over a map.
         assertFalse(ui(OnlineTiles.PACK, null).offerDownload)
-    }
-
-    @Test
-    fun theChipSaysAMapHereIsOffWhereTheMapWouldServeAhead() {
-        // T359: the lookup's answer ([OnlineView.offAhead]: an off map deeper than what serves), not the box's held list.
-        val off = ui(OnlineService.ONLINE, held(map("rainier-fine", 14, 14, off = true)), offAhead = true)
-        assertEquals(OnlineUi.Column.OFF, off.column)
-        assertEquals("Online · a map here is off", off.text)
-        assertEquals("A map here is off. Turn it on in Offline maps to use it.", off.sourceSentence)
-        assertEquals(OnlineUi.Link.OFFLINE_MAPS, off.link)
-        assertTrue(off.downloadEnabled, "an off map holds nothing: the download is offered")
-        // T359 (T343's follow-up): drawn from a coarser map while a finer one is off, the chip still says the finer one is off.
-        val onWide = ui(OnlineTiles.PACK, held(map("rainier-wide", 13, 11), map("rainier-fine", 14, 14, off = true)), offAhead = true)
-        assertEquals("Online · a map here is off", onWide.text)
-        // An off map coarser than the one that serves would not serve: the chip names the map that does.
-        val offCoarse = ui(OnlineTiles.PACK, held(map("rainier-wide", 13, 11, off = true), map("rainier-fine", 14, 14)), offAhead = false)
-        assertEquals("Online · on this phone", offCoarse.text)
     }
 
     @Test
@@ -288,23 +270,5 @@ class OnlineOverlaySnapshotTest {
                 io.github.jasondorjeshort.dystopo.packs.PackBounds(-121.82, 46.80, -121.68, 46.90), 13, 13, routing = false)),
         )
         assertEquals("Part of this area is on this phone at less detail", io.github.jasondorjeshort.dystopo.app.areas.heldLine(part))
-    }
-
-    @Test
-    fun progressWhileRunning() {
-        val d = mapOf<String, Any?>("state" to "building", "name" to "view-x", "percent" to 24.6, "packLabel" to "outdoors, Overpass")
-        assertEquals("Building on server view-x (outdoors, Overpass): 25%", OnlineUi("online", null, d, true).progress)
-        assertEquals("Building on this phone view-x (outdoors, Overpass): 25%", OnlineUi("online", null, d, true, direct = true).progress)
-        assertEquals("Downloading view-x: 60%", OnlineUi("online", null, mapOf("state" to "downloading", "name" to "view-x", "percent" to 60), true).progress)
-        assertNull(OnlineUi("online", null, d, false).progress)
-    }
-
-    @Test
-    fun savedAsAnOfflineMapOnceTheViewIsThePacksAndFailuresInRed() {
-        val done = mapOf<String, Any?>("state" to "done", "name" to "view-x", "packLabel" to "outdoors, Overpass")
-        assertEquals("Saved as an offline map: view-x · outdoors, Overpass" to null, OnlineUi("online", view(OnlineTiles.PACK), done, false).result)
-        assertNull(OnlineUi("online", view(OnlineService.CACHED), done, false).result, "not before the map shows the pack")
-        assertEquals("Download failed: HTTP 503" to OnlineUi.Dot.RED, OnlineUi("online", null, mapOf("state" to "failed", "error" to "HTTP 503"), false).result)
-        assertNull(OnlineUi("online", null, mapOf("state" to "idle"), false).result)
     }
 }

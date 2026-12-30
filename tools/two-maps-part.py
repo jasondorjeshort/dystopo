@@ -10,14 +10,17 @@ the network off and then on, what the phone answers:
 - the Panorama from there (`POST /horizon/switch?to=panorama`): `GET /panorama` at once and with `?wait=`;
 and writes one JSON table of eight rows (`--out`, default out/two-maps/table.json) with every answer in full beside it
 (`<out folder>/raw/<row>-<read>.json`). Each row's `summary` is the few fields the family's reports turn on.
-T352 adds `t352`, three rows inside both maps with the network off after the eight: each map as the primary in turn,
-and a map activated while the Panorama is open (`t352_rows`, whose docstring says what it pins).
+T352 adds `t352`, a row inside both maps with the network off after the eight: the fine map removed and opened again while the
+Panorama is open (`t352_rows`, whose docstring says what it pins).
+T589: a map is an area made of a file (its map's name then ends in " (file)"), and there is no switch and no first map any more:
+where a collector needs a map gone, its area is removed and its file opened again (`map_out`, `map_in`).
 
 It fails only on a row it could not read (a route that did not answer, or answered an error): the rows are the reports'
 evidence, not a verdict. Each task that fixes a row (T340 to T343) adds its own assertion in a block at the end of this file.
 
 State it pins, so a row does not depend on what ran before it:
-- the maps: the fixture's install moves every other map aside (and the end puts them back), so only the pair is open;
+- the maps: the phone's own maps and areas are taken aside first (T589: device_maps.Aside; an earlier part leaves an area made of a
+  file, which the fixture's install does not move) and put back at the end, so only the pair is open;
 - the online tile cache is emptied first (`POST /online/cache/clear`), and the direct sources' block cache (`cache/sources/`,
   with the app stopped): an earlier part's cached tiles or blocks would answer offline;
 - each network phase starts with a cold start of the app, so a horizon or a Panorama place kept from the phase before
@@ -43,6 +46,7 @@ import importlib.util
 import json
 import math
 import os
+import re
 import sys
 import time
 import urllib.parse
@@ -54,6 +58,9 @@ _spec.loader.exec_module(fx)
 _spec = importlib.util.spec_from_file_location("android_emu_reboot", os.path.join(HERE, "android_emu_reboot.py"))
 emu_reboot = importlib.util.module_from_spec(_spec)  # T492: the reboot between collectors
 _spec.loader.exec_module(emu_reboot)
+
+sys.path.insert(0, HERE)  # python -I leaves the script's folder off the path
+import device_maps  # noqa: E402  (T589)
 
 ZOOM = 12  # the map's zoom at each place: inside both maps' vector zooms (z8 to z13), where the chip and the button speak
 PHASES = ["off", "on"]  # the order the phases run in (the module's docstring says why off is first)
@@ -148,55 +155,77 @@ def read_row(dev, place, net, wait_ms, raw_dir, settle_s=3.0, tag=None):
     return row
 
 
-def activate(dev, name, timeout_s=60.0):
-    """T352: makes `name` the primary map (`POST /packs/activate`) and waits until GET /packs names it with both maps open."""
+def by_file_name(x):
+    """T589: the answer [x] with the fixture's maps under their files' names: an area made of a file opens as "<name> (file)"."""
+    return json.loads(re.sub(r"\b(" + "|".join(m["name"] for m in fx.MAPS) + r") \(file(?: \d+)?\)", r"\1", json.dumps(x)))
+
+
+def named_by_file(dev):
+    """[dev] with every answer read so."""
+    raw = dev.call
+
+    def call(*a, **k):
+        st, body, err = raw(*a, **k)
+        return st, by_file_name(body), err
+    dev.call = call
+
+
+def map_out(dev, name):
+    """T589: the fixture's map [name] removed, as its area's Remove does, and no longer in use: {"name", "ok", "inUse", "seconds"}."""
     t0 = time.time()
-    st, body, err = dev.call(f"/packs/activate?name={name}", "POST", timeout=120)
-    both = {m["name"] for m in fx.MAPS}
+    ask = lambda method, path, timeout=60: dev.call(path, method, timeout)[:2]
+    out = {"name": name, "error": None}
+    try:
+        for a in device_maps.files_of(ask):
+            if name in (a.get("name"), a.get("mount")):
+                device_maps.remove_map(ask, a["id"])
+    except RuntimeError as e:
+        out["error"] = str(e)
+    return {**out, **in_use(dev, name, False), "seconds": round(time.time() - t0, 1)}
 
-    def done(maps):  # the world overview is in use too
-        return maps["active"] == name and both <= set(maps["inUse"])
 
-    maps = fx.read_maps(dev)
-    while time.time() - t0 < timeout_s and not done(maps):
+def map_in(dev, name):
+    """T589: the fixture's file opened as a map again; as [map_out]."""
+    t0 = time.time()
+    m = next(m for m in fx.MAPS if m["name"] == name)
+    out = {"name": name, "error": None}
+    try:
+        files = {k: os.path.join(fx.REPO, fx.OUT_DIR, f) for k, f in fx.files_of(m).items()}
+        on_phone = device_maps.push_fixture(lambda *a, timeout=60: dev.adb(*a, timeout=timeout)[1], fx.PACKAGE, files["dem"], files["vector"], name)
+        device_maps.import_map(lambda method, path, timeout=60: dev.call(path, method, timeout)[:2], on_phone)
+    except RuntimeError as e:
+        out["error"] = str(e)
+    return {**out, **in_use(dev, name, True), "seconds": round(time.time() - t0, 1)}
+
+
+def in_use(dev, name, want, timeout_s=60.0):
+    end = time.time() + timeout_s
+    while True:
+        maps = fx.read_maps(dev)["inUse"]
+        if (name in maps) == want or time.time() > end:
+            return {"inUse": maps, "ok": (name in maps) == want}
         time.sleep(1.0)
-        maps = fx.read_maps(dev)
-    return {"name": name, "status": st, "error": err, "active": maps["active"], "inUse": maps["inUse"],
-            "ok": not err and done(maps), "seconds": round(time.time() - t0, 1)}
 
 
 def t352_rows(dev, wait_ms, raw_dir):
-    """T352: the two rows the owner's report asks for, inside both maps: each map as the primary in turn (a row read in full
-    after `POST /packs/activate`), and a map activated while the Panorama is open (the Panorama read before and after, the
-    Horizon after, and logcat's `Dystopo` lines in between for `ClosedChannelException` and the failed reads).
+    """T352: inside both maps, the fine map removed and opened again while the Panorama is open (the Panorama read before and after,
+    the Horizon after, and logcat's `Dystopo` lines in between for `ClosedChannelException` and the failed reads). T589: a map
+    activated did that until no map could be the first; the two rows with each map as the first went with the choice.
 
     State it pins: the network off, with the online tile cache and the direct sources' block cache emptied (the app stopped
     for the second): the block cache answers offline and `/online/cache/clear` leaves it, so an "offline" row could name the
-    online source; each row sets the primary itself; the stored primary (`files/packs/active`) is put back as found at the
-    end. Nothing here reads the clock but the waits."""
+    online source. Nothing here reads the clock but the waits."""
     place = fx.PLACES[0]  # inside both maps
     out = {"place": place["id"], "network": fx.network(dev, False), "rows": []}
-    _, active0 = dev.runas("cat files/packs/active 2>/dev/null; true")
-    out["storedPrimary"] = active0.strip() or None
     dev.adb("shell", "am", "force-stop", fx.PACKAGE, timeout=30)
     dev.runas("rm -rf cache/sources; true")
     dev.restart()
     st, cleared, err = dev.call("/online/cache/clear", "POST", timeout=120)
     out["onlineCacheCleared"] = not err
+    fine = fx.MAPS[1]["name"]
     try:
-        for m in fx.MAPS:
-            act = activate(dev, m["name"])
-            row = read_row(dev, place, "off", wait_ms, raw_dir, tag=f"primary-{m['name']}")
-            row.update(kind="primary", primary=m["name"], activate=act)
-            if not act["ok"]:
-                row["unread"].append({"read": "activate", "error": act})
-                row["ok"] = False
-            out["rows"].append(row)
-        # A map activated while the Panorama is open: the map that is not the primary now.
         t0 = time.time()
-        last = out["rows"][-1].get("primary") if out["rows"] else None
-        other = fx.MAPS[0]["name"] if last != fx.MAPS[0]["name"] else fx.MAPS[1]["name"]
-        row = {"kind": "activate-open", "place": place["id"], "network": "off", "activated": other, "unread": []}
+        row = {"kind": "reopened-open", "place": place["id"], "network": "off", "reopened": fine, "unread": []}
         reads = {}
 
         def do(name, path, method="GET", timeout=60):
@@ -205,7 +234,7 @@ def t352_rows(dev, wait_ms, raw_dir):
                 row["unread"].append({"read": name, "path": path.split("?")[0], "status": st, "error": err or "no JSON body"})
             reads[name] = body
             if raw_dir:
-                with open(os.path.join(raw_dir, f"off-activate-open-{name}.json"), "w", encoding="utf-8", newline="\n") as fh:
+                with open(os.path.join(raw_dir, f"off-reopened-open-{name}.json"), "w", encoding="utf-8", newline="\n") as fh:
                     json.dump({"path": path, "status": st, "error": err, "body": body}, fh, indent=1)
             return body
 
@@ -215,9 +244,17 @@ def t352_rows(dev, wait_ms, raw_dir):
         do("panoramaOpen", "/horizon/switch?to=panorama", "POST")
         do("panoramaBefore", f"/panorama?wait={wait_ms}", timeout=wait_ms / 1000 + 60)
         dev.adb("logcat", "-c", timeout=30)
-        row["activate"] = activate(dev, other)
+        row["out"], row["in"] = map_out(dev, fine), map_in(dev, fine)
         time.sleep(2.0)  # the open Panorama sees the new map set (its place goes stale) and reads again
-        do("panorama", f"/panorama?wait={wait_ms}", timeout=wait_ms / 1000 + 60)
+        # T589: removed and opened again are two changes of the map set, and an answer may fall between the view read for the first
+        # and the one read for the second: read until the opened map is in it, or the time is up (then what stands is judged).
+        row["panoramaReads"], until = 0, time.time() + wait_ms / 1000
+        while True:
+            p = do("panorama", f"/panorama?wait={wait_ms}", timeout=wait_ms / 1000 + 60)
+            row["panoramaReads"] += 1
+            if fine in (get(p, "work", "terrain", "demPacks") or []) and get(p, "candidates") is not None or time.time() > until:
+                break
+            time.sleep(0.5)
         do("horizon", f"/horizon?wait={wait_ms}", timeout=wait_ms / 1000 + 60)
         _, log = dev.adb("logcat", "-d", "-s", "Dystopo", timeout=60)
         do("mapBack", "/horizon/switch?to=map", "POST")
@@ -226,14 +263,12 @@ def t352_rows(dev, wait_ms, raw_dir):
                          "failed": [ln.strip()[-200:] for ln in lines if " failed" in ln][:10]}
         sm = summarize({"panoramaFirst": reads.get("panoramaBefore"), "panorama": reads.get("panorama"), "horizon": reads.get("horizon")})
         row["summary"] = {k: sm[k] for k in ("horizon", "panoramaFirst", "panorama")}
-        row["ok"] = not row["unread"] and row["activate"]["ok"]
+        row["ok"] = not row["unread"] and row["out"]["ok"] and row["in"]["ok"]
         row["seconds"] = round(time.time() - t0, 1)
         out["rows"].append(row)
     finally:
-        if out["storedPrimary"]:
-            dev.runas(f"echo {out['storedPrimary']} > files/packs/active; true")
-        else:
-            dev.runas("rm -f files/packs/active; true")
+        if fine not in fx.read_maps(dev)["inUse"]:
+            map_in(dev, fine)
     return out
 
 
@@ -356,6 +391,8 @@ def run(dev, out_path, wait_ms, from_dir=None, keep=False):
         table["memory"].append(p)
         print(f"[two-maps] memory after {after}: {json.dumps(p)}", file=sys.stderr, flush=True)
 
+    named_by_file(dev)
+    own = device_maps.Aside(lambda *a, timeout=60: dev.adb(*a, timeout=timeout)[1], fx.PACKAGE)
     try:
         mark("start")
         built = fx.build(from_dir)
@@ -363,6 +400,7 @@ def run(dev, out_path, wait_ms, from_dir=None, keep=False):
         if not built.get("ok"):
             table.update(ok=False, error=built.get("error"))
             return table
+        own.take()  # what a killed run left aside comes back first
         inst = fx.install(dev)
         table["install"] = inst
         if not inst.get("ok"):
@@ -392,7 +430,7 @@ def run(dev, out_path, wait_ms, from_dir=None, keep=False):
         table["t352"] = t352_rows(dev, wait_ms, raw_dir)
         mark("t352")
         between(dev, table, "t342")
-        table["t342"] = t342_collect(dev, wait_ms, raw_dir)  # T342: the rows with a map switched off (its block, below)
+        table["t342"] = t342_collect(dev, wait_ms, raw_dir)  # T342: the rows with a map removed and opened again (its block, below)
         mark("t342")
         between(dev, table, "t343")
         table["t343"] = t343_collect(dev, raw_dir)  # T343: the Download card at three places (its block, below)
@@ -402,7 +440,7 @@ def run(dev, out_path, wait_ms, from_dir=None, keep=False):
         table["t341"] = t341_collect(dev, raw_dir)  # T341: GET /why and the chip at the overview's zooms (its block, below)
         mark("t341")
         between(dev, table, "t354")
-        table["t354"] = t354_collect(dev, wait_ms, raw_dir)  # T354: GET /holdings against /why and the sky views, each map chosen in turn (its block, below)
+        table["t354"] = t354_collect(dev, wait_ms, raw_dir)  # T354: GET /holdings against /why and the sky views (its block, below)
         mark("t354")
         between(dev, table, "t356")
         table["t356"] = t356_collect(dev, raw_dir)  # T356: an area's z15 cells inside the coarse map, offline and with no source (its block, below)
@@ -424,6 +462,11 @@ def run(dev, out_path, wait_ms, from_dir=None, keep=False):
                 table["restore"] = fx.restore(dev)
             except Exception as e:
                 table["restore"] = {"ok": False, "error": f"{type(e).__name__}: {e}"[:300]}
+            try:
+                own.back()
+                dev.restart()
+            except Exception as e:
+                table["restore"] = {**table["restore"], "ok": False, "ownMaps": f"{type(e).__name__}: {e}"[:300]}
             mark("restore")
         table["seconds"] = round(time.time() - t0, 1)
     return table
@@ -473,8 +516,8 @@ def assertions(table):
         if r.get("place") == "outside" and r.get("network") == "on" and not (p.get("sweeps") and "online source" in (p.get("source") or "")):
             out.append({"what": "T340:outside-online", "row": row, "panorama": p.get("source"), "reason": p.get("reason")})
     # end T340
-    # T352: peaks in every row inside a map and the Panorama a skyline there; the peaks the same whichever map is primary;
-    # a map activated with the Panorama open leaves it a skyline and peaks, with no ClosedChannelException in logcat.
+    # T352: peaks in every row inside a map and the Panorama a skyline there; a map
+    # removed and opened again with the Panorama open leaves it a skyline and peaks, with no ClosedChannelException in logcat.
     rows = table.get("rows") or []
     for r in rows:
         sm = r.get("summary")
@@ -492,23 +535,20 @@ def assertions(table):
             out.append({"what": "T352:rows-missing"})
     else:
         extra = t.get("rows") or []
-        if [x.get("kind") for x in extra] != ["primary"] * len(fx.MAPS) + ["activate-open"]:
+        if [x.get("kind") for x in extra] != ["reopened-open"]:
             out.append({"what": "T352:rows", "kinds": [x.get("kind") for x in extra]})
         for x in extra:
-            row = f"t352/{x.get('kind')}/{x.get('primary') or x.get('activated')}"
+            row = f"t352/{x.get('kind')}/{x.get('reopened')}"
             if not x.get("ok"):
-                out.append({"what": "T352:unread", "row": row, "unread": x.get("unread")})
+                out.append({"what": "T352:unread", "row": row, "unread": x.get("unread"), "out": x.get("out"), "in": x.get("in")})
             sm = x.get("summary") or {}
             h, p = sm.get("horizon") or {}, sm.get("panorama") or {}
             if not h.get("peakCandidates"):
                 out.append({"what": "T352:horizon-peaks", "row": row, "reason": h.get("peaksReason")})
             if not p.get("candidates") or not p.get("sweeps"):
                 out.append({"what": "T352:panorama-peaks", "row": row, "candidates": p.get("candidates"), "sweeps": p.get("sweeps")})
-            if x.get("kind") == "activate-open" and (x.get("logcat") or {}).get("closedChannel"):
+            if (x.get("logcat") or {}).get("closedChannel"):
                 out.append({"what": "T352:closed-channel", "row": row, "logcat": x.get("logcat")})
-        prim = [((x.get("summary") or {}).get("horizon") or {}) for x in extra if x.get("kind") == "primary"]
-        if len({(h.get("peakCandidates"), h.get("source")) for h in prim}) > 1:
-            out.append({"what": "T352:primary-matters", "rows": [[h.get("peakCandidates"), h.get("source")] for h in prim]})
     # end T352
     # T342
     out += t342_assertions(table)
@@ -528,26 +568,24 @@ def assertions(table):
     return out
 
 
-# T342: a map switched off ("Use on this phone", `POST /areas/rows/off`). After the eight rows, with the network off and a
-# cold start (so nothing kept from the phases answers): the place inside both maps read with the fine map off, then on again
-# with no restart (the app's pid the same), then with both maps off; both are put back on at the end, whatever failed. With
-# the fine map off every reader is on the wide one (the maps in use, the Horizon's and the Panorama's terrain); on again the
-# fine one is read again; both off, the map says "No offline map here" with its action, never the first-run
-# card, and Storage still counts both maps (with the online sources off as well, put back at the end: the network off alone
-# leaves the phone's own reading of the sources counted as drawing). Depends on nothing an earlier part leaves: it switches
-# the network off and restarts the app itself; it needs only the fixture this part installed.
-T342_CASES = ["fine-off", "fine-on-again", "both-off"]
+# T342: a map removed and opened again (T589: it was switched off and on, until the switch went). After the eight rows, with the
+# network off and a cold start (so nothing kept from the phases answers): the place inside both maps read with the fine map
+# removed, then with its file opened again and no restart (the app's pid the same), then with both maps removed; both are opened
+# again at the end, whatever failed. With the fine map gone every reader is on the wide one (the maps in use, the Horizon's and
+# the Panorama's terrain); opened again it is read again; both gone, the phone holds no map and the first-run card shows (with the
+# online sources off as well, put back at the end: the network off alone leaves the phone's own reading of the sources counted
+# as drawing). Depends on nothing an earlier part leaves: it switches the network off and restarts the app itself; it needs only
+# the fixture this part installed.
+T342_CASES = ["fine-removed", "fine-opened-again", "both-removed"]
 
 
 def t342_collect(dev, wait_ms, raw_dir):
     place = next(p for p in fx.PLACES if p["id"] == "inside-both")
     wide, fine = fx.MAPS[0]["name"], fx.MAPS[1]["name"]
-    out = {"switches": [], "rows": []}
+    out = {"changes": [], "rows": []}
 
-    def switch(name, off):
-        st, body, err = dev.call(f"/areas/rows/off?name={name}&off={1 if off else 0}", "POST", timeout=120)
-        out["switches"].append({"name": name, "off": off, "status": st, "error": err, "inUse": get(body, "result", "inUse"),
-                                "offNames": get(body, "result", "offNames")})
+    def change(how, name):
+        out["changes"].append(how(dev, name))
 
     def read(case):
         row = read_row(dev, place, f"t342-{case}", wait_ms, raw_dir)
@@ -558,24 +596,19 @@ def t342_collect(dev, wait_ms, raw_dir):
                     raw[name] = json.load(fh).get("body")
             except (OSError, ValueError):
                 raw[name] = None
-        _, rows, _ = dev.call("/areas/rows")
-        _, storage, _ = dev.call("/storage")
-        stored = {p.get("name"): p.get("bytes") for p in (get(storage, "stores", "packs", "packs") or []) if isinstance(p, dict)}
         row.update(case=case, pid=fx.ad.app_pid(dev.exe, dev.serial),
-                   horizonMaps=get(raw["horizon"], "horizon", "terrain", "maps"), panoramaMaps=get(raw["panorama"], "work", "terrain", "maps"),
-                   off={r.get("pack"): r.get("off") for r in (get(rows, "rows") or []) if isinstance(r, dict) and r.get("pack")},
-                   storageBytes={n: stored.get(n) for n in (wide, fine)})
+                   horizonMaps=get(raw["horizon"], "horizon", "terrain", "maps"), panoramaMaps=get(raw["panorama"], "work", "terrain", "maps"))
         out["rows"].append(row)
 
     try:
         out["network"] = fx.network(dev, False)
         dev.restart()
-        switch(fine, True)
-        read("fine-off")
-        switch(fine, False)
-        read("fine-on-again")
-        switch(fine, True)
-        switch(wide, True)
+        change(map_out, fine)
+        read("fine-removed")
+        change(map_in, fine)
+        read("fine-opened-again")
+        change(map_out, fine)
+        change(map_out, wide)
         # No online source either (the server and the phone's own reading of the sources, as a11y's map-outside does): with
         # direct reading on, the map counts an online source as drawing the view even with the network off (T332's rule).
         _, st, _ = dev.call("/settings")
@@ -583,12 +616,13 @@ def t342_collect(dev, wait_ms, raw_dir):
         out["onlineBefore"] = {"server": (st or {}).get("server") or "", "direct": bool((d or {}).get("enabled", True))}
         dev.call("/settings?server=", "POST")
         dev.call("/firstrun/direct?on=0", "POST")
-        read("both-off")
+        read("both-removed")
     except Exception as e:
         out["error"] = f"{type(e).__name__}: {e}"[:300]
     finally:
-        switch(fine, False)
-        switch(wide, False)
+        for name in (wide, fine):
+            if name not in fx.read_maps(dev)["inUse"]:
+                change(map_in, name)
         before = out.get("onlineBefore")
         if before:
             dev.call("/settings?server=" + urllib.parse.quote(before["server"], safe=""), "POST")
@@ -598,15 +632,21 @@ def t342_collect(dev, wait_ms, raw_dir):
 
 def t342_assertions(table):
     out = []
+    # T418: outside every map the line shows only where nothing draws but the overview (`blank`); where tiles viewed earlier draw,
+    # none. Read in the eight rows (T589: with both maps switched off the message was the outside one too; both removed, it is the card).
+    for r in table.get("rows") or []:
+        m = get(r, "summary", "map") or {}
+        if m.get("mapMessage") == "outside" and bool(m.get("actionShown")) != (m.get("blank") is not False):
+            out.append({"what": "T342:outside-line", "row": f"{r.get('network')}/{r.get('place')}", "map": m})
     t = table.get("t342")
     if not isinstance(t, dict):
         return out  # not run: the phases failed before it (the table's error says why), or a table from before T342
     wide, fine = fx.MAPS[0]["name"], fx.MAPS[1]["name"]
     if t.get("error"):
         out.append({"what": "T342:error", "error": t["error"]})
-    for sw in t.get("switches") or []:
-        if sw.get("error"):
-            out.append({"what": "T342:switch", "switch": sw})
+    for c in t.get("changes") or []:
+        if not c.get("ok") or c.get("error"):
+            out.append({"what": "T342:change", "change": c})
     rows = {r.get("case"): r for r in t.get("rows") or []}
     for case in T342_CASES:
         r = rows.get(case)
@@ -617,28 +657,21 @@ def t342_assertions(table):
             out.append({"what": "T342:unread", "case": case, "unread": r.get("unread")})
         sm = r.get("summary") or {}
         in_use = [n for n in get(sm, "maps", "inUse") or [] if n != "world"]  # the built-in world overview is no map of the list
-        want_off = {"fine-off": {wide: False, fine: True}, "fine-on-again": {wide: False, fine: False}, "both-off": {wide: True, fine: True}}[case]
-        if {k: (r.get("off") or {}).get(k) for k in want_off} != want_off:
-            out.append({"what": "T342:rows-off", "case": case, "off": r.get("off")})
-        if any(not isinstance(b, int) or b <= 0 for b in (r.get("storageBytes") or {}).values()) or not r.get("storageBytes"):
-            out.append({"what": "T342:storage", "case": case, "storageBytes": r.get("storageBytes")})
-        if case == "fine-off":
+        if case == "fine-removed":
             for what, maps in (("inUse", in_use), ("horizon", r.get("horizonMaps")), ("panorama", r.get("panoramaMaps"))):
                 if list(maps or []) != [wide]:
-                    out.append({"what": f"T342:fine-off-{what}", "maps": maps})
-        if case == "fine-on-again":
+                    out.append({"what": f"T342:fine-removed-{what}", "maps": maps})
+        if case == "fine-opened-again":
             for what, maps in (("inUse", in_use), ("horizon", r.get("horizonMaps")), ("panorama", r.get("panoramaMaps"))):
                 if fine not in (maps or []):
-                    out.append({"what": f"T342:on-again-{what}", "maps": maps})
-            before = rows.get("fine-off", {}).get("pid")
+                    out.append({"what": f"T342:opened-again-{what}", "maps": maps})
+            before = rows.get("fine-removed", {}).get("pid")
             if not before or r.get("pid") != before:
                 out.append({"what": "T342:restarted", "pids": [before, r.get("pid")]})
-        if case == "both-off":
+        if case == "both-removed":
             m = sm.get("map") or {}
-            # T418: the line shows only where nothing draws but the overview (`blank`); where tiles viewed earlier draw, none.
-            line_ok = bool(m.get("actionShown")) if m.get("blank") is not False else not m.get("actionShown")
-            if in_use or m.get("mapMessage") != "outside" or not line_ok or m.get("noPack") or m.get("cardVisible"):
-                out.append({"what": "T342:both-off-message", "inUse": in_use, "map": m})
+            if in_use or m.get("mapMessage") != "nothingHeld" or not m.get("cardVisible") or m.get("actionShown"):
+                out.append({"what": "T342:both-removed-message", "inUse": in_use, "map": m})
     return out
 # end T342
 
@@ -651,7 +684,7 @@ def t342_assertions(table):
 # as the button opens it (T574: the polygon editor on the view, `POST /areas/draw?map=1`) at three views and its lines read (`GET /areas/picker`): the wide map only at z12 (held coarser: the
 # card says what is held and offers Download), the summit at z13 inside the fine map (held whole: the button says "Already on this
 # phone"; the card, opened all the same, says so and offers Download, since an area keeps what it names whatever becomes of the map) and outside both (nothing held: no line, Download). Depends on nothing an earlier part leaves: it switches the
-# network on and restarts the app itself, and the maps T342 switched off are back on by then.
+# network on and restarts the app itself, and the maps T342 removed are back by then.
 T343_VIEWS = [("wide-only", 12, "coarser"), ("inside-both", 13, "held"), ("outside", 12, "nothing")]
 
 
@@ -882,24 +915,18 @@ def t341_assertions(table):
 
 
 # T354
-# ADR 0066's lookup (`GET /holdings`) against what `/why`, `/horizon` and `/panorama` name, each map chosen last in turn
-# (`activate()`), at all four places. With the network off and a cold start (the online tile cache and the direct sources'
-# block cache emptied first, the app stopped for the second), so only the two maps answer: for each map made the primary, at
-# each place the camera at ZOOM, then `GET /holdings` and `GET /why` (both for that point and zoom), "Sky from here" and
+# ADR 0066's lookup (`GET /holdings`) against what `/why`, `/horizon` and `/panorama` name, at all four places. With the network off and a cold start (the online tile cache and the direct sources'
+# block cache emptied first, the app stopped for the second), so only the two maps answer: at each place the camera at ZOOM, then `GET /holdings` and `GET /why` (both for that point and zoom), "Sky from here" and
 # the Panorama with `?wait=`. Asserted per row: every read answered; `/why`'s `answersVector` and `answersDem` name the
 # lookup's `tilePathServes`, which (no cache, no area here) is its `serves`; the lookup's elevation members agree with the
 # order the Horizon view's and the Panorama's terrain read took its maps in (the maps both name, in the same order); where
 # a map's box holds the place, the lookup's `readZoom` is the Horizon's zoom; T565b (ADR 0089 item 5): inside both maps the
 # pick of the elevation's block (a z13 tile, inside the fine map's box) is the fine map, which is complete to z14 there, and
 # that of the map's block (a z11 tile, wider than the fine map, so only the wide one holds all of it) the wide map; the copy
-# picked is the one that serves, with the step that chose it named; the activated map is the one marked `chosen`. Across the
-# two primaries: at each place the same map serves (the map chosen last decides nothing). The stored primary is put back at the
-# end. Nothing here reads the clock but the waits; it depends on no earlier part's state (it switches the network off,
+# picked is the one that serves, with the step that chose it named. T589: until no map could be the first, each was in turn. Nothing here reads the clock but the waits; it depends on no earlier part's state (it switches the network off,
 # empties the caches and restarts itself), only on the fixture this part installed.
 def t354_collect(dev, wait_ms, raw_dir):
     out = {"rows": []}
-    _, active0 = dev.runas("cat files/packs/active 2>/dev/null; true")
-    out["storedPrimary"] = active0.strip() or None
     try:
         out["network"] = fx.network(dev, False)
         dev.adb("shell", "am", "force-stop", fx.PACKAGE, timeout=30)
@@ -907,57 +934,48 @@ def t354_collect(dev, wait_ms, raw_dir):
         dev.restart()
         _, _, err = dev.call("/online/cache/clear", "POST", timeout=120)
         out["onlineCacheCleared"] = not err
-        for m in fx.MAPS:
-            act = activate(dev, m["name"])
-            for place in fx.PLACES:
-                lat, lon = place["lat"], place["lon"]
-                row = {"chosen": m["name"], "activate": act["ok"], "place": place["id"], "inside": place["inside"], "errors": []}
-                reads = {}
+        for place in fx.PLACES:
+            lat, lon = place["lat"], place["lon"]
+            row = {"place": place["id"], "inside": place["inside"], "errors": []}
+            reads = {}
 
-                def do(name, path, method="GET", timeout=60, keep=True):
-                    st, body, err = dev.call(path, method, timeout=timeout)
-                    if err or body is None:
-                        row["errors"].append({"read": name, "path": path.split("?")[0], "status": st, "error": err or "no JSON body"})
-                    if keep:
-                        reads[name] = body
-                        if raw_dir:
-                            with open(os.path.join(raw_dir, f"t354-{m['name']}-{place['id']}-{name}.json"), "w", encoding="utf-8", newline="\n") as fh:
-                                json.dump({"path": path, "status": st, "error": err, "body": body}, fh, indent=1)
-                    return body
+            def do(name, path, method="GET", timeout=60, keep=True):
+                st, body, err = dev.call(path, method, timeout=timeout)
+                if err or body is None:
+                    row["errors"].append({"read": name, "path": path.split("?")[0], "status": st, "error": err or "no JSON body"})
+                if keep:
+                    reads[name] = body
+                    if raw_dir:
+                        with open(os.path.join(raw_dir, f"t354-{place['id']}-{name}.json"), "w", encoding="utf-8", newline="\n") as fh:
+                            json.dump({"path": path, "status": st, "error": err, "body": body}, fh, indent=1)
+                return body
 
-                do("camera", f"/camera?lat={lat}&lon={lon}&zoom={ZOOM}&bearing=0", "POST", keep=False)
-                time.sleep(3.0)
-                h = do("holdings", f"/holdings?z={ZOOM}&lat={lat}&lon={lon}")
-                w = do("why", f"/why?z={ZOOM}&lat={lat}&lon={lon}")
-                do("horizonOpen", f"/horizon/ui?lat={lat}&lon={lon}", "POST", keep=False)
-                hz = do("horizon", f"/horizon?wait={wait_ms}", timeout=wait_ms / 1000 + 60)
-                do("panoramaOpen", "/horizon/switch?to=panorama", "POST", keep=False)
-                pn = do("panorama", f"/panorama?wait={wait_ms}", timeout=wait_ms / 1000 + 60)
-                do("mapBack", "/horizon/switch?to=map", "POST", keep=False)
+            do("camera", f"/camera?lat={lat}&lon={lon}&zoom={ZOOM}&bearing=0", "POST", keep=False)
+            time.sleep(3.0)
+            h = do("holdings", f"/holdings?z={ZOOM}&lat={lat}&lon={lon}")
+            w = do("why", f"/why?z={ZOOM}&lat={lat}&lon={lon}")
+            do("horizonOpen", f"/horizon/ui?lat={lat}&lon={lon}", "POST", keep=False)
+            hz = do("horizon", f"/horizon?wait={wait_ms}", timeout=wait_ms / 1000 + 60)
+            do("panoramaOpen", "/horizon/switch?to=panorama", "POST", keep=False)
+            pn = do("panorama", f"/panorama?wait={wait_ms}", timeout=wait_ms / 1000 + 60)
+            do("mapBack", "/horizon/switch?to=map", "POST", keep=False)
 
-                def role(r):
-                    return {"serves": get(h, r, "serves"), "tilePathServes": get(h, r, "tilePathServes"), "depth": get(h, r, "depth"),
-                            "members": [x.get("name") for x in get(h, r, "members") or [] if isinstance(x, dict)],
-                            "holds": [x.get("holds") for x in get(h, r, "members") or [] if isinstance(x, dict)],
-                            "chosen": [x.get("name") for x in get(h, r, "members") or [] if isinstance(x, dict) and x.get("chosen")],
-                            "off": get(h, r, "off"), "networkAdds": get(h, r, "network", "adds"),
-                            "pick": {"copy": get(h, r, "pick", "copy"), "step": get(h, r, "pick", "step")}}  # T565b
-                row.update(
-                    vector=role("vector"), dem=role("dem"), readZoom=get(h, "readZoom"),
-                    whyVector=[x.get("name") for x in get(w, "maps") or [] if isinstance(x, dict) and x.get("answersVector")],
-                    whyDem=[x.get("name") for x in get(w, "maps") or [] if isinstance(x, dict) and x.get("answersDem")],
-                    whyPrimary=[x.get("name") for x in get(w, "maps") or [] if isinstance(x, dict) and x.get("primary")],
-                    horizonMaps=get(hz, "horizon", "terrain", "maps"), horizonZoom=get(hz, "horizon", "zoom"),
-                    panoramaMaps=get(pn, "work", "terrain", "maps"),
-                )
-                out["rows"].append(row)
+            def role(r):
+                return {"serves": get(h, r, "serves"), "tilePathServes": get(h, r, "tilePathServes"), "depth": get(h, r, "depth"),
+                        "members": [x.get("name") for x in get(h, r, "members") or [] if isinstance(x, dict)],
+                        "holds": [x.get("holds") for x in get(h, r, "members") or [] if isinstance(x, dict)],
+                        "networkAdds": get(h, r, "network", "adds"),
+                        "pick": {"copy": get(h, r, "pick", "copy"), "step": get(h, r, "pick", "step")}}  # T565b
+            row.update(
+                vector=role("vector"), dem=role("dem"), readZoom=get(h, "readZoom"),
+                whyVector=[x.get("name") for x in get(w, "maps") or [] if isinstance(x, dict) and x.get("answersVector")],
+                whyDem=[x.get("name") for x in get(w, "maps") or [] if isinstance(x, dict) and x.get("answersDem")],
+                horizonMaps=get(hz, "horizon", "terrain", "maps"), horizonZoom=get(hz, "horizon", "zoom"),
+                panoramaMaps=get(pn, "work", "terrain", "maps"),
+            )
+            out["rows"].append(row)
     except Exception as e:
         out["error"] = f"{type(e).__name__}: {e}"[:300]
-    finally:
-        if out["storedPrimary"]:
-            dev.runas(f"echo {out['storedPrimary']} > files/packs/active; true")
-        else:
-            dev.runas("rm -f files/packs/active; true")
     return out
 
 
@@ -969,13 +987,13 @@ def t354_assertions(table):
     if t.get("error"):
         out.append({"what": "T354:error", "error": t["error"]})
     rows = t.get("rows") or []
-    if len(rows) != len(fx.MAPS) * len(fx.PLACES):
+    if len(rows) != len(fx.PLACES):
         out.append({"what": "T354:rows", "rows": len(rows)})
     wide, fine = fx.MAPS[0]["name"], fx.MAPS[1]["name"]
     for r in rows:
-        row = f"t354/{r.get('chosen')}/{r.get('place')}"
-        if r.get("errors") or not r.get("activate"):
-            out.append({"what": "T354:unread", "row": row, "errors": r.get("errors"), "activate": r.get("activate")})
+        row = f"t354/{r.get('place')}"
+        if r.get("errors"):
+            out.append({"what": "T354:unread", "row": row, "errors": r.get("errors")})
             continue
         v, d = r.get("vector") or {}, r.get("dem") or {}
         for name, x in (("vector", v), ("dem", d)):
@@ -999,17 +1017,6 @@ def t354_assertions(table):
                 p = x.get("pick") or {}
                 if not str(p.get("copy")).startswith(f"map:{x.get('serves')}@") or not p.get("step"):
                     out.append({"what": f"T354:{name}-pick", "row": row, "serves": x.get("serves"), "pick": p})
-        for name, x in (("vector", v), ("dem", d)):
-            if any(c != r.get("chosen") for c in x.get("chosen") or []):
-                out.append({"what": f"T354:{name}-chosen", "row": row, "chosen": x.get("chosen")})
-        if r.get("whyPrimary") != [r.get("chosen")]:
-            out.append({"what": "T354:why-primary", "row": row, "primary": r.get("whyPrimary")})
-    by_place = {}
-    for r in rows:
-        by_place.setdefault(r.get("place"), set()).add(((r.get("vector") or {}).get("serves"), (r.get("dem") or {}).get("serves")))
-    for place, seen in by_place.items():
-        if len(seen) > 1:
-            out.append({"what": "T354:chosen-matters", "place": place, "serves": sorted(seen, key=str)})
     return out
 # end T354
 
@@ -1381,15 +1388,14 @@ def t368_assertions(table):
 # tile is served by the cache and, online, a map serves the vector tile; where the cache serves a tile the chip does not say
 # "on this phone"; online, where nothing on the phone serves the vector tile, the chip names the network (T341's z7.5 and
 # T339's outside), and offline outside both maps it says "no data here"; the button is shown only online, and reads "Already
-# on this phone" only where the chip says "on this phone"; the first-run card shows nowhere, and the map's message is
+# on this phone" only where the chip says "on this phone"; the first-run card shows nowhere there, and the map's message is
 # "outside" only offline outside both maps at z12 (`none` elsewhere; at z7.5 the view reaches the maps). The chip's word while a deeper tile is fetched behind a map:
 # the map serves now, so the map's (`OnlineView.sourceOf`); a cached elevation tile at a zoom a map stores is the map's too
 # (T368's rule; `GET /holdings` names the cache there, ranking it by the source's depth: T368's follow-up). Then search (`GET /search`, the index built first) for a name in
 # the coarse map from a point inside it only (found, `vector`) and from outside both (a sentence, no `vector`), each phase.
-# Last, offline with no server and the phone's own reading of the sources on (T342's and T332's follow-up): both maps off,
-# the map says "No offline map here" outside them and the chip "a map here is off" over them. Pinned: it switches
-# the network and restarts the app itself and empties the caches; the server, direct reading and the maps' off switches are
-# read first and put back; the clock only in its waits. It depends on no earlier part, only on the fixture this part installed.
+# Last, offline with no server and the phone's own reading of the sources on (T342's and T332's follow-up): both maps removed,
+# the phone holds no map: the first-run card shows. Pinned: it switches
+# the network and restarts the app itself and empties the caches; the server and direct reading are read first and put back, the maps opened again; the clock only in its waits. It depends on no earlier part, only on the fixture this part installed.
 T359_ZOOMS = [12, 7.5]
 T359_SEARCH = "Longmire"  # in the coarse map's index (a public place in the Rainier fixture)
 
@@ -1407,7 +1413,7 @@ def t359_row(dev, place, net, zoom, raw_dir):
     c = get(on, "chip") or {}
     return {"network": net, "place": place["id"], "inside": place["inside"], "zoom": zoom, "errors": [e for e in (e1, e2, e3) if e],
             "chip": c.get("text"), "source": c.get("source"), "column": c.get("column"), "chipNetwork": c.get("network"),
-            "served": c.get("served"), "offAhead": c.get("offAhead"),
+            "served": c.get("served"),
             "button": {k: get(c, "download", k) for k in ("shown", "text", "enabled")}, "verdict": get(c, "held", "verdict"),
             "holdings": {r: {"serves": get(h, r, "serves"), "tilePathServes": get(h, r, "tilePathServes")} for r in ("vector", "dem")},
             "allowed": get(h, "online", "allowed"), "mapMessage": get(fr, "mapMessage"), "cardVisible": get(fr, "cardVisible"),
@@ -1432,7 +1438,7 @@ def t359_search(dev, net):
 
 
 def t359_collect(dev, raw_dir):
-    out = {"rows": [], "search": [], "allOff": []}
+    out = {"rows": [], "search": [], "noMap": []}
     wide, fine = fx.MAPS[0]["name"], fx.MAPS[1]["name"]
     _, s0, _ = dev.call("/settings")
     _, d0, _ = dev.call("/firstrun/direct")
@@ -1449,21 +1455,20 @@ def t359_collect(dev, raw_dir):
                 for z in T359_ZOOMS:
                     out["rows"].append(t359_row(dev, place, net, z, raw_dir))
             out["search"] += t359_search(dev, net)
-        # Offline, no server, the phone's own reading on, both maps off.
+        # Offline, no server, the phone's own reading on, both maps removed.
         fx.network(dev, False)
         dev.call("/settings?server=", "POST")
         dev.call("/firstrun/direct?on=1", "POST")
-        for name in (fine, wide):
-            dev.call(f"/areas/rows/off?name={name}&off=1", "POST", timeout=120)
+        out["removed"] = [map_out(dev, name) for name in (fine, wide)]
         dev.restart()
-        for pid in ("inside-both", "outside"):
-            out["allOff"].append(t359_row(dev, next(p for p in fx.PLACES if p["id"] == pid), "all-off", ZOOM, raw_dir))
+        out["noMap"].append(t359_row(dev, next(p for p in fx.PLACES if p["id"] == "outside"), "no-map", ZOOM, raw_dir))
     except Exception as e:
         out["error"] = f"{type(e).__name__}: {e}"[:300]
     finally:
         try:
-            for name in (fine, wide):
-                dev.call(f"/areas/rows/off?name={name}&off=0", "POST", timeout=120)
+            for name in (wide, fine):
+                if name not in fx.read_maps(dev)["inUse"]:
+                    map_in(dev, name)
             dev.call("/settings?server=" + urllib.parse.quote(server0, safe=""), "POST")
             dev.call(f"/firstrun/direct?on={1 if direct0 else 0}", "POST")
             fx.network(dev, True)
@@ -1521,13 +1526,12 @@ def t359_assertions(table):
             out.append({"what": "T359:search-inside", "row": row, "search": s})
         elif s["place"] == "outside" and (s.get("coverage") == "vector" or not s.get("sentence")):
             out.append({"what": "T359:search-outside", "row": row, "search": s})
-    alloff = {r["place"]: r for r in t.get("allOff") or []}
     if not t.get("error"):
-        i, o = alloff.get("inside-both") or {}, alloff.get("outside") or {}
-        if i.get("source") != "a map here is off" or i.get("chipNetwork") is not False:
-            out.append({"what": "T359:all-off-chip", "chip": i.get("chip"), "network": i.get("chipNetwork")})
-        if o.get("mapMessage") != "outside" or o.get("cardVisible"):
-            out.append({"what": "T359:all-off-message", "mapMessage": o.get("mapMessage"), "card": o.get("cardVisible")})
+        o = (t.get("noMap") or [{}])[0]
+        if any(not x.get("ok") for x in t.get("removed") or [{}]):
+            out.append({"what": "T359:not-removed", "removed": t.get("removed")})
+        if o.get("mapMessage") != "nothingHeld" or not o.get("cardVisible"):
+            out.append({"what": "T359:no-map-message", "mapMessage": o.get("mapMessage"), "card": o.get("cardVisible")})
     return out
 # end T359
 
@@ -1535,7 +1539,7 @@ def t359_assertions(table):
 # T600
 # The step `edge-trails`: an area kept as public tiles over the fine map's west edge (ADR 0089 item 5, for the map view alone).
 # A stub server (this script, on the host, reached as 10.0.2.2) serves one made-up elevation tile everywhere and vector tiles of the public schema that
-# hold one numbered road and no trail, at the version it is told; the wide map is off, so the fine one and the area are the two
+# hold one numbered road and no trail, at the version it is told; the wide map is removed, so the fine one and the area are the two
 # copies. Read as the map reads them (`GET /osm/z/x/y.pbf`), offline, at the edge tiles of the place at z10, z12 and z14: each
 # holds the area's road and the map's `path`, is `edge:rainier-fine+area:<name>` in the request log, and `GET /holdings` names the
 # area for the tile there. The z14 tile east of it is the map's own: no road of the area's, though the map is smaller than a z11
@@ -1731,7 +1735,9 @@ def t600_collect(dev, raw_dir):
 
     try:
         fx.network(dev, True)
-        dev.call(f"/areas/rows/off?name={wide}&off=1", "POST", timeout=120)
+        out["wideOut"] = map_out(dev, wide)
+        if not out["wideOut"]["ok"]:
+            raise RuntimeError(f"the wide map is still there: {out['wideOut']}")
         dev.call("/online/cache/clear", "POST", timeout=120)
         dev.call("/settings?server=" + urllib.parse.quote(f"http://10.0.2.2:{port}", safe=""), "POST")
         time.sleep(3.0)
@@ -1774,7 +1780,7 @@ def t600_collect(dev, raw_dir):
         try:
             if area_id:
                 dev.call(f"/areas/{area_id}", "DELETE")
-            dev.call(f"/areas/rows/off?name={wide}&off=0", "POST", timeout=120)
+            map_in(dev, wide)
             fx.network(dev, True)
             dev.call("/settings?server=" + urllib.parse.quote(server0, safe=""), "POST")
             dev.call(f"/firstrun/direct?on={1 if direct0 else 0}", "POST")

@@ -23,8 +23,8 @@ Flow (each step is one entry in the JSON report, with the screenshot it took):
   settings    tap Settings, type --server into Settings > Sources, Save; the sheet must say "Connected: N maps" ("N packs" before T237)
   test        tap Test; again "Connected: N maps on <server>" (N is reported)
   choices-server  T220: close Settings; the same with a server set, "Choose from server" among them
-  download    tap "Download the map around me"; wait until the card is gone and the offline map is on the map (the
-              server builds it first: up to --timeout seconds)
+  download    tap "Download the map around me"; wait until the card is gone and the area is on the map (T589: an area
+              of tiles, up to --timeout seconds)
   choose      T220, with --choose-pack instead of download: tap "Choose from server", Download on that pack's row, wait
               for it to be installed, Close; the card is gone (the server builds nothing)
   map         raw frames (`screencap` without -p, T105) until contour brown covers at least --contour-min of the map
@@ -48,7 +48,7 @@ T80, --direct (no --server): the release install with no server and no pack read
   show-mont-blanc  the same at Mont Blanc (Copernicus and swissALTI3D) after a restart (the card is back)
   mobile-data      T83 (no Wi-Fi gates): wifi off, mobile data on, "Just look at the map" at Paradise renders from
                    the sources, and no screen text asks for Wi-Fi or mentions mobile data; wifi back on
-  download         "Download the map around me" at --download-at: the phone builds the pack itself
+  download         "Download the map around me" at --download-at: an area of tiles from the public sources
   offline          wifi and mobile data off, restart: the downloaded place renders with contours; network back on
 """
 import argparse
@@ -618,16 +618,15 @@ def run(args):
         while time.time() - t0 < args.timeout:
             nodes = dev.nodes()
             texts = dev.texts(nodes)
-            prog = [t for t in texts if re.match(r"^(Building on the server|Downloading|Finding your location|Download failed|Saved as)", t)]
+            prog = [t for t in texts if re.match(r"^(Downloading|Finding your location|Download failed)", t)]
             for p in prog:
                 if not seen or seen[-1] != p:
                     seen.append(p)
             fail = next((t for t in texts if t.startswith("Download failed") or "permission is off" in t or t.startswith("No location yet")), None)
             if fail:
                 return {"ok": False, "error": fail, "progress": seen[-12:], "png": dev.screencap("download-failed")[0]}
-            if "No map on this phone yet" not in texts and not any(t.startswith(("Building", "Downloading")) for t in prog):
-                return {"progress": seen[-12:], "waitS": round(time.time() - t0, 1), "png": dev.screencap("downloaded")[0],
-                        "packLine": next((t for t in texts if t.startswith("Saved as")), None)}
+            if "No map on this phone yet" not in texts and not prog:
+                return {"progress": seen[-12:], "waitS": round(time.time() - t0, 1), "png": dev.screencap("downloaded")[0]}
             time.sleep(2)
         return {"ok": False, "error": f"the card was still up after {args.timeout} s", "progress": seen[-12:], "png": dev.screencap("download-timeout")[0]}
 
@@ -833,7 +832,7 @@ def run_direct(args):
         seen = []
         while time.time() - t0 < args.timeout:
             texts = dev.texts()
-            prog = [t for t in texts if re.match(r"^(Building on this phone|Building on the server|Downloading|Finding your location|Download failed)", t)]
+            prog = [t for t in texts if re.match(r"^(Downloading|Finding your location|Download failed)", t)]
             for p in prog:
                 if not seen or seen[-1] != p:
                     seen.append(p)
@@ -891,7 +890,7 @@ def main():
                     help="stop after this step (e.g. test: only read a server's catalog, never ask it to build; with --direct, show-rainier stops at the card, before the tap)")
     ap.add_argument("--choose-pack", default="", help="T220: the server flow through \"Choose from server\": download this pack from the list instead of \"Download the map around me\" (the server builds nothing)")
     ap.add_argument("--font-scale", type=float, default=0, help="T220: the system font scale for the run (1.0, 2.0), put back at the end")
-    ap.add_argument("--timeout", type=float, default=300, help="seconds for the server build and download")
+    ap.add_argument("--timeout", type=float, default=300, help="seconds for the download")
     ap.add_argument("--settle-timeout", type=float, default=90)
     ap.add_argument("--contour-min", type=float, default=0.002)
     ap.add_argument("--out", default=os.path.join("out", "firstrun"))

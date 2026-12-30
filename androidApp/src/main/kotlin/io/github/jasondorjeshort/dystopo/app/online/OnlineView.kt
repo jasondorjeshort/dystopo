@@ -1,7 +1,7 @@
 package io.github.jasondorjeshort.dystopo.app.online
 
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
-import io.github.jasondorjeshort.dystopo.app.PacksRoutes
+import io.github.jasondorjeshort.dystopo.app.HoldingsRoutes
 import io.github.jasondorjeshort.dystopo.app.areas.Areas
 import io.github.jasondorjeshort.dystopo.packs.Holdings
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
@@ -10,24 +10,24 @@ import io.github.jasondorjeshort.dystopo.packs.PackBounds
  * The map view as online mode sees it: camera, visible box, and where its terrain comes from. T236 (ADR 0056 B3): [kept], the
  * tile the source was read from lies in an offline map on the list ([Areas.isRecorded]), so a cache hit there reads "on this
  * phone" and not "viewed earlier". T359 (ADR 0066 build task 5): [served], what serves the view's vector and elevation tiles by
- * the lookup ([Served]); [offAhead], a map that is off (T342) would serve one of them ahead of what serves now.
+ * the lookup ([Served]).
  */
 class OnlineView(
     val lat: Double, val lon: Double, val zoom: Double, val bounds: PackBounds?, val source: String, val kept: Boolean = false,
-    val served: Served? = null, val offAhead: Boolean = false,
+    val served: Served? = null,
     /** T360: the lookup's answer [resolve] read the source from, which the coverage panel turns into words (not in [json]). */
-    val here: PacksRoutes.HoldingsHere? = null,
+    val here: HoldingsRoutes.HoldingsHere? = null,
     /** T574: the box of the polygon "Download this area" would open with on this view ([io.github.jasondorjeshort.dystopo.app.areas.AreaDraw.fromView]): what the button judges, as its card does. */
     val start: PackBounds? = null,
 ) {
     fun json(): Map<String, Any?> = linkedMapOf(
         "lat" to lat, "lon" to lon, "zoom" to zoom, "source" to source, "kept" to kept,
         "bbox" to bounds?.let { listOf(it.minLon, it.minLat, it.maxLon, it.maxLat) },
-        "served" to served?.json(), "offAhead" to offAhead, // T359
+        "served" to served?.json(), // T359
         "start" to start?.let { listOf(it.minLon, it.minLat, it.maxLon, it.maxLat) }, // T574
     )
 
-    fun withSource(s: String, kept: Boolean = false) = OnlineView(lat, lon, zoom, bounds, s, kept, served, offAhead, here, start)
+    fun withSource(s: String, kept: Boolean = false) = OnlineView(lat, lon, zoom, bounds, s, kept, served, here, start)
 
     /**
      * T359: what serves the view's tiles now, by ADR 0066's lookup (`GET /holdings`' `tilePathServes`, the tile paths' own
@@ -76,7 +76,7 @@ class OnlineView(
 
         /**
          * T144: [view] with where its map comes from, published for [currentOnMain]. Not on the UI thread. T359 (ADR 0066 build
-         * task 5): from the lookup ([PacksRoutes.holdingsHere], what `GET /holdings` reports): the holding that serves the view's
+         * task 5): from the lookup ([HoldingsRoutes.holdingsHere], what `GET /holdings` reports): the holding that serves the view's
          * vector tile and the one that serves its elevation tile ([Served]), named in the chip's words by [sourceOf]; the online
          * tiles' records ([OnlineTiles.viewSource] for the elevation, [OnlineTiles.vectorSource] for the vector tile) only say,
          * where the network or the cache serves, whether the tile came this session, from the cache, or cut from a wider zoom.
@@ -86,7 +86,7 @@ class OnlineView(
         fun resolve(app: DystopoApp, view: OnlineView, publish: Boolean = true): OnlineView {
             val tiles = app.tiles
             val o = tiles.online
-            val here = runCatching { PacksRoutes.holdingsHere(app, view.zoom, view.lat, view.lon) }.getOrNull()
+            val here = runCatching { HoldingsRoutes.holdingsHere(app, view.zoom, view.lat, view.lon) }.getOrNull()
             val vName = here?.let { it.vectorPath ?: it.vectorNow.serving?.holding?.name }
             val dName = here?.let { it.demPath ?: it.demNow.serving?.holding?.name }
             fun kind(n: String?) = n?.let { name -> if (name == "cache") Holdings.Kind.CACHE else here?.holdings?.firstOrNull { it.name == name }?.kind }
@@ -116,12 +116,11 @@ class OnlineView(
             }
             val kept = source == AREA || (!gone && keys.any { k -> runCatching { Areas.isRecorded(k) }.getOrDefault(false) })
             val word = if (source == AREA) OnlineService.CACHED else source
-            val offAhead = here != null && (offAhead(here.vector) || offAhead(here.dem))
             if (publish) {
                 lastSource = word
                 lastKept = kept
             }
-            return OnlineView(view.lat, view.lon, view.zoom, view.bounds, word, kept, served, offAhead, here, view.start) // T360: here, the panel's
+            return OnlineView(view.lat, view.lon, view.zoom, view.bounds, word, kept, served, here, view.start) // T360: here, the panel's
         }
 
         /**
@@ -150,16 +149,6 @@ class OnlineView(
 
         /** T359: [sourceOf]'s order, the source furthest from the phone first. */
         private val FURTHEST = listOf(OnlineService.ONLINE, OnlineService.CACHED, OnlineTiles.WIDER, AREA, OnlineTiles.WORLD, OnlineTiles.PACK)
-
-        /**
-         * T359: a map that is off (T342) would serve [here]'s tile ahead of what serves it now: it stores deeper than the one
-         * that serves (or nothing on the phone serves the tile). Where it is coarser it would not serve, so the chip does not
-         * blame it. Pure, tested.
-         */
-        fun offAhead(here: Holdings.Here): Boolean {
-            val depth = here.serving?.depth ?: -1
-            return here.off.any { (it.stored(here.role)?.maxZoom ?: -1) > depth }
-        }
 
         /**
          * The source word from the records alone (before T359; kept for a view whose lookup failed): [online]

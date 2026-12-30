@@ -8,38 +8,6 @@ import kotlin.test.assertNull
 
 class PackDownloadTest {
     @Test
-    fun resolvesBothFilesOfAPackFromEitherUrl() {
-        val expected = PackSource(
-            "rainier-small",
-            "http://10.0.2.2:8687/out/rainier-small-dem.pmtiles",
-            "http://10.0.2.2:8687/out/rainier-small-outdoors.pmtiles",
-        )
-        assertEquals(expected, PackDownload.resolve("http://10.0.2.2:8687/out/rainier-small-dem.pmtiles"))
-        assertEquals(expected, PackDownload.resolve("http://10.0.2.2:8687/out/rainier-small-outdoors.pmtiles"))
-        assertEquals(expected, PackDownload.resolve("http://10.0.2.2:8687/out/rainier-small-osm.pmtiles"))
-        assertEquals(expected, PackDownload.resolve("http://10.0.2.2:8687/out/rainier-small"))
-        // The query string (e.g. a throttle for testing, or a signed URL) carries over to the sibling.
-        val q = PackDownload.resolve("https://example.org/packs/rainier-dem.pmtiles?kbps=200#frag")!!
-        assertEquals("https://example.org/packs/rainier-outdoors.pmtiles?kbps=200", q.vectorUrl)
-        assertEquals("https://example.org/packs/rainier-dem.pmtiles?kbps=200", q.demUrl)
-        // A name override keeps the remote file names.
-        val renamed = PackDownload.resolve("http://h/out/rainier-dem.pmtiles", name = "paradise")!!
-        assertEquals("paradise", renamed.name)
-        assertEquals("http://h/out/rainier-dem.pmtiles", renamed.demUrl)
-    }
-
-    @Test
-    fun rejectsUrlsThatDoNotNameAPack() {
-        assertNull(PackDownload.resolve("ftp://h/rainier-dem.pmtiles"))
-        assertNull(PackDownload.resolve("rainier-dem.pmtiles"))
-        assertNull(PackDownload.resolve("http://h"))
-        assertNull(PackDownload.resolve("http://h/"))
-        assertNull(PackDownload.resolve("http://h/dem.pmtiles"))
-        assertNull(PackDownload.resolve("http://h/planet.pmtiles"))
-        assertNull(PackDownload.resolve("http://h/rainier-dem.pmtiles", name = "../x"))
-    }
-
-    @Test
     fun parsesContentRange() {
         assertEquals(PackDownload.ContentRange(100, 199, 1000), PackDownload.parseContentRange("bytes 100-199/1000"))
         assertEquals(PackDownload.ContentRange(0, 9, null), PackDownload.parseContentRange("bytes 0-9/*"))

@@ -1,0 +1,126 @@
+"""T589: what a device step does with the debug build's own maps, now that no map can be switched off (ADR 0089 item 12).
+
+- `Aside`: with the app stopped, everything the phone holds of maps and areas is moved into a folder beside it, so a step starts on a
+  phone that holds nothing; `back()` deletes what the step left and moves it back. A run killed in between is mended by the next
+  `take()` or `back()`: the list of what was moved is written first.
+- `push_fixture`: the map files a step copies tiles from, in a folder the app never opens (`PackManager.fixtureFiles`).
+- `import_map`: those files opened as a user opens a file: an area, whose map's name differs from the file's.
+
+`adb` is a function (*args, timeout=) -> text, so both android-ui.py's and two-maps-fixture.py's devices fit. Tests: test_device_maps.py.
+"""
+import os
+import time
+import urllib.parse
+
+ASIDE = "step-aside"
+# What is moved: under files/, these; under no_backup/, all but what is not of maps (WorkManager's own database).
+FILES = ("areas", "packs", "routing", "search")
+NOT_MOVED = "androidx.work*"
+FIXTURE = "rainier"  # the fixture's name in ?pack=
+
+
+def take_script():
+    """Run in the app's data folder with the app stopped. An aside that is there already is never written over."""
+    return (f"[ ! -e {ASIDE} ] && mkdir -p {ASIDE}/files {ASIDE}/no_backup && "
+            f"{{ for n in {' '.join(FILES)}; do [ -e files/$n ] && echo files/$n; done; "
+            f"for p in no_backup/*; do case $p in no_backup/{NOT_MOVED}) ;; *) [ -e \"$p\" ] && echo \"$p\";; esac; done; true; }} > {ASIDE}/list && "
+            f"while read -r p; do mv \"$p\" \"{ASIDE}/$p\" || exit 1; done < {ASIDE}/list && echo taken")
+
+
+def back_script():
+    """The reverse. What is on the list and no longer aside is back already, and stays; anything else of maps is the step's."""
+    return (f"if [ -f {ASIDE}/list ]; then "
+            f"for p in {' '.join('files/' + n for n in FILES)} no_backup/*; do case $p in no_backup/{NOT_MOVED}) continue;; esac; "
+            f"if [ -e \"{ASIDE}/$p\" ] || ! grep -qxF \"$p\" {ASIDE}/list; then rm -rf \"$p\"; fi; done; "
+            f"while read -r p; do if [ -e \"{ASIDE}/$p\" ]; then mv \"{ASIDE}/$p\" \"$p\" || exit 1; fi; done < {ASIDE}/list; fi; "
+            f"rm -rf {ASIDE} && echo back")
+
+
+class Aside:
+    def __init__(self, adb, package):
+        self.adb, self.package = adb, package
+        self.external = f"/sdcard/Android/data/{package}/files"
+
+    def _run(self, script, word):
+        self.adb("shell", "am", "force-stop", self.package, timeout=30)
+        time.sleep(1)
+        out = self.adb("shell", f"run-as {self.package} sh -c '{script}'", timeout=300)
+        if word not in out.split():
+            raise RuntimeError(f"the phone's maps, {word}: {out.strip()[-300:]}")
+
+    def take(self):
+        self.back()
+        self.adb("shell", f"cd {self.external} && mkdir -p packs && mv packs {ASIDE}", timeout=60)
+        self._run(take_script(), "taken")
+
+    def back(self):
+        self._run(back_script(), "back")
+        self.adb("shell", f"cd {self.external} 2>/dev/null && [ -d {ASIDE} ] && rm -rf packs && mv {ASIDE} packs; true", timeout=60)
+
+
+def push_fixture(adb, package, dem, osm, name=FIXTURE):
+    """The pair [dem], [osm] as `name` in the fixture folder (left there: 109 MB once for all the steps); {"dem", "osm"}: their paths on the device."""
+    folder = f"/sdcard/Android/data/{package}/files/fixture/packs"
+    adb("shell", f"mkdir -p {folder}", timeout=30)
+    out = {}
+    for role, src, dst in (("dem", dem, f"{name}-dem.pmtiles"), ("osm", osm, f"{name}-outdoors.pmtiles")):
+        if not src:
+            continue
+        path = f"{folder}/{dst}"
+        if adb("shell", f"stat -c %s {path} 2>/dev/null; true", timeout=30).strip() != str(os.path.getsize(src)):
+            adb("push", src, path, timeout=900)
+        out[role] = path
+    adb("shell", f"chmod a+rw {folder}/*", timeout=30)
+    return out
+
+
+def import_map(call, paths, name=None, timeout=300):
+    """`POST /packs/import`: the answer with `area` (its id) and `map` (its map's name, as the readers give it)."""
+    q = "&".join(f"{k}={urllib.parse.quote(v, safe='')}" for k, v in {**paths, **({"name": name} if name else {})}.items())
+    code, r = call("POST", f"/packs/import?{q}", timeout=timeout)
+    if code != 200 or not (r or {}).get("area") or not r.get("map"):
+        raise RuntimeError(f"POST /packs/import: {code} {str(r)[:300]}")
+    return r
+
+
+def remove_map(call, area, timeout=60):
+    """The imported map's area deleted, and gone from the maps in use."""
+    code, r = call("DELETE", f"/areas/{area}", timeout=300)
+    if code != 200:
+        raise RuntimeError(f"DELETE /areas/{area}: {code} {str(r)[:200]}")
+    end = time.time() + timeout
+    while any(a.get("id") == area for a in files_of(call)):
+        if time.time() > end:
+            raise RuntimeError(f"the map of {area} is still there {timeout} s after its area was deleted")
+        time.sleep(0.5)
+
+
+def files_of(call):
+    return (call("GET", "/areas/files")[1] or {}).get("areas") or []
+
+
+def maps_over(call, lat, lon):
+    """The names of the maps in use whose box holds (lat, lon): the areas made of files (T585, T587), then the packs not moved yet."""
+    def holds(b):
+        return isinstance(b, list) and len(b) == 4 and b[0] <= lon <= b[2] and b[1] <= lat <= b[3]
+    areas = [a["mount"] for a in files_of(call) if holds(a.get("box")) and not a.get("removed") and not a.get("updating")]
+    rows = (call("GET", "/areas/rows")[1] or {}).get("rows") or []
+    return list(dict.fromkeys(areas + [r["pack"] for r in rows if r.get("pack") and holds(r.get("bounds"))]))
+
+
+def main(argv=None):
+    """`back --serial S`: the phone's maps and areas back after a run that was killed."""
+    import argparse
+    import sys
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import android_debug as ad
+    ap = argparse.ArgumentParser(description=main.__doc__)
+    ap.add_argument("cmd", choices=["back"])
+    ap.add_argument("--serial", required=True)
+    a = ap.parse_args(argv)
+    Aside(lambda *x, timeout=60: ad.adb(ad.adb_path(), a.serial, *x, timeout=timeout)[1], ad.DEBUG_PACKAGE).back()
+    print('{"ok": true}')
+
+
+if __name__ == "__main__":
+    main()

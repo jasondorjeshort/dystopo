@@ -14,12 +14,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
@@ -178,14 +175,6 @@ private fun CountrySheet() {
  */
 internal fun rowAction(row: OfflineMapList.Row, action: String, inputs: OfflineMapList.Inputs?, removing: (String, Boolean) -> Unit, done: () -> Unit) {
     val app = DystopoApp.instance
-    if (action == USE_ON_PHONE) { // T342: the row's switch
-        val pack = row.pack ?: return
-        thread(name = "dystopo-offline-map-off") {
-            runCatching { PackManager.get(app).setOff(pack, row.off != true) }.exceptionOrNull()?.let { android.util.Log.w(Areas.TAG, "${row.id}: $action failed", it) }
-            app.map.onMain { done() }
-        }
-        return
-    }
     if (action == OfflineMapList.STORAGE) {
         Areas.screenOpen = false
         io.github.jasondorjeshort.dystopo.app.storage.StorageUi.visible = true
@@ -237,15 +226,13 @@ internal fun PickerButton(text: String, onClick: () -> Unit) {
 /**
  * T234 (ADR 0056, B1a): one row of the one list ([OfflineMapList.Row]): its name, its state word and its size; a tap opens what
  * it holds, whether it counts in the budget, its shape, zooms and bounds, where it came from, and its actions (Show on map,
- * Start here, Update, Retry, Keep on this phone or Allow clearing, Rename, Remove ...). Rename edits here; [onAction] runs the
+ * Update, Retry, Keep on this phone or Allow clearing, Rename, Remove ...). Rename edits here; [onAction] runs the
  * rest ([runRowAction]). Replaces T75's area card, T91's pack note on it and T140's needs-newer card (the state word says it).
- * T361: the help icon of Start here ([START_HERE_HELP]) follows the action, or, on the map it chose, the line that says so;
- * T366: on the row that carries [startHelp] (the list's first open row with either), and the chosen map's line is never cut.
  * T366: under the name, a swatch in the outline's look and the level's name ([LevelSwatch]) before the size.
  */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-internal fun MapRow(row: OfflineMapList.Row, open: Boolean, help: Boolean = false, startHelp: Boolean = false, onAction: (String) -> Unit) {
+internal fun MapRow(row: OfflineMapList.Row, open: Boolean, onAction: (String) -> Unit) {
     var renaming by remember(row.id) { mutableStateOf<String?>(null) } // T142: the card's Rename
     Column(
         Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(8.dp)).clickable { Areas.toggleDetail(row.detailKey) }.padding(10.dp),
@@ -271,8 +258,6 @@ internal fun MapRow(row: OfflineMapList.Row, open: Boolean, help: Boolean = fals
         }
         // T576: on a line of its own, so a longer one never squeezes the name
         row.stateLine?.let { BasicText(it, style = TextStyle(color = toneColor(row.tone), fontSize = 13.sp, fontWeight = FontWeight.Bold)) }
-        // T342: "Use on this phone" on every map that opens, so whether it is used shows without opening the row.
-        row.off?.let { off -> UseOnPhone(row.id, off, help) { onAction(USE_ON_PHONE) } }
         // T576: Remove's question in place of the row's lines and actions while it is asked
         val asks = row.recordId?.takeIf { open && it == Areas.removeAsk && OfflineMapList.asksBeforeRemove(row) }
         if (asks != null) RemoveAsk(asks, row.name, row.removeWarns) { onAction(OfflineMapList.REMOVE) }
@@ -281,20 +266,13 @@ internal fun MapRow(row: OfflineMapList.Row, open: Boolean, help: Boolean = fals
         if (updates != null && update != null) UpdateAsk(updates, row.name, update.removePrefix(OfflineMapList.UPDATE_FROM)) { onAction(update) }
         if (open && asks == null && (updates == null || update == null)) {
             for (line in row.detail) {
-                if (line == OfflineMapList.STARTS_HERE) Row(verticalAlignment = Alignment.CenterVertically) { // T361; T366: never cut
-                    BasicText(line, Modifier.weight(1f, fill = false), style = TextStyle(color = Muted, fontSize = 12.sp))
-                    if (startHelp) HelpIcon("areas.startHere", flat = true) // [START_HERE_KEY]
-                } else BasicText(line, style = TextStyle(color = Muted, fontSize = 12.sp), maxLines = 3, overflow = TextOverflow.Ellipsis)
+                BasicText(line, style = TextStyle(color = Muted, fontSize = 12.sp), maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
             androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 for (a in row.actions) when (a) {
                     OfflineMapList.RENAME -> Action(a) { renaming = row.name }
                     OfflineMapList.REMOVE -> Action(a, Color(0xFFD73027)) { if (OfflineMapList.asksBeforeRemove(row)) Areas.removeAsk = row.recordId else onAction(a) } // T576
                     OfflineMapList.DISMISS -> Action(a, Muted) { onAction(a) }
-                    OfflineMapList.START_HERE -> Row(verticalAlignment = Alignment.CenterVertically) { // T361
-                        Action(a) { onAction(a) }
-                        if (startHelp) HelpIcon("areas.startHere", flat = true) // [START_HERE_KEY]
-                    }
                     else -> Action(a) { if (a.startsWith(OfflineMapList.UPDATE_FROM)) Areas.updateAsk = row.recordId else onAction(a) } // T585
                 }
             }
@@ -349,33 +327,6 @@ private fun UpdateAsk(id: String, name: String, source: String, onUpdate: () -> 
             Action(CANCEL, Muted) { Areas.updateAsk = null }
         }
     }
-}
-
-/**
- * T342: the row's switch, "Use on this phone", on by default; the whole line toggles it (a 48 dp target, role Switch). Off, the
- * line [OFF_LINE] follows. The switch shows the tapped state at once ([pending]) until the rows are read again. [help]: the
- * help icon ([USE_ON_PHONE_HELP]) on this row (the list's first switch only: one icon per key on a screen).
- */
-@Composable
-private fun UseOnPhone(id: String, off: Boolean, help: Boolean, onToggle: () -> Unit) {
-    var pending by remember(id, off) { mutableStateOf<Boolean?>(null) }
-    val on = !(pending ?: off)
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Row(
-            Modifier.weight(1f, fill = false).heightIn(min = 48.dp)
-                .toggleable(value = on, role = androidx.compose.ui.semantics.Role.Switch) { pending = !it; onToggle() }
-                .testTag("useOnPhone:$id"),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Box(
-                Modifier.size(width = 40.dp, height = 22.dp).background(if (on) Teal else Color(0xFFD8CEBE), RoundedCornerShape(11.dp)).padding(3.dp),
-                contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart,
-            ) { Box(Modifier.size(16.dp).background(Color.White, CircleShape)) }
-            BasicText(USE_ON_PHONE, style = TextStyle(color = Ink, fontSize = 14.sp))
-        }
-        if (help) HelpIcon("areas.useOnPhone") // [USE_ON_PHONE_KEY]
-    }
-    if (!on) BasicText(OFF_LINE, style = TextStyle(color = Color(0xFF8A5A00), fontSize = 12.sp))
 }
 
 /**
@@ -449,14 +400,12 @@ internal fun offlineMapInputs(app: DystopoApp = DystopoApp.instance, t: SheetTim
             records.filter { it.id in counted && !it.isWhole && it.raise == null && !Areas.peakNames(it) }.associate { it.id to known[it.id]?.saved }, // T573b
         counting = counting, // T618
         jobs = manager.downloads.snapshot().mapNotNull { OfflineMapList.Job.of(it) },
-        regionJob = runCatching { OfflineMapList.RegionJob.of(service.region.json(), now) }.getOrNull(),
         areaJob = areaJobNow(),
         queued = TripCorridors.queued,
         catalog = runCatching { t.of("catalog") { manager.catalogClient.rows() } }.getOrDefault(emptyList()).associate { it.pack.name to it.status },
         older = records.mapNotNull { r -> if (older[r.id].isNullOrEmpty()) null else r.id to Areas.fromOtherSource(r) }.toMap(),
-        active = manager.activeName(), units = AppSettings.units, now = now,
+        units = AppSettings.units, now = now,
         indexing = indexing, // T242
-        off = manager.offNames(), // T342
         lowerings = Areas.lowerings, // T386
         raiseBytes = records.filter { it.raise != null }.associate { r -> r.id to (Areas.raiseManifest(r.id)?.bytes ?: 0L) }, // T386
         areaQueued = queued, areaCut = cut, tidying = tidying, opensAt = AreaLoop.opensAt, stopped = AreaLoop.isStopped, trouble = AreaLoop.trouble, // T406, T573a
@@ -492,7 +441,6 @@ internal fun areaJobNow(): OfflineMapList.AreaJob? =
 internal fun runRowAction(row: OfflineMapList.Row, action: String, inputs: OfflineMapList.Inputs, app: DystopoApp = DystopoApp.instance): Map<String, Any?> {
     require(action in row.actions) { "${row.id} offers ${row.actions}, not '$action'" }
     val manager = PackManager.get(app)
-    val region = io.github.jasondorjeshort.dystopo.app.online.OnlineService.get(app).region
     val p = row.pack
     fun record() = row.recordId?.let { Areas.get(it) } ?: throw NoSuchElementException("no area for ${row.id}")
     fun hasJob(name: String) = manager.downloads.job(name)?.state.let { it == "queued" || it == "running" || it == "paused" || it == "failed" }
@@ -503,18 +451,11 @@ internal fun runRowAction(row: OfflineMapList.Row, action: String, inputs: Offli
             app.map.onMain { io.github.jasondorjeshort.dystopo.app.packs.PacksUi.lowered = true }
             linkedMapOf("camera" to io.github.jasondorjeshort.dystopo.app.packs.fitAbove(PackBounds(b[0], b[1], b[2], b[3])))
         }
-        // T361: the list stays open and the camera stays; the app opens on this map next time (the open view's pack candidate).
-        OfflineMapList.START_HERE -> manager.activate(p ?: throw IllegalStateException("${row.id} is not a pack"), moveCamera = false)
-            .also { io.github.jasondorjeshort.dystopo.app.PackView.activated(p) }
         // T406: an area's Update, Download again and Retry wait behind another area's download instead of failing
         OfflineMapList.UPDATE -> if (p != null) manager.catalogClient.update(p).json() else AreaDownload.startOrQueue(record())
         OfflineMapList.DOWNLOAD_AGAIN -> AreaDownload.startOrQueue(record())
         OfflineMapList.UPDATE_NOW -> AreaDownload.startOrQueue(record()) // T443d: a tap finishes the automatic refresh at once, uncounted
-        OfflineMapList.RETRY, OfflineMapList.RESUME_NOW -> when {
-            p == null -> AreaDownload.startOrQueue(record())
-            hasJob(p) -> manager.downloads.retry(p).json()
-            else -> region.retry()
-        }
+        OfflineMapList.RETRY, OfflineMapList.RESUME_NOW -> if (p == null) AreaDownload.startOrQueue(record()) else manager.downloads.retry(p).json()
         OfflineMapList.DISMISS -> linkedMapOf("area" to Areas.dismiss(record().id)?.json())
         OfflineMapList.BUILD_ROUTES -> DownloadWorker.buildFromRow(record()) // T473
         OfflineMapList.KEEP, OfflineMapList.ALLOW_CLEARING -> TripCorridors.userPin(record().id, action == OfflineMapList.KEEP).json()
@@ -539,10 +480,8 @@ internal fun runRowAction(row: OfflineMapList.Row, action: String, inputs: Offli
             plan.cancelArea?.let { id -> out["areaStopped"] = AreaDownload.unqueue(id) || AreaDownload.cancel(id) } // T406: the area stays
             plan.tripRemove?.let { out["area"] = TripCorridors.userRemove(it) }
             plan.cancelJob?.let { out["jobCancelled"] = manager.downloads.cancel(it) }
-            if (plan.cancelRegion) out["region"] = region.cancel()
             out["records"] = plan.records.mapNotNull { id -> Areas.get(id)?.let { Areas.remove(it.id) } }
             plan.deletePack?.let { name -> if (manager.find(name) != null || hasJob(name)) out["pack"] = manager.delete(name) }
-            plan.dismissRegion?.let { region.dismiss(it) }
             out
         }
         // T464 (ADR 0074's amendment): Continue goes on from where the limit of one tap stopped it, as a new download
@@ -658,28 +597,6 @@ internal fun CorridorWidthRow() {
  * here takes its text with it. `POST /help/open` opens the sheet. The budget and the corridor width are read when the
  * pop-up opens: the pinned budget as set, the corridor in the units setting ([UnitFormat.distance]).
  */
-/** T342 (R2 in docs/TASKS.md; ADR 0031: listed for the owner): the row's switch, its line when off, and its help. */
-internal const val USE_ON_PHONE = "Use on this phone"
-internal const val OFF_LINE = "Off: not used. Still stored, still counts toward the limit."
-internal const val USE_ON_PHONE_KEY = "areas.useOnPhone"
-internal val USE_ON_PHONE_HELP: List<HelpText> = listOf(
-    HelpText("areas.useOnPhone", USE_ON_PHONE, "${io.github.jasondorjeshort.dystopo.app.firstrun.Screens.OFFLINE_MAPS}, a map's row", show = { Areas.screenOpen = true }) {
-        "Turn off to stop the app using this map without deleting it. You can turn it on again at any time."
-    },
-)
-
-/**
- * T361 (ADR 0066, ADR 0031: listed for the owner): the help of a map's Start here, by what a user notices since depth comes
- * first (T354): where the app opens, the contours made ready first, and the map shown between two of equal detail.
- */
-internal const val START_HERE_KEY = "areas.startHere"
-internal val START_HERE_HELP: List<HelpText> = listOf(
-    HelpText("areas.startHere", OfflineMapList.START_HERE, "${io.github.jasondorjeshort.dystopo.app.firstrun.Screens.OFFLINE_MAPS}, a map's row", show = { Areas.screenOpen = true }) {
-        "The app opens on the map you start here, and its contour lines are made ready first. Where two maps cover a place " +
-            "in the same detail, this one is shown. Where another map is more detailed, that one is shown, whichever map you start here."
-    },
-)
-
 internal val AREAS_HELP: List<HelpText> = run {
     val show = { Areas.screenOpen = true }
     listOf(
@@ -691,7 +608,7 @@ internal val AREAS_HELP: List<HelpText> = run {
         HelpText("areas.corridor", "Corridors", "${io.github.jasondorjeshort.dystopo.app.firstrun.Screens.OFFLINE_MAPS}, the line under the title", show = show) { units ->
             corridorHelp(AppSettings.tripCorridorM, units)
         },
-    ) + START_HERE_HELP // T361
+    )
 }
 
 /**

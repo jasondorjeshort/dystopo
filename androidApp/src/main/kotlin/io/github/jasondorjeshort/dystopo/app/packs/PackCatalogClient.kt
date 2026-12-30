@@ -3,12 +3,14 @@ package io.github.jasondorjeshort.dystopo.app.packs
 import android.util.Log
 import io.github.jasondorjeshort.dystopo.app.AppSettings
 import io.github.jasondorjeshort.dystopo.app.PackFiles
+import io.github.jasondorjeshort.dystopo.app.areas.Areas
 import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.packs.CatalogPack
 import io.github.jasondorjeshort.dystopo.packs.CatalogStatus
 import io.github.jasondorjeshort.dystopo.packs.DerivedFile
 import io.github.jasondorjeshort.dystopo.packs.InstalledPack
 import io.github.jasondorjeshort.dystopo.packs.PackCatalog
+import io.github.jasondorjeshort.dystopo.packs.PackHash
 import io.github.jasondorjeshort.dystopo.packs.PackNames
 import io.github.jasondorjeshort.dystopo.packs.PackRole
 import io.github.jasondorjeshort.dystopo.packs.ShippedGraph
@@ -199,13 +201,17 @@ class PackCatalogClient(private val manager: PackManager, packsDir: File) {
 
     // --- catalog rows ---
 
-    /** One catalog pack as the device sees it. */
-    class Row(val pack: CatalogPack, val status: CatalogStatus, val installed: InstalledPack?, val job: Map<String, Any?>?) {
+    /** T589: the area that a catalog map is on this phone, by its name on the list. */
+    class Held(val id: String, val name: String)
+
+    /** One catalog pack as the device sees it. [area]: it is one by now, so there is nothing to download, update or remove here. */
+    class Row(val pack: CatalogPack, val status: CatalogStatus, val installed: InstalledPack?, val job: Map<String, Any?>?, val area: Held? = null) {
         fun json(): Map<String, Any?> = pack.json() + linkedMapOf(
             "status" to status.label,
             "installedHash" to installed?.hash,
             "installedFiles" to installed?.sha256?.mapKeys { it.key.label },
             "download" to job,
+            "area" to area?.let { linkedMapOf("id" to it.id, "name" to it.name) },
         )
     }
 
@@ -214,12 +220,21 @@ class PackCatalogClient(private val manager: PackManager, packsDir: File) {
         c ?: return emptyList()
         val local = manager.catalog().associateBy { it.name }
         val jobs = manager.downloads.snapshot().associateBy { it["name"] as? String }
+        val areas = MapFiles.files.all()
         return c.packs.map { p ->
             val job = jobs[p.name]
             val running = job?.get("state").let { it == "queued" || it == "running" }
             val inst = local[p.name]?.takeIf { it.dem != null || it.vector != null }?.let { installed(it) }
-            Row(p, CatalogStatus.of(p, inst, running), inst, job)
+            val area = if (inst == null) heldAs(p, areas)?.let(::held) else null
+            Row(p, if (area != null && !running) CatalogStatus.INSTALLED else CatalogStatus.of(p, inst, running), inst, job, area)
         }
+    }
+
+    private fun held(a: FileAreas.Area) = Held(a.id, Areas.get(a.id)?.name ?: a.name)
+
+    /** T589: refuses to fetch [p] beside the area that it is. */
+    private fun requireNoArea(p: CatalogPack) {
+        heldAs(p, MapFiles.files.all())?.let(::held)?.let { throw IllegalArgumentException("the map '${p.name}' is on this phone as the area '${it.name}'") }
     }
 
     private fun catalogInfo(p: CatalogPack) = linkedMapOf<String, Any?>("server" to server, "id" to p.id, "hash" to p.hash, "builtAt" to p.builtAt)
@@ -228,38 +243,17 @@ class PackCatalogClient(private val manager: PackManager, packsDir: File) {
     fun download(id: String, activate: Boolean = false): PackDownloader.Job {
         val p = current().find(id) ?: throw NoSuchElementException("no map '$id' in the catalog of $server")
         if (manager.catalog().any { it.name == p.name && (it.dem != null || it.vector != null) }) return update(p.name) // T65: vector-only packs too
+        requireNoArea(p)
         val s = server ?: throw IllegalStateException("no server")
         val files = p.files.associate { it.role to Triple(PackCatalog.resolveUrl(s, it.url), it.sha256, it.bytes) }
         val g = p.graph // T189
         return manager.downloads.startCatalog(p.name, files, emptySet(), update = false, activate = activate, catalog = catalogInfo(p), shipped = g, shippedUrl = g?.let { PackCatalog.resolveUrl(s, it.url) })
     }
 
-    /**
-     * T78: downloads (or updates) pack [id] of a nearby phone's [catalog] (its `/peer/catalog`), the archives from
-     * [source] (`peer://<host:port>`) through the same downloader: resumable, and every archive checked against the
-     * SHA-256 the other phone published. [label] names the phone in the job's catalog record (`via`).
-     */
-    fun downloadFrom(source: String, catalog: PackCatalog, id: String, activate: Boolean = false, label: String? = null): PackDownloader.Job {
-        val p = catalog.find(id) ?: throw NoSuchElementException("no map '$id' on $source")
-        val info = linkedMapOf<String, Any?>("server" to source, "id" to p.id, "hash" to p.hash, "builtAt" to p.builtAt, "via" to label)
-        val local = manager.catalog().firstOrNull { it.name == p.name && (it.dem != null || it.vector != null) }
-        val g = p.graph // T189: a peer's matching graph rides along too
-        val gUrl = g?.let { PackCatalog.resolveUrl(source, it.url) }
-        if (local == null) {
-            val files = p.files.associate { it.role to Triple(PackCatalog.resolveUrl(source, it.url), it.sha256, it.bytes) }
-            return manager.downloads.startCatalog(p.name, files, emptySet(), update = false, activate = activate, catalog = info, shipped = g, shippedUrl = gUrl)
-        }
-        val inst = installedNow(local)
-        val changed = CatalogStatus.changedRoles(p, inst)
-        require(changed.isNotEmpty()) { "the map '${p.name}' is already on this phone with the same content (${p.hash})" }
-        val files = p.files.filter { it.role in changed }.associate { it.role to Triple(PackCatalog.resolveUrl(source, it.url), it.sha256, it.bytes) }
-        return manager.downloads.startCatalog(p.name, files, p.files.map { it.role }.toSet() - changed, update = true, activate = false, catalog = info, shipped = g, shippedUrl = gUrl)
-    }
-
     /** Updates installed pack [name] to the catalog's content: only the archives whose SHA-256 differs are fetched. */
     fun update(name: String): PackDownloader.Job {
         val p = current(maxAgeMs = 0).packs.firstOrNull { it.name == name } ?: throw NoSuchElementException("no map '$name' in the catalog of $server")
-        val local = manager.catalog().firstOrNull { it.name == name } ?: throw NoSuchElementException("the map '$name' is not on this phone; download it")
+        val local = manager.catalog().firstOrNull { it.name == name } ?: requireNoArea(p).let { null } ?: throw NoSuchElementException("the map '$name' is not on this phone; download it")
         val inst = installedNow(local)
         val changed = CatalogStatus.changedRoles(p, inst)
         val removed = inst.sha256.keys - p.files.map { it.role }.toSet()
@@ -340,4 +334,11 @@ class PackCatalogClient(private val manager: PackManager, packsDir: File) {
         "packs" to rows.map { it.json() },
         "overlay" to CatalogOverlay.json(),
     )
+
+    companion object {
+        /** T589: the one of [areas] that catalog map [p] is on this phone: made of the pack of that name (T587), or of files with the same content. */
+        internal fun heldAs(p: CatalogPack, areas: List<FileAreas.Area>): FileAreas.Area? =
+            areas.firstOrNull { it.pack == p.name }
+                ?: areas.firstOrNull { a -> p.files.isNotEmpty() && p.files.all { f -> a.archives.any { PackHash.matches(f.sha256, it.dataset) } } }
+    }
 }

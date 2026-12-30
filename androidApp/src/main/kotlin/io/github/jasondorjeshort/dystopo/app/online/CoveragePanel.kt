@@ -16,7 +16,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.jasondorjeshort.dystopo.app.PacksRoutes
+import io.github.jasondorjeshort.dystopo.app.HoldingsRoutes
 import io.github.jasondorjeshort.dystopo.app.areas.DetailOutline
 import androidx.compose.ui.platform.testTag
 import io.github.jasondorjeshort.dystopo.app.help.HelpIcon
@@ -27,7 +27,7 @@ import kotlin.math.floor
 /**
  * T360 (ADR 0066 build task 6; `docs/ideas` triage of 2026-11-22, the owner's yes): the coverage panel, a section of the status
  * chip's open card that says, for the view's centre, what the phone holds there, which holding draws the view, and what the
- * network adds. Its words come from the lookup alone: [lines] reads one [PacksRoutes.HoldingsHere] (what `GET /holdings`
+ * network adds. Its words come from the lookup alone: [lines] reads one [HoldingsRoutes.HoldingsHere] (what `GET /holdings`
  * reports), the same answer [OnlineView.resolve] reads the chip's source from ([OnlineView.here]), so the panel, the chip and
  * the route cannot disagree. Nothing here ranks a holding or reads a map: the lookup's members, its order, its off maps, its
  * network member and its shallower maps ([Holdings.Here.shallower]) are turned into words, and nothing more.
@@ -77,19 +77,20 @@ object CoveragePanel {
     fun finerFrom(z: Int) = "finer at z$z and up"
     fun more(n: Int) = "and $n more"
 
-    /** The panel's lines for the lookup's answer [h] (every line, before [fit]). */
-    fun lines(h: PacksRoutes.HoldingsHere): List<String> =
-        lines(h.zoom, h.lat, h.lon, h.holdings, h.vector, h.dem, h.vectorPath ?: h.vectorNow.serving?.holding?.name, h.demPath ?: h.demNow.serving?.holding?.name)
+    /** The panel's lines for the lookup's answer [h] (every line, before [fit]); [shownName] the name the user knows a holding by. */
+    fun lines(h: HoldingsRoutes.HoldingsHere, shownName: (String) -> String = { it }): List<String> =
+        lines(h.zoom, h.lat, h.lon, h.holdings, h.vector, h.dem, h.vectorPath ?: h.vectorNow.serving?.holding?.name, h.demPath ?: h.demNow.serving?.holding?.name, shownName)
 
     /**
      * The lines for a view at [zoom] centred on ([lat], [lon]) whose vector tile's answer is [vector] and elevation tile's [dem]
-     * (one zoom deeper, as [PacksRoutes.holdingsHere] asks) over the lookup's inputs [holdings], with the holdings the tile paths
+     * (one zoom deeper, as [HoldingsRoutes.holdingsHere] asks) over the lookup's inputs [holdings], with the holdings the tile paths
      * draw from, [vectorServes] and [demPathServes] (by name, `cache` for the tiles kept from viewing; null: the tile paths'
-     * answer names none, and the lookup's own serving member stands, else nothing on the phone draws it).
+     * answer names none, and the lookup's own serving member stands, else nothing on the phone draws it). A line names a holding
+     * by [shownName]: a file's area is mounted under a name of its own ("rainier (file)"), the user's list has the area's.
      */
     fun lines(
         zoom: Double, lat: Double, lon: Double, holdings: List<Holdings.Holding>, vector: Holdings.Here, dem: Holdings.Here,
-        vectorServes: String?, demPathServes: String?,
+        vectorServes: String?, demPathServes: String?, shownName: (String) -> String = { it },
     ): List<String> {
         val net = vector.network ?: dem.network
         val allowed = net?.allowed == true
@@ -112,20 +113,19 @@ object CoveragePanel {
         val shown = all.values.filter { use(it.name) != null }
         val under = all.values.filter { use(it.name) == null && it.name in (vector.members + dem.members).map { m -> m.holding.name } }
         val out = ArrayList<String>()
-        shown.forEach { out += line(it, use(it.name)!!) }
-        stepDown(zoom, lat, lon, holdings, vector, dem, enlarged)?.let { out += it }
-        under.forEach { out += line(it, UNDER) }
-        (vector.off + dem.off).map { it.name }.distinct().filter { it !in all }.forEach { out += it + SEP + DetailOutline.Level.OFF.label }
+        shown.forEach { out += line(it, use(it.name)!!, shownName) }
+        stepDown(zoom, lat, lon, holdings, vector, dem, enlarged, shownName)?.let { out += it }
+        under.forEach { out += line(it, UNDER, shownName) }
         networkLine(zoom, vector, dem, roads, demServes)?.let { out += it }
         if (shown.isEmpty() && under.isEmpty() && (net == null || !allowed)) out.add(0, NOTHING)
         return out
     }
 
     /** One holding's line: its name, its level (maps and areas), what it draws ([use]). */
-    fun line(h: Holdings.Holding, use: String): String = when (h.kind) {
+    fun line(h: Holdings.Holding, use: String, shownName: (String) -> String = { it }): String = when (h.kind) {
         Holdings.Kind.CACHE -> CACHE_NAME + SEP + use
         Holdings.Kind.OVERVIEW -> OVERVIEW_NAME + SEP + use
-        else -> h.name + SEP + DetailOutline.levelOf(h.vector?.maxZoom, h.dem?.maxZoom).label + SEP + use
+        else -> shownName(h.name) + SEP + DetailOutline.levelOf(h.vector?.maxZoom, h.dem?.maxZoom).label + SEP + use
     }
 
     /**
@@ -133,7 +133,7 @@ object CoveragePanel {
      * ([Holdings.How.EDGE], deeper than what serves); else the map whose roads are [enlarged]; else the world overview serving
      * the vector tile where a map or an area holds the place from a deeper zoom on (its box holds the point, it starts below).
      */
-    fun stepDown(zoom: Double, lat: Double, lon: Double, holdings: List<Holdings.Holding>, vector: Holdings.Here, dem: Holdings.Here, enlarged: Holdings.Member?): String? {
+    fun stepDown(zoom: Double, lat: Double, lon: Double, holdings: List<Holdings.Holding>, vector: Holdings.Here, dem: Holdings.Here, enlarged: Holdings.Member?, shownName: (String) -> String = { it }): String? {
         for (here in listOf(vector, dem)) {
             val depth = here.serving?.depth ?: continue
             if (here.members.any { !it.serves && it.how == Holdings.How.EDGE && it.depth > depth }) return FINER_MAP_ENDS
@@ -145,7 +145,7 @@ object CoveragePanel {
                 !h.off && (h.kind == Holdings.Kind.MAP || h.kind == Holdings.Kind.AREA) &&
                     h.vector?.let { s -> s.minZoom > z && s.bounds?.let { b -> lon >= b.minLon && lon <= b.maxLon && lat >= b.minLat && lat <= b.maxLat } == true } == true
             }.minByOrNull { it.vector!!.minZoom }
-            if (ahead != null) return startsAt(ahead.name, ahead.vector!!.minZoom)
+            if (ahead != null) return startsAt(shownName(ahead.name), ahead.vector!!.minZoom)
         }
         if (enlarged != null) return enlarged(enlarged.depth)
         return null

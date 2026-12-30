@@ -16,7 +16,7 @@ import androidx.compose.ui.unit.dp
  * activity's content area). Written on the main thread.
  */
 object MapInsets {
-    /** The online indicator column at the top left (status chip, Download this region, credit line); null when hidden. */
+    /** The online indicator column at the top left (status chip, Download this area, credit line); null when hidden. */
     @Volatile var onlineChips: FloatArray? = null
         private set
 

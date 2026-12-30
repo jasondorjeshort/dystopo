@@ -25,7 +25,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -82,7 +81,7 @@ import kotlin.math.sinh
 import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /**
- * The Offline maps screen's state (main thread; `POST /packs/ui` and `POST /areas/ui` set it too).
+ * The Offline maps screen's state (main thread; `POST /areas/ui` sets it too).
  *
  * T235 (ADR 0056 B1b): one list, "Offline maps", for every map on the phone however it arrived; the Packs screen and the Offline
  * areas sheet were two. [visible] is the Areas state's open flag while no picker card stands over the map, so the top chips and
@@ -107,7 +106,7 @@ object PacksUi {
     /** T235: the fold "More ways to add a map" opened (true) or closed (false) by a tap; null: open while the list is empty. */
     var foldOpen by objectStateOf<Boolean?>(null)
 
-    /** Bumped to make the open screen fit the camera to the catalog again (`POST /packs/ui?catalog=1`). */
+    /** Bumped to make the open screen fit the camera to the catalog again (`POST /areas/ui?catalog=1`). */
     var fitRequest by objectStateOf(0)
 
     /** T57: bumped by `POST /packs/catalog/refresh` (and the Refresh chip) to reload the open catalog section. */
@@ -121,7 +120,7 @@ object PacksUi {
         detail = if (detail == key) null else key
     }
 
-    /** T57: the list's first visible item and how many rows it has (for `POST /packs/ui` answers; T235: every row of the one list). */
+    /** T57: the list's first visible item and how many rows it has (for `POST /areas/ui` answers; T235: every row of the one list). */
     @Volatile var firstVisibleItem = 0
     @Volatile var localRows = 0
 
@@ -133,9 +132,9 @@ object PacksUi {
     const val FROM_SERVER = "From server"
     const val EMPTY = "No offline maps yet. Choose a country or draw an area."
     const val FULL_LIST = "Full list"
-    const val LINK_LINE = "Download from a link (the address of <name>-dem.pmtiles)"
     const val IMPORT_LINE = "Or import <name>-dem.pmtiles (and -outdoors.pmtiles) from this phone"
     const val IMPORT = "Import"
+    fun onPhoneAs(area: String) = "On this phone as the area \"$area\""
 }
 
 private val Ink = Color(0xFF2B2420)
@@ -235,7 +234,7 @@ private const val ITEMS_BEFORE_ROWS = 2
  * drawn by [MapRow]: a tap opens its details and actions) or the empty line; the trip width row; T421 (ADR 0075): the heading
  * "Downloaded by the app · <total>" and the app's own rows (the sky views' kept reads, the trip's stretch, the world overview),
  * always shown; the fold "More ways to add a map" with the server's catalog under
- * "From server" (its outlines and fit as T53 made them), the link box and Import. The rows are T234's poll, every 1.5 s (0.7 s
+ * "From server" (its outlines and fit as T53 made them), and Import. The rows are T234's poll, every 1.5 s (0.7 s
  * while one is busy), with the outlines of every row on the map. T226's tap guard on both heights.
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -246,7 +245,6 @@ private fun OfflineMapsScreen(manager: PackManager, close: () -> Unit) {
     var inputs by remember { mutableStateOf(AreaCounts.last?.let { OfflineMapList.reopened(it, Areas.list).copy(areaJob = areaJobNow()) }) }
     var refresh by remember { mutableStateOf(0) } // bumped when a row's action ends, so the list reads again at once
     var removing by remember { mutableStateOf<Set<String>>(emptySet()) } // rows whose Remove runs (a pack has no T221 removal)
-    var url by remember { mutableStateOf("") }
     var message by remember { mutableStateOf<String?>(null) }
     // T53: the server's catalog
     val client = manager.catalogClient
@@ -369,7 +367,6 @@ private fun OfflineMapsScreen(manager: PackManager, close: () -> Unit) {
             else -> background("Removing $name") {
                 // An update's stopped download goes; the map it would have updated stays.
                 if (j["update"] == true) manager.downloads.cancel(name) else manager.delete(name)
-                io.github.jasondorjeshort.dystopo.app.online.OnlineService.get(DystopoApp.instance).region.dismiss(name)
             }
         }
     }
@@ -409,13 +406,8 @@ private fun OfflineMapsScreen(manager: PackManager, close: () -> Unit) {
             }
             item(key = "yours-heading") { SectionHeading(OfflineMapList.YOUR_AREAS) } // T421
             if (empty) item(key = "empty") { BasicText(PacksUi.EMPTY, style = TextStyle(color = Ink, fontSize = 14.sp)) }
-            val helpRow = rows.firstOrNull { it.off != null }?.id // T342: the switch's help icon on the first row that has one
-            // T366 (T361's follow-up): Start here's help icon on the first open row that shows Start here or the chosen map's line
-            val startHelpRow = rows.firstOrNull { r ->
-                r.detailKey in Areas.detailOpen && (OfflineMapList.START_HERE in r.actions || OfflineMapList.STARTS_HERE in r.detail)
-            }?.id
             items(yours, key = { it.id }) { row ->
-                MapRow(row, row.detailKey in Areas.detailOpen, help = row.id == helpRow, startHelp = row.id == startHelpRow) { action ->
+                MapRow(row, row.detailKey in Areas.detailOpen) { action ->
                     rowAction(row, action, base, { id, on -> removing = if (on) removing + id else removing - id }) { refresh++ }
                 }
             }
@@ -478,23 +470,8 @@ private fun OfflineMapsScreen(manager: PackManager, close: () -> Unit) {
                     )
                 }
             }
-            // The link box and Import, while the catalog is closed (at the lower height the catalog keeps the room, as before).
+            // Import, while the catalog is closed (at the lower height the catalog keeps the room, as before).
             if (foldShown && !catalogOpen) {
-                item(key = "link") {
-                    Column(Modifier.padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        BasicText(PacksUi.LINK_LINE, style = TextStyle(color = Muted, fontSize = 13.sp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            BasicTextField(
-                                url, { url = it },
-                                singleLine = true,
-                                textStyle = TextStyle(color = Ink, fontSize = 14.sp),
-                                modifier = Modifier.weight(1f).border(1.dp, Line, RoundedCornerShape(6.dp)).padding(10.dp),
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Chip("Download") { if (url.isNotBlank()) background("Starting download") { manager.downloads.start(url) } }
-                        }
-                    }
-                }
                 // T79: map files already on the phone (Downloads, a USB stick, a cloud drive) through the system file picker.
                 item(key = "import") {
                     Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -549,6 +526,7 @@ private fun CatalogRow(r: PackCatalogClient.Row, onShow: () -> Unit, onDownload:
             else BasicText(CatalogOverlay.statusText(r).uppercase(Locale.US), style = TextStyle(color = color, fontSize = 12.sp, fontWeight = FontWeight.Bold))
         }
         BasicText(DownloadStatus.sizeText(p.bytes), style = TextStyle(color = Ink, fontSize = 14.sp))
+        r.area?.let { BasicText(PacksUi.onPhoneAs(it.name), style = TextStyle(color = Ink, fontSize = 13.sp)) } // T589: its actions are on that row
         if (PacksUi.detail == key) {
             val parts = listOfNotNull(
                 if (p.minZoom != null && p.maxZoom != null) "z${p.minZoom}-${p.maxZoom}" else null,
@@ -574,7 +552,7 @@ private fun CatalogRow(r: PackCatalogClient.Row, onShow: () -> Unit, onDownload:
             else when (r.status) {
                 CatalogStatus.AVAILABLE -> Chip("Download", onClick = onDownload)
                 CatalogStatus.UPDATE -> { Chip("Update", onClick = onUpdate); Chip("Remove", onClick = onDelete) }
-                CatalogStatus.INSTALLED, CatalogStatus.CHECKING -> Chip("Remove", onClick = onDelete)
+                CatalogStatus.INSTALLED, CatalogStatus.CHECKING -> if (r.area == null) Chip("Remove", onClick = onDelete)
                 CatalogStatus.DOWNLOADING -> {}
             }
         }

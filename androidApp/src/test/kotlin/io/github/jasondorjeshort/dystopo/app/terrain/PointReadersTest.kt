@@ -90,8 +90,8 @@ class PointReadersTest {
         fun callers(call: String) = files.filter { call in code(it) }.toSet()
         assertEquals(setOf("terrain/TerrainRead.kt"), callers("Holdings.pointDepth("))
         assertEquals(setOf("terrain/TerrainRead.kt"), callers("MergedTerrain.pointZoom("))
-        assertEquals(setOf("terrain/TerrainRead.kt", "PacksRoutes.kt"), callers(".depthAt("))
-        assertEquals(setOf("PacksRoutes.kt"), callers("Holdings.readZoom("))
+        assertEquals(setOf("terrain/TerrainRead.kt", "HoldingsRoutes.kt"), callers(".depthAt("))
+        assertEquals(setOf("HoldingsRoutes.kt"), callers("Holdings.readZoom("))
     }
 
     @Test

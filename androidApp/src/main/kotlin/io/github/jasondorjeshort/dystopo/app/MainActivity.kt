@@ -327,7 +327,7 @@ private fun MapScreen(mapView: MapView, attribution: String, message: MapMessage
             )
         }
         StartupTrace.composing("compose OnlineOverlay")
-        io.github.jasondorjeshort.dystopo.app.online.OnlineOverlay() // T38: online indicator, Download this region
+        io.github.jasondorjeshort.dystopo.app.online.OnlineOverlay() // T38: online indicator, Download this area
         StartupTrace.composing("compose SearchOverlay")
         io.github.jasondorjeshort.dystopo.app.search.SearchOverlay() // T39: place search box
         StartupTrace.composing("compose NavOverlay")

@@ -1,6 +1,6 @@
 package io.github.jasondorjeshort.dystopo.app.online
 
-import io.github.jasondorjeshort.dystopo.app.PacksRoutes
+import io.github.jasondorjeshort.dystopo.app.HoldingsRoutes
 import io.github.jasondorjeshort.dystopo.packs.Holdings
 import io.github.jasondorjeshort.dystopo.packs.Holdings.Holding
 import io.github.jasondorjeshort.dystopo.packs.Holdings.Kind
@@ -16,7 +16,7 @@ import kotlin.test.assertTrue
 /**
  * T360: the coverage panel's lines are the lookup's answer and nothing else. Each case builds the lookup's inputs (the
  * two-maps fixture's pair over Mount Rainier, an area, the tile cache, the world overview, the online member), asks
- * [Holdings] as [PacksRoutes.holdingsHere] does, and reads the panel from that one answer.
+ * [Holdings] as [HoldingsRoutes.holdingsHere] does, and reads the panel from that one answer.
  */
 class CoveragePanelTest {
     private val wideBox = PackBounds(-121.95, 46.68, -121.45, 46.98)
@@ -34,21 +34,21 @@ class CoveragePanelTest {
 
     private fun online(allowed: Boolean = true, detail: Boolean = true) = Holdings.Online(14, allowed, detail, if (allowed) null else "offline", demMaxZoom = 15)
 
-    /** The lookup's answer as [PacksRoutes.holdingsHere] makes it (the tile paths' answer read from the maps and the overview, or [vectorPath]/[demPath]). */
-    private fun here(at: Pair<Double, Double>, zoom: Double, all: List<Holding>, on: Holdings.Online?, vectorPath: String? = null, demPath: String? = null): PacksRoutes.HoldingsHere {
+    /** The lookup's answer as [HoldingsRoutes.holdingsHere] makes it (the tile paths' answer read from the maps and the overview, or [vectorPath]/[demPath]). */
+    private fun here(at: Pair<Double, Double>, zoom: Double, all: List<Holding>, on: Holdings.Online?, vectorPath: String? = null, demPath: String? = null): HoldingsRoutes.HoldingsHere {
         val vz = floor(zoom).toInt()
         val dz = vz + 1
         val now = all.filter { !it.off && (it.kind == Kind.MAP || it.kind == Kind.OVERVIEW) }
         val v = Holdings.point(Role.VECTOR, at.first, at.second, vz, all, on)
         val d = Holdings.point(Role.DEM, at.first, at.second, dz, all, on)
         val rule = Holdings.vectorTile(vz, false, null, on, false)
-        return PacksRoutes.HoldingsHere(
+        return HoldingsRoutes.HoldingsHere(
             zoom, at.first, at.second, all, on, v, d, Holdings.point(Role.VECTOR, at.first, at.second, vz, now, on),
             Holdings.point(Role.DEM, at.first, at.second, dz, now, on), rule, null, vectorPath, demPath,
         )
     }
 
-    private fun lines(h: PacksRoutes.HoldingsHere) = CoveragePanel.lines(h)
+    private fun lines(h: HoldingsRoutes.HoldingsHere) = CoveragePanel.lines(h)
 
     @Test
     fun twoMapsEachShownForWhatItHoldsWholeTheNetworkFiner() {
@@ -66,6 +66,20 @@ class CoveragePanelTest {
         // At z14 the network's elevation (z15) is finer here; the same answer with the setting off says why it is not used.
         assertEquals("Online · finer here", lines(here(summit, 14.0, listOf(wide, fine), online())).last())
         assertEquals("Online · finer here · not used: More detail from online is off", lines(here(summit, 14.0, listOf(wide, fine), online(detail = false))).last())
+    }
+
+    /** T589: a map file that became an area is mounted as "<name> (file)"; every line says the area's own name, as its row in Offline maps does. */
+    @Test
+    fun aFilesAreaIsCalledByItsOwnName() {
+        val file = map("rainier (file)", wideBox, 14, 14)
+        val own = { name: String -> if (name == "rainier (file)") "My mountain" else name }
+        val h = here(wideOnly, 12.0, listOf(file, wide), online())
+        val all = CoveragePanel.lines(h, own)
+        assertTrue(all.any { it.startsWith("My mountain · Full detail") }, "$all")
+        assertTrue(all.any { it.startsWith("rainier-wide · ") }, "another map keeps its name: $all")
+        assertTrue(all.none { "(file)" in it }, "$all")
+        // The step-down line names it too: over the world overview, below the zoom the file starts at.
+        assertTrue("Coarser here: My mountain starts at z8" in CoveragePanel.lines(here(wideOnly, 5.0, listOf(file, world), online(allowed = false)), own))
     }
 
     @Test
@@ -91,12 +105,6 @@ class CoveragePanelTest {
         // The cache drawing the terrain: its own word, no level.
         val c = lines(here(wideOnly, 12.0, listOf(wide, cache), online(), demPath = "cache"))
         assertEquals(listOf("rainier-wide · Low detail · roads shown", "Viewed earlier · terrain shown"), c.take(2))
-    }
-
-    @Test
-    fun aMapThatIsOffIsNotUsed() {
-        val l = lines(here(summit, 13.0, listOf(wide, map("rainier-fine", fineBox, 14, 14, off = true)), online()))
-        assertEquals(listOf("rainier-wide · Low detail · shown", "rainier-fine · Not used", "Online · finer here"), l)
     }
 
     @Test

@@ -9,6 +9,7 @@ import io.github.jasondorjeshort.dystopo.app.blocks.BlockGather
 import io.github.jasondorjeshort.dystopo.app.blocks.ext
 import io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
+import io.github.jasondorjeshort.dystopo.app.packs.PacksUi
 import io.github.jasondorjeshort.dystopo.app.trips.Trips
 import io.github.jasondorjeshort.dystopo.areas.AreaDetail
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
@@ -29,14 +30,13 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  * - `POST /areas/download`: downloads an area. The area as a JSON body (`{"kind": "corridor", "line": [[lon, lat], ...],
  *   "bufferM": 500, "minZoom": 8, "maxZoom": 15}`, see [AreaOfInterest]) or query parameters (`bbox=w,s,e,n`,
  *   `line=lat,lon;lat,lon`, or `trip=<trip id or prefix>` for a kept route's corridor; with `bufferM`, `minZoom`,
- *   `maxZoom`, `name`, `contours=1`). A box is "Download this region" (a pack); a corridor is fetched into the tile
+ *   `maxZoom`, `name`, `contours=1`). A box is downloaded as its rectangle (T589), a corridor as it is, into the tile
  *   cache and pinned. `GET /areas/download`: progress; `DELETE /areas/download`: cancel. T157: `demMaxZoom` (body or
  *   query) caps the elevation below `maxZoom` (vector to `min(maxZoom, 14)`), or `detail=full|medium|less|roads` in the query sets
- *   the zooms (medium: `maxZoom` 14, `demMaxZoom` 13; its id differs from the less and full ones'); a box with a cap is
- *   refused (400: a region pack holds one zoom range).
+ *   the zooms (medium: `maxZoom` 14, `demMaxZoom` 13; its id differs from the less and full ones').
  * - T95: `POST /areas/plan` with the same parameters: the corridor's manifest size, tiles per route, and whether the
  *   pinned budget allows it (`fits`, `refusal`), with nothing started (what a trip's Offline button shows). T369: a box
- *   (`bbox=`) is planned as "Download this area" plans it, as a rectangle; with no server set the plan's `cap` (`direct`,
+ *   (`bbox=`) is planned as its rectangle, as it is downloaded; with no server set the plan's `cap` (`direct`,
  *   `vectorTiles`, `maxTiles` 3000, `maxBytes` 50000000, `over`, `refusal`) is the public vector source's cap, and over it
  *   `refusal` is the cap's sentence ("This area needs about 4,700 map tiles, and the public map source allows 3,000 a
  *   download. ..."), ahead of the budget's; every start refuses alike (409 with the sentence). `GET /areas/download` `cap`
@@ -51,7 +51,7 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   `blocks`, of them `missing` (`lacking`: a tile of it is nowhere on the phone) and `newer` at the source (`newerIn` its layers; null: not
  *   known), `heldBack`, and of its `tiles` `tilesHeld` and `tilesDone` (what an update does not have to fetch). T619: `bytesLeft` is about
  *   what makes it whole ([io.github.jasondorjeshort.dystopo.areas.TileSizes]). Null: the record alone says it.
- * - `POST /areas/{id}/pin?on=0|1`: pin or unpin (T91: 409 for a pack-backed area, which is never evicted); `DELETE /areas/{id}`: remove (a box's pack is deleted, a corridor's
+ * - `POST /areas/{id}/pin?on=0|1`: pin or unpin (T91: 409 for a pack-backed area, which is never evicted); `DELETE /areas/{id}`: remove (a map file of its own is deleted, a corridor's
  *   tiles leave the cache).
  * - T106: `POST /areas/{id}/retry` is the card's Retry (the corridor downloaded again, as Download again; 409 for a
  *   pack-backed area); `POST /areas/{id}/dismiss` its Dismiss on a failed, partial or refused download: the message
@@ -67,12 +67,19 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  * - `POST /areas/ui?open=1|0`: the Areas screen. T221: `detail=<id>` taps that area's row (its zooms and bounds open or close);
  *   T234: or a row id of `GET /areas/rows` (`pack:<name>`, `area:<id>`). T585: `updateFrom=<id>` opens the row of an opened file's area on
  *   the question of "Update from ..." (`updateFrom=0` takes it back); the action itself is `POST /areas/rows/action` with the row's own word.
+ * - `POST /areas/ui?show=true|false[&catalog=1|0][&fold=1|0][&full=1][&detail=]`: open or close the Offline maps list (T235,
+ *   ADR 0056 B1b: the one list; for screenshots; `POST /packs/ui` is its older name); `catalog=1` opens the fold "More ways to add a
+ *   map" and its "From server" section (the list at its lower height, catalog outlines on the map, camera fitted to them);
+ *   `fold=1|0` opens or closes the fold alone; `full=1` is the "Full list" action (the full height, the catalog closed). T222:
+ *   `detail=cat:<id>` opens a catalog row's detail and `pack:<name>` (or `job:<name>`) or `area:<id>` a row of the list, as a tap
+ *   on it does (empty: none). Answers `visible`, `detail`, `rowDetail` (the list's open rows), `catalogOpen`, `foldOpen` (null:
+ *   open while the list is empty), `height` (`full` or `lower`), `firstVisibleItem` and `localRows` (every row of the list).
  * - T585: `GET /areas/files`, the areas made of opened files ([io.github.jasondorjeshort.dystopo.app.packs.FileAreas]): per area its note
  *   (`archives`: `dataset`, `first` and `second` account, `gone`, `stays` why the copy stays, `unread`, `need`, `tries`; `updating`, `removed`) and
  *   `copies`, how many of its files' copies are on the phone; `progress`, `source`, this `start`, `unreadable` notes.
  * - T234 (ADR 0056, B1a), the one list of offline maps ([OfflineMapList]): `GET /areas/rows` gives
  *   `{rows:[{id,name,bytes,state,tone,detail,actions,pack,recordId,bounds,detailOpen}],count,ms}`, in the sheet's order, one row per
- *   pack name (`pack:<name>`: on the phone, named by a record, downloading, the region job's) and one per record with no pack or
+ *   pack name (`pack:<name>`: on the phone, named by a record, downloading) and one per record with no pack or
  *   unreadable (`area:<id>`); `state` is the row's word as drawn, `actions` the labels its opened row offers. `POST
  *   /areas/rows/action?id=<row id>&action=<label>` runs one as its tap does (Remove: every record naming the pack, then the pack and
  *   its download; an update or a trail-network fetch is only stopped) and answers its `result` with the rows after it.
@@ -81,10 +88,7 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   its download again runs or waits only stops it (`result.areaStopped`). T416: while the online cache's index is built, any of the
  *   three is queued for the count at once (`behind` `count`; the row adds "Starts by itself once the map tiles are counted.") and
  *   the count's end starts it, decided with the tiles counted.
- *   T342: each row's `off` is its "Use on this phone" switch (true: the map is off, false: on, null: a row without one);
- *   `POST /areas/rows/off?id=pack:<name>&off=1|0` sets it as the switch does, without a restart (`name=<pack>` for `id`), and
- *   answers its `result` (`off`, `records` changed, `listed`, `offNames`, `active`, `inUse`) with the rows after it.
- *   T366: each row's `level` (`full`, `medium`, `less`, `low`, `off`; [DetailOutline]) and `outline` (`colour`, `width`, `dash`,
+ *   T366: each row's `level` (`full`, `medium`, `less`, `low`; [DetailOutline]) and `outline` (`colour`, `width`, `dash`,
  *   `dots`, `fill`, `night`: how its outline and swatch are drawn in the map's palette now).
  *   T421 (ADR 0075): each row's `section` (`yours`, `app`: "Your areas", then "Downloaded by the app"); the app's rows are the sky
  *   views' kept reads (`area:<id>`), `app:trip` ("Held for this trip", while navigating) and `app:world` ("World overview (built
@@ -187,13 +191,13 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   records a drawn area as a finished tile area from tiles already on the phone, with no request to the network: the area
  *   (a polygon `ring=lat,lon;...`, by default a ring around Paradise on Mount Rainier; `detail=full|medium|less`, medium by
  *   default; `name=`, "Paradise tiles" by default) gets the vector tiles of its download's rows that the pack <name>'s vector
- *   archive holds, copied into the online cache under the keys an area download writes (`Areas.keyPrefixes`, the current
+ *   archive holds (T589: its files in the external folder's `fixture/packs`, never opened as a map, else the map <name>'s), copied into the online cache under the keys an area download writes (`Areas.keyPrefixes`, the current
  *   version), a manifest of those rows (the vector item only: tiles the pack lacks are left out, the elevation is not
  *   seeded) and a record `done`, pinned, from the online source in use (409 without one). `skipOpen=1` copies as a download
  *   does next to an open map ([Reconciler]): a tile an open map answers is left out of the cache but stays in the
  *   manifest, so the area holds fewer tiles than its shape (with the pack on, none). Answers `id`, `name`, `zooms`,
  *   `copied`, `skippedOpenMap` and `outsidePack` per zoom, `bytes`, `ms`, `keyPrefix`, `network` false and the record.
- *   `DELETE /areas/{id}` removes it with its tiles. The pack is read even while it is off (`POST /areas/rows/off`).
+ *   `DELETE /areas/{id}` removes it with its tiles.
  *   T378: `dem=1` (default off) also copies the pack's elevation tiles of the area's elevation rows (its download's `dem` item,
  *   to the detail's elevation zoom) under the keys a download writes, and the manifest gets that item: the area then holds its
  *   terrain with the pack off and no network (the sky views' step); answers add `demCopied` per zoom and `demBytes`.
@@ -318,7 +322,7 @@ object AreaRoutes {
     private val item = Regex("^/areas/(a[0-9a-f]{4,16})(/manifest|/pin|/retry|/dismiss|/rename|/edit|/remove)?$") // T575: /edit; T576: /remove
 
     fun handle(app: DystopoApp, r: Request): Response? {
-        if (r.path != "/areas" && !r.path.startsWith("/areas/") && r.path != "/wants" && !r.path.startsWith("/wants/")) return null // T444c: /wants
+        if (r.path != "/areas" && !r.path.startsWith("/areas/") && r.path != "/wants" && !r.path.startsWith("/wants/") && r.path != "/packs/ui") return null // T444c: /wants
         return try {
             route(app, r)
         } catch (e: NoSuchElementException) {
@@ -328,6 +332,35 @@ object AreaRoutes {
         } catch (e: IllegalStateException) {
             Response.json(mapOf("error" to e.message), 409)
         }
+    }
+
+    /** `POST /areas/ui?show=`, see the class comment. */
+    private fun listUi(app: DystopoApp, r: Request): Response {
+        val show = r.query["show"] != "false"
+        fun flag(k: String) = r.query[k]?.let { it == "1" || it == "true" }
+        val catalog = flag("catalog")
+        val fold = flag("fold")
+        val answer = app.map.onMain {
+            PacksUi.visible = show
+            if (catalog != null) PacksUi.catalogOpen = catalog
+            if (catalog == true) PacksUi.fitRequest++
+            if (fold != null) { PacksUi.foldOpen = fold; if (!fold) PacksUi.catalogOpen = false } // T235
+            if (flag("full") == true) { PacksUi.catalogOpen = false; PacksUi.lowered = false } // T235: "Full list"
+            r.query["detail"]?.let { d -> // T222; T235: a row of the one list opens as its tap does
+                val row = d.replace(Regex("^job:"), OfflineMapList.PACK)
+                when {
+                    d.isEmpty() -> { PacksUi.detail = null; Areas.detailOpen = emptySet() }
+                    d.startsWith("cat:") -> PacksUi.detail = d
+                    row.startsWith(OfflineMapList.AREA) -> Areas.detailOpen += row.removePrefix(OfflineMapList.AREA)
+                    else -> Areas.detailOpen += row
+                }
+            }
+            linkedMapOf(
+                "visible" to show, "detail" to PacksUi.detail, "rowDetail" to Areas.detailOpen.toList(),
+                "catalogOpen" to PacksUi.catalogOpen, "foldOpen" to PacksUi.foldOpen, "height" to (if (PacksUi.catalogOpen || PacksUi.lowered) "lower" else "full"),
+            )
+        }
+        return Response.json(answer + mapOf("firstVisibleItem" to PacksUi.firstVisibleItem, "localRows" to PacksUi.localRows)) // T57
     }
 
     private fun route(app: DystopoApp, r: Request): Response {
@@ -346,7 +379,7 @@ object AreaRoutes {
             "GET" to "/areas/download" -> return Response.json((AreaDownload.json() ?: mapOf("state" to "idle")) + jobJson(app) + ("loop" to AreaLoop.json())) // T508: the runner
             "DELETE" to "/areas/download", "POST" to "/areas/download/cancel" -> return Response.json(mapOf("cancelled" to AreaDownload.cancel(), "download" to AreaDownload.json()))
             "POST" to "/areas/download" -> return Response.json(download(r), 202)
-            "POST" to "/areas/plan" -> return Response.json(AreaDownload.plan(planArea(area(r).second)).json())
+            "POST" to "/areas/plan" -> return Response.json(AreaDownload.plan(AreaDownload.tiled(area(r).second)).json())
             "POST" to "/areas/trim" -> return Response.json(trim(r))
             "GET" to "/areas/trips" -> return Response.json(TripCorridors.json()) // T130
             "POST" to "/areas/trips" -> { // T130: a reconcile now (`wait=ms` answers after it)
@@ -361,7 +394,9 @@ object AreaRoutes {
                 r.query["on"]?.let { AheadPrefetch.enabled = it == "1" || it == "true" }
                 return Response.json(AheadPrefetch.json())
             }
+            "POST" to "/packs/ui" -> return listUi(app, r) // the older name, which tools/ asks
             "POST" to "/areas/ui" -> {
+                if ("show" in r.query) return listUi(app, r)
                 val open = r.query["open"] != "0"
                 app.map.onMain {
                     Areas.screenOpen = open
@@ -382,12 +417,6 @@ object AreaRoutes {
             }
             "GET" to "/areas/files" -> return Response.json(io.github.jasondorjeshort.dystopo.app.packs.MapFiles.json()) // T585
             "GET" to "/areas/rows" -> return Response.json(rowsJson()) // T234
-            "POST" to "/areas/rows/off" -> { // T342: a map's "Use on this phone"
-                val name = r.query["name"] ?: r.query["id"]?.removePrefix(OfflineMapList.PACK)?.takeIf { r.query["id"]!!.startsWith(OfflineMapList.PACK) }
-                    ?: throw IllegalArgumentException("id=pack:<name> (GET /areas/rows) or name=<map>")
-                val off = when (r.query["off"]) { "1", "true" -> true; "0", "false" -> false; else -> throw IllegalArgumentException("off=1|0") }
-                return Response.json(linkedMapOf("id" to OfflineMapList.PACK + name, "result" to io.github.jasondorjeshort.dystopo.app.packs.PackManager.get(app).setOff(name, off)) + rowsJson())
-            }
             "POST" to "/areas/fixture/tiles" -> return Response.json(seedTileArea(app, r.query)) // T377: the wave's fixture
             "GET" to "/areas/roads" -> return Response.json(RoadsRows.json()) // T434
             "POST" to "/areas/roads/get" -> return Response.json(RoadsRows.get(r.query["country"] ?: throw IllegalArgumentException("country=<code> (GET /areas/roads offers)")) + rowsJson()) // T434
@@ -581,15 +610,6 @@ object AreaRoutes {
         )
     }
 
-    /**
-     * T369: a box's plan as "Download this area" plans it ([regionArea]: the box as a rectangle at its zooms), so `POST
-     * /areas/plan?bbox=` reads the size and the cap's refusal; any other shape as it is.
-     */
-    private fun planArea(a: AreaOfInterest): AreaOfInterest {
-        val s = a.shape as? io.github.jasondorjeshort.dystopo.areas.AreaShape.Box ?: return a
-        return regionArea(io.github.jasondorjeshort.dystopo.packs.PackBounds(s.west, s.south, s.east, s.north), a.maxZoom, a.name).let { it.withZooms(a.minZoom, a.maxZoom, a.demMaxZoom) }
-    }
-
     /** T377: the fixture's default ring, around Paradise on Mount Rainier (a public place), inside the Rainier pack. */
     /** T413: the record states the fixture writes (`state=`). */
     private val FIXTURE_STATES = listOf("done", "partial", "failed", "cancelled", "downloading")
@@ -602,9 +622,9 @@ object AreaRoutes {
      */
     private fun seedTileArea(app: DystopoApp, q: Map<String, String>): Map<String, Any?> {
         val t0 = System.currentTimeMillis()
-        val packName = q["pack"] ?: throw IllegalArgumentException("pack=<name> (GET /areas/rows: pack:<name>)")
-        val listed = io.github.jasondorjeshort.dystopo.app.packs.PackManager.get(app).find(packName) ?: throw NoSuchElementException("no pack '$packName' on the phone")
-        val vector = listed.files.vector ?: throw IllegalArgumentException("pack '$packName' has no vector archive")
+        val packName = q["pack"] ?: throw IllegalArgumentException("pack=<name> (its files in fixture/packs of the app's external folder)")
+        val files = io.github.jasondorjeshort.dystopo.app.packs.PackManager.get(app).fixtureFiles(packName) ?: throw NoSuchElementException("no pack '$packName' on the phone")
+        val vector = files.vector ?: throw IllegalArgumentException("pack '$packName' has no vector archive")
         val service = OnlineService.get(app)
         val fetcher = service.fetcher ?: throw IllegalStateException("no online source in use (an area's tiles are kept under its keys)")
         val ring = (AreaOfInterest.fromQuery(mapOf("ring" to (q["ring"] ?: FIXTURE_RING))).shape as io.github.jasondorjeshort.dystopo.areas.AreaShape.Polygon).rings.single()
@@ -649,7 +669,7 @@ object AreaRoutes {
         val demCopied = sortedMapOf<Int, Int>()
         var demBytes = 0L
         val demItem = if (q["dem"] != "1") null else {
-            val dem = listed.files.dem ?: throw IllegalArgumentException("pack '$packName' has no elevation archive")
+            val dem = files.dem ?: throw IllegalArgumentException("pack '$packName' has no elevation archive")
             val want = AreaDownload.localManifest(area, fetcher.server).items.filterIsInstance<io.github.jasondorjeshort.dystopo.areas.TilesItem>()
                 .firstOrNull { it.route == io.github.jasondorjeshort.dystopo.areas.AreaManifest.ROUTE_DEM } ?: throw IllegalStateException("the area's manifest has no elevation item")
             val demPrefix = Areas.keyPrefixes(want.route, fetcher.server, held = false).first()
@@ -714,9 +734,9 @@ object AreaRoutes {
      */
     private fun seedRoadsRow(app: DystopoApp, q: Map<String, String>): Map<String, Any?> {
         val t0 = System.currentTimeMillis()
-        val packName = q["pack"] ?: throw IllegalArgumentException("pack=<name> (GET /areas/rows: pack:<name>)")
-        val listed = io.github.jasondorjeshort.dystopo.app.packs.PackManager.get(app).find(packName) ?: throw NoSuchElementException("no pack '$packName' on the phone")
-        val vector = listed.files.vector ?: throw IllegalArgumentException("pack '$packName' has no vector archive")
+        val packName = q["pack"] ?: throw IllegalArgumentException("pack=<name> (its files in fixture/packs of the app's external folder)")
+        val files = io.github.jasondorjeshort.dystopo.app.packs.PackManager.get(app).fixtureFiles(packName) ?: throw NoSuchElementException("no pack '$packName' on the phone")
+        val vector = files.vector ?: throw IllegalArgumentException("pack '$packName' has no vector archive")
         val fetcher = OnlineService.get(app).fetcher ?: throw IllegalStateException("no online source in use (a row's tiles are kept under its keys)")
         val country = io.github.jasondorjeshort.dystopo.boundaries.Countries.byCode(q["country"] ?: "USA") ?: throw NoSuchElementException("no country '${q["country"]}'")
         val area = io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsArea(country) ?: throw IllegalArgumentException("no area holds ${country.name}")
@@ -756,9 +776,9 @@ object AreaRoutes {
         )
     }
 
-    /** T106: Retry on an area card: the same corridor downloaded again (a pack-backed area is a region pack: 409). */
+    /** T106: Retry on an area card: the same corridor downloaded again (409 for one that is a map file of its own). */
     private fun retry(rec: Areas.Record): Map<String, Any?> {
-        check(rec.pack == null) { "area ${rec.name} is the pack ${rec.pack}: download a region again from the pack list" }
+        check(rec.pack == null) { "area ${rec.name} is the pack ${rec.pack}: a map file of its own is not downloaded again" }
         check(rec.opaque == null) { "area ${rec.name}: ${io.github.jasondorjeshort.dystopo.areas.NeedsNewerApp.USER_SENTENCE}" } // T140
         return AreaDownload.startOrQueue(rec)
     }

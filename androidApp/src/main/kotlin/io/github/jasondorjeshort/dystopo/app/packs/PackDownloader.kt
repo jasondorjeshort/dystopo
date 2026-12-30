@@ -29,7 +29,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Downloads pack pairs over HTTP(S) from a plain static host, one pack at a time, with resume.
+ * Downloads pack pairs over HTTP(S) from the server's catalog, one pack at a time, with resume.
  *
  * Each file streams into `<file>.part`; the part file's length is the resume point, so a download
  * survives a network error, an app kill or a reboot: the job is recorded in `packs/.downloads/<name>.json`
@@ -67,8 +67,10 @@ import java.util.concurrent.atomic.AtomicLong
  * at launch reads as paused until its first new bytes: with no network it stays `paused`, without trying, and goes on when a
  * default network appears ([watchNetwork]) or on Resume now ([retry]). A job that fails in a running session is `failed`, with
  * Retry ([retry]) and Remove. Before bytes are written the known sizes are checked against the free space ([freeBytes]; a plain
- * URL's size is known at the first response), which fails the job with [NotEnoughSpace]. A region job's wrap-up ([Job.region],
- * the area's record) is saved with the job, so it runs when the download finishes, whatever happened in between.
+ * URL's size is known at the first response), which fails the job with [NotEnoughSpace].
+ * T589: the download from an address the user typed is gone; one that an older app began still goes on from its state file, without a hash to check.
+ * A state file from before may carry a `region` block, the wrap-up of a map built from a box; it is ignored, and the map gets its record as
+ * any other does.
  */
 class PackDownloader(private val manager: PackManager, private val dir: File) {
     private val stateDir = File(dir, ".downloads").apply { mkdirs() }
@@ -86,7 +88,7 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
         val part = File(target.parentFile, target.name + ".part")
         /** T189: why a derived file was left out (`skipped`, `failed`), for the job's JSON and the planner's status. */
         @Volatile var reason: String? = null
-        /** T53: the SHA-256 and size the catalog promises (null for a plain URL download). */
+        /** T53: the SHA-256 and size the catalog promises (null for a download that an older app began from an address). */
         @Volatile var expectSha256: String? = null
         @Volatile var expectBytes: Long? = null
         /** T53: the SHA-256 of the verified file. */
@@ -123,8 +125,6 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
         /** T189: a job that fetches only the graph of a pack already on the device ([startGraph]), beside [graphTarget]. */
         val graphOnly: Boolean = false,
         graphTarget: File? = null,
-        /** T222: a region job's wrap-up ([io.github.jasondorjeshort.dystopo.app.online.RegionDownload.regionBlock]), saved with the job. */
-        @Volatile var region: Map<String, Any?>? = null,
     ) {
         val name get() = source.name
         // The (small, optional) vector archive first: the DEM getting its final name is what makes the
@@ -202,14 +202,6 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
         }
     }
 
-    /** Starts (or resumes) downloading the pack [url] names. */
-    fun start(url: String, name: String? = null, activate: Boolean = false, region: Map<String, Any?>? = null): Job {
-        val source = PackDownload.resolve(url.trim(), name)
-            ?: throw IllegalArgumentException("not the address of a map: '$url' (want http(s)://host/path/<name>-dem.pmtiles or .../<name>)")
-        io.github.jasondorjeshort.dystopo.app.firstrun.CleartextPolicy.problem(url)?.let { throw IllegalArgumentException(it) } // T79: refuse at once, not after retries
-        return enqueue(source) { Job(source, activate, System.currentTimeMillis(), region = region) }
-    }
-
     /**
      * T53: downloads a catalog pack: [files] maps each archive to download to its URL, SHA-256 and size;
      * [unchanged] archives (update only) stay as installed; a role in neither has no archive on the server.
@@ -224,15 +216,13 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
         /** T189: the routing graph shipped with the pack and its absolute URL; fetched after the archives when it matches them. */
         shipped: DerivedFile? = null,
         shippedUrl: String? = null,
-        /** T222: the region job's wrap-up, run when this download finishes. */
-        region: Map<String, Any?>? = null,
     ): Job {
         require(PackNames.isValidName(name)) { "invalid map name '$name'" }
         // T65: a vector-only pack (a server's single-file pack) is map data drawn where the DEM comes from another pack or online.
         require(files.isNotEmpty() || (update && unchanged.isNotEmpty())) { "the map '$name' has no archive to download" }
         val source = PackSource(name, files[PackRole.DEM]?.first.orEmpty(), files[PackRole.VECTOR]?.first.orEmpty())
         return enqueue(source, update) {
-            Job(source, activate, System.currentTimeMillis(), update, catalog, shipped, shippedUrl, region = region).also { job ->
+            Job(source, activate, System.currentTimeMillis(), update, catalog, shipped, shippedUrl).also { job ->
                 for (f in job.files) {
                     val e = files[f.role]
                     when {
@@ -271,7 +261,6 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
             val existing = PackRole.entries.any { File(dir, PackNames.fileName(source.name, it)).exists() } // T65: or its vector archive alone
             require(update || !existing || File(stateDir, "${source.name}.json").exists()) { "the map '${source.name}' is already on this phone; remove it first" }
             val job = make()
-            if (job.region == null) job.region = jobs[source.name]?.region // T222: a new start of a stopped job keeps its wrap-up
             jobs[source.name] = job
             save(job)
             executor.execute { run(job) }
@@ -302,10 +291,6 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
                 executor.execute { run(job) }
             }
             log("resuming download of ${job.name} (restart ${job.restarts})", null)
-            // T222: whichever comes first at launch, this or the region job's own look at [regionJobs], it ends up followed.
-            if (job.region != null && job === job(job.name)) {
-                runCatching { follower?.invoke(job) }.onFailure { log("the area job of ${job.name} does not follow its download", it) }
-            }
         }
     }
 
@@ -318,7 +303,7 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
         val shipped = (g?.get("entry") as? Map<String, Any?>)?.let(DerivedFile::parse)
         val job = Job(
             source, m.activate, m.createdAt, m.update, m.catalog,
-            shipped, g?.get("url") as? String, m.graphOnly, (g?.get("target") as? String)?.let(::File), m.region,
+            shipped, g?.get("url") as? String, m.graphOnly, (g?.get("target") as? String)?.let(::File),
         )
         job.graph?.let { gj ->
             gj.total = (g?.get("total") as? Number)?.toLong()
@@ -345,24 +330,16 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
      * running download does (its retries, then a stop); a paused one stays paused while the phone is offline.
      */
     fun retry(name: String): Job {
-        val job = synchronized(jobs) {
+        synchronized(jobs) {
             val job = jobs[name] ?: throw NoSuchElementException("no download '$name'")
             if (job.state != "failed" && job.state != "paused") return job
             if (job.state == "failed") job.resumedAtLaunch = false
             job.rearm()
             save(job) // a hash failure deleted the state file
             executor.execute { run(job) }
-            job
+            return job
         }
-        follower?.invoke(job)
-        return job
     }
-
-    /** T222: told when a job runs again after a stop: the region job follows it. */
-    @Volatile var follower: ((Job) -> Unit)? = null
-
-    /** T222: the jobs carrying a region's wrap-up that have not ended. */
-    fun regionJobs(): List<Job> = synchronized(jobs) { jobs.values.filter { it.region != null && it.state in setOf("queued", "running", "paused") } }
 
     private var watching = false
 
@@ -461,7 +438,6 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
                 )
             },
             "graphOnly" to job.graphOnly,
-            "region" to job.region, // T222: a build before T222 ignores the key
             // T189: the shipped graph: its entry, URL, target and resume validators (a build before T189 ignores the key).
             "graph" to job.graph?.let { g ->
                 mapOf("entry" to job.shipped?.json(), "url" to g.url, "target" to g.target.path, "total" to g.total, "etag" to g.etag, "lastModified" to g.lastModified, "date" to g.date)
@@ -509,10 +485,6 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
             job.graph?.takeIf { it.status == "verified" }?.let { installGraph(job, it) }
             job.finishedAt = SystemClock.elapsedRealtime()
             if (!job.graphOnly) job.catalog?.let { c -> manager.catalogClient.recordInstalled(job.name, c, job.files.filter { it.sha256 != null && it.role != null }.associate { it.role!! to (it.target to it.sha256!!) }) }
-            job.region?.let { r -> // T222: the wrap-up, here so that it runs after a kill and after a Retry too; never fails the job
-                runCatching { io.github.jasondorjeshort.dystopo.app.online.RegionDownload.recordFinished(manager, job.name, r) }
-                    .onFailure { Log.w(PackManager.TAG, "the area of ${job.name} was not recorded", it) }
-            }
             job.state = "done"
             File(stateDir, "${job.name}.json").delete()
             Log.i(PackManager.TAG, "downloaded pack ${job.name}: ${job.bytesDone} bytes${if (job.update) " (update)" else ""}${job.graph?.let { ", graph ${it.status}${it.reason?.let { r -> " ($r)" } ?: ""}" } ?: ""}")

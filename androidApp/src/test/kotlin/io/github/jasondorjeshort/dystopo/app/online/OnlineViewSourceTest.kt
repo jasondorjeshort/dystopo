@@ -12,7 +12,7 @@ import kotlin.test.assertTrue
  * T275: the chip's source word from the records alone ([OnlineView.legacySourceOf], kept for a view whose lookup failed). A DEM
  * tile recorded earlier and since cleared from the cache no longer hides the world overview: the post-wave sweep's europe-z5
  * view read "no data here" over the overview the map drew. T359: the word from the lookup ([OnlineView.sourceOf]), over the
- * two-maps fixture's places (Mount Rainier, public), [OnlineView.offAhead] and the one network rule.
+ * two-maps fixture's places (Mount Rainier, public), and the one network rule.
  */
 class OnlineViewSourceTest {
     @Test
@@ -88,16 +88,6 @@ class OnlineViewSourceTest {
     private val fineBox = PackBounds(-121.82, 46.80, -121.68, 46.90)
     private fun map(name: String, box: PackBounds, dem: Int, off: Boolean = false) =
         Holdings.Holding(name, Kind.MAP, Holdings.Stored(8, dem, box), Holdings.Stored(8, dem, box), off = off)
-
-    @Test
-    fun aMapThatIsOffIsBlamedOnlyWhereItWouldServeAhead() {
-        // The summit at z13 (the elevation tile of a z12 view): the fine map stores z14, the wide one z11.
-        val here = { list: List<Holdings.Holding> -> Holdings.point(Holdings.Role.DEM, 46.8529, -121.7604, 13, list, null) }
-        assertTrue(OnlineView.offAhead(here(listOf(map("wide", wideBox, 11), map("fine", fineBox, 14, off = true)))))
-        assertFalse(OnlineView.offAhead(here(listOf(map("wide", wideBox, 11, off = true), map("fine", fineBox, 14)))))
-        assertTrue(OnlineView.offAhead(here(listOf(map("wide", wideBox, 11, off = true), map("fine", fineBox, 14, off = true)))))
-        assertFalse(OnlineView.offAhead(here(listOf(map("wide", wideBox, 11), map("fine", fineBox, 14)))))
-    }
 
     @Test
     fun theNetworkRule() {

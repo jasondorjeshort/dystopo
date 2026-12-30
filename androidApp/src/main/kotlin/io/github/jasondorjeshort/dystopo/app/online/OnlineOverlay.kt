@@ -36,6 +36,7 @@ import io.github.jasondorjeshort.dystopo.app.areas.Areas
 import io.github.jasondorjeshort.dystopo.app.areas.OfflineMapList
 import io.github.jasondorjeshort.dystopo.app.control
 import io.github.jasondorjeshort.dystopo.app.firstrun.Screens
+import io.github.jasondorjeshort.dystopo.app.search.PlaceSearch
 import io.github.jasondorjeshort.dystopo.app.storage.Storage
 import io.github.jasondorjeshort.dystopo.packs.HeldHere
 import kotlinx.coroutines.Dispatchers
@@ -56,8 +57,8 @@ private val LinkBlue = Color(0xFF2C7BB6)
 
 /**
  * T144: what the overlay shows, a snapshot made off the UI thread once a second ([make]) and only read by the composable:
- * the online state, the view's source, the region download's record, the reading notice. The UI thread never calls into
- * [OnlineService], [RegionDownload] or the pack manager for it. The lines it shows are worked out here; pure, tested
+ * the online state, the view's source, the reading notice. The UI thread never calls into
+ * [OnlineService] or the pack manager for it. The lines it shows are worked out here; pure, tested
  * (`OnlineOverlaySnapshotTest`).
  *
  * T236 (ADR 0056 B3, proposal 0056's C1 and its two tables): the chip reads `<state word> · <where this view's map is>` in plain
@@ -67,7 +68,7 @@ private val LinkBlue = Color(0xFF2C7BB6)
  * network memo reads "viewed earlier". A tap opens a card of two sentences, at most one link, and the cache's figure ([cache]).
  */
 class OnlineUi(
-    val state: String, val view: OnlineView?, val download: Map<String, Any?>, val running: Boolean, val notice: String? = null, val direct: Boolean = false,
+    val state: String, val view: OnlineView?, val notice: String? = null, val direct: Boolean = false,
     val firstRunCard: Boolean = false,
     val network: Boolean = true, val serverSet: Boolean = !direct, val server: String? = null, val cache: CacheFigures? = null,
     /**
@@ -88,7 +89,7 @@ class OnlineUi(
      * T236: the table's columns: where the view's map is. A network tile names its source: public, the user's server, a nearby
      * phone. T255: [WIDER], a tile the phone lacked, cut from the nearest one it holds at a wider zoom (T254, [OnlineTiles.WIDER]).
      */
-    enum class Column { PACK, NETWORK_PUBLIC, NETWORK_SERVER, NETWORK_PEER, CACHE_KEPT, CACHE, WIDER, WORLD, NO_DATA, OFF }
+    enum class Column { PACK, NETWORK_PUBLIC, NETWORK_SERVER, NETWORK_PEER, CACHE_KEPT, CACHE, WIDER, WORLD, NO_DATA }
 
     /** T236: the online tile cache's figures for the card, read with [TileCache]'s getters (never a whole-index method). */
     class CacheFigures(val bytes: Long, val pinnedBytes: Long, val capMb: Long, val partial: Boolean)
@@ -99,8 +100,8 @@ class OnlineUi(
         OFFLINE_MAPS("${Screens.OFFLINE_MAPS} ›"),
     }
 
-    /** Hidden: no server and nothing downloading. */
-    val hidden: Boolean get() = state == "none" && !running
+    /** Hidden: no server and no public sources. */
+    val hidden: Boolean get() = state == "none"
 
     /**
      * The chip's state (T85: not green while mobile data is off for it or the session limit is reached). T192: red only for a
@@ -124,13 +125,11 @@ class OnlineUi(
 
     /**
      * T236: the view's column (a cache hit inside an offline map on the list is "kept"; T80: a network tile names its source).
-     * T359 (ADR 0066 build task 5): from the lookup, what serves the view's tiles ([OnlineView.source], [OnlineView.resolve]); a
-     * map that is off (T342) and would serve ahead of what serves now ([OnlineView.offAhead]) is [Column.OFF], "a map here is
-     * off", wherever another map serves. T343, one rule with the button ([held]): where the phone serves the view and holds it
+     * T359 (ADR 0066 build task 5): from the lookup, what serves the view's tiles ([OnlineView.source], [OnlineView.resolve]).
+     * T343, one rule with the button ([held]): where the phone serves the view and holds it
      * whole at the button's detail, a map among its holders makes it [Column.PACK], tile areas alone [Column.CACHE_KEPT].
      */
     val column: Column get() {
-        if (view?.offAhead == true) return Column.OFF
         val c = tileColumn
         val h = held
         if (h != null && h.verdict == HeldHere.Verdict.ALL && c in PHONE) return if (h.holders.any { it.atDetail && it.kind == HeldHere.Kind.MAP }) Column.PACK else Column.CACHE_KEPT
@@ -150,7 +149,12 @@ class OnlineUi(
     private val fromNetwork: Boolean get() = row == Row.ONLINE && column in NETWORK
 
     /** T360: the coverage panel's lines, from the lookup's answer the chip's source was read from ([OnlineView.here]); null without one. */
-    val coverage: List<String>? get() = view?.here?.let { runCatching { CoveragePanel.lines(it) }.getOrNull() }
+    val coverage: List<String>? get() = view?.here?.let { h ->
+        runCatching {
+            val records = Areas.all()
+            CoveragePanel.lines(h) { PlaceSearch.shownName(it, records) } // a file's area by its own name, as its row has it
+        }.getOrNull()
+    }
 
     /** The chip's second part: where this view's map is. */
     val sourceText: String get() = when (column) {
@@ -162,7 +166,6 @@ class OnlineUi(
         Column.CACHE -> VIEWED
         Column.WIDER -> WIDER_ZOOM
         Column.WORLD -> WORLD_OVERVIEW
-        Column.OFF -> MAP_OFF
     }
 
     /** T236: the chip's whole text. */
@@ -190,7 +193,6 @@ class OnlineUi(
         column == Column.CACHE_KEPT -> KEPT_TILES
         column == Column.WIDER -> CUT_FROM_WIDER
         column == Column.WORLD -> FROM_WORLD
-        column == Column.OFF -> OFF_SENTENCE // T343
         sourceText == NO_DATA -> "Nothing on this phone covers this view."
         sourceText == VIEWED -> "You viewed this part earlier. It stays until space is needed."
         else -> "This part of the map is coming over the network and is kept only until space is needed."
@@ -218,7 +220,7 @@ class OnlineUi(
     fun chipJson(open: Boolean): Map<String, Any?> = linkedMapOf(
         "text" to text, "word" to row.word, "source" to sourceText, "dot" to row.dot.name.lowercase(Locale.US), "row" to row.name.lowercase(Locale.US),
         "column" to column.name.lowercase(Locale.US), "open" to open, "hidden" to hidden, "network" to network, // T359: the one network rule
-        "served" to view?.served?.json(), "offAhead" to view?.offAhead, // T359: the lookup's answer the column is read from
+        "served" to view?.served?.json(), // T359: the lookup's answer the column is read from
         "detail" to listOf(stateSentence, sourceSentence), "figure" to cacheLine, "link" to link?.text,
         // T343: the button beside it, by the same rule (shown, its words, whether a tap opens the card, the maps it names), and the rule's answer.
         "download" to linkedMapOf(
@@ -229,23 +231,14 @@ class OnlineUi(
         "coverage" to CoveragePanel.json(coverage), // T360: the panel's lines, shown in the open card
     )
 
-    /** The progress line while a download runs, else null. */
-    val progress: String? get() {
-        if (!running) return null
-        val pct = (download["percent"] as? Number)?.toDouble() ?: 0.0
-        val phase = if (download["state"] != "building") "Downloading" else if (direct) "Building on this phone" else "Building on server" // T80
-        val kind = download["packLabel"]?.let { " ($it)" } ?: "" // T64: which vector profile the server is making
-        return String.format(Locale.US, "%s %s%s: %.0f%%", phase, download["name"], kind, pct)
-    }
-
     /**
-     * "Download this area" is offered: online (T236: with a network), a view, nothing running; T220: not while the first-run card is
+     * "Download this area" is offered: online (T236: with a network), a view; T220: not while the first-run card is
      * up (its first choice is the same thing). T343: over an offline map too, where a download would add to it (a finer
      * detail); where it would add nothing the button stays, disabled, as "Already on this phone: <map>"
      * ([downloadText]). Without [held] (not worked out) it is hidden over a map, as before T343. T414: by the detail alone
      * ([buttonAsk]): a view wholly held at the card's detail or finer, by a map or a drawn area, is not offered again.
      */
-    val offerDownload: Boolean get() = !running && state == "online" && network && view != null && !firstRunCard && (held != null || view.source != OnlineTiles.PACK)
+    val offerDownload: Boolean get() = state == "online" && network && view != null && !firstRunCard && (held != null || view.source != OnlineTiles.PACK)
 
     /** T343: the maps (or areas) that already hold the whole view at the button's detail, finest first; empty when a download would add something. */
     val alreadyIn: List<String> get() = held?.takeIf { it.verdict == HeldHere.Verdict.ALL }?.holders?.filter { it.atDetail }?.map { it.name }.orEmpty()
@@ -258,17 +251,6 @@ class OnlineUi(
 
     /** T343: a tap opens the Download card; not where nothing would be new. */
     val downloadEnabled: Boolean get() = alreadyIn.isEmpty()
-
-    /** The line after a finished or failed download, or null. T236: "Saved as an offline map: <name>" (ADR 0056). */
-    val result: Pair<String, Dot?>? get() = when (download["state"]) {
-        "done" -> if (view?.source == OnlineTiles.PACK) ("Saved as an offline map: ${download["name"]}" + (download["packLabel"]?.let { " · $it" } ?: "")) to null else null
-        "failed" -> ((download["sentence"] as? String) ?: "Download failed: ${download["error"]}") to Dot.RED // T222
-        "paused" -> (download["sentence"] as? String)?.let { it to null } // T222
-        else -> null
-    }
-
-    /** T222: what the map offers beside the result line (the row in the pack list has Remove too). */
-    val resultActions: List<String> get() = (download["actions"] as? List<*>).orEmpty().map { it.toString() }.filter { it != "Remove" }
 
     companion object {
         const val ON_PHONE = "on this phone"
@@ -292,14 +274,6 @@ class OnlineUi(
         const val ALREADY = "Already on this phone"
         /** T574 (ADR 0031): the view the editor cannot open on. */
         const val VIEW_CROSSES = "This view crosses the 180th meridian. Move the map to one side of it to download an area."
-        /** T343: the chip's source where a map that is off would hold the view; the card says [OFF_SENTENCE]. */
-        const val MAP_OFF = "a map here is off"
-
-        /**
-         * T343: the card's sentence for [Column.OFF]. The maps are not named (`held.off` in `GET /online` names them): at font 2.0 on
-         * its side the names took a line more and the layout rule hid the whole column for want of room.
-         */
-        const val OFF_SENTENCE = "A map here is off. Turn it on in ${Screens.OFFLINE_MAPS} to use it."
         private val NETWORK = setOf(Column.NETWORK_PUBLIC, Column.NETWORK_SERVER, Column.NETWORK_PEER)
         /** T359: the columns of a view the phone serves itself, which [column] may refine by [held]. */
         private val PHONE = setOf(Column.PACK, Column.CACHE_KEPT)
@@ -311,7 +285,7 @@ class OnlineUi(
             val server = AppSettings.server
             val c = service.cache // T242: the getters never wait and are partial while the index is built
             return OnlineUi(
-                service.state(), view, service.region.json(), service.region.running, if (service.isDirect) service.direct.notice() else null, service.isDirect,
+                service.state(), view, if (service.isDirect) service.direct.notice() else null, service.isDirect,
                 io.github.jasondorjeshort.dystopo.app.firstrun.FirstRunCardState.visible,
                 network = hasNetwork(app, orElse = true), serverSet = server.isNotEmpty() && service.fetcher != null, server = server.ifEmpty { null },
                 cache = CacheFigures(c.bytes, c.pinnedBytes, AppSettings.onlineCacheMb, c.partial), held = held,
@@ -386,8 +360,8 @@ object OnlineChip {
 
 /**
  * The online indicator over the map (top left): online / offline with the source of the current view
- * (pack, online, cached, none) and "Download this area" with its progress (T574: the button opens the polygon editor on the
- * view, `AreaPicker.startDraw`; the progress line is a map's that is still built from a box). Hidden when no server is set. Drawn by
+ * (pack, online, cached, none) and "Download this area" (T574: the button opens the polygon editor on the
+ * view, `AreaPicker.startDraw`). Hidden when no server is set. Drawn by
  * one line in MainActivity's map screen. T106: no credit line of its own any more: the map's credit line at the bottom
  * has named the online sources in view since T41 (from the provenance of the tiles in view), while this one, under the
  * top chips and over the map's labels, named the server's whole list ("Elevation: Copernicus DEM GLO-30" at Rainier,
@@ -448,20 +422,12 @@ fun OnlineOverlay() {
                 // T80: why the phone is not reading the sources (the session's download limit, or mobile data turned off by the user; T83).
                 u.notice?.let { Small(it, Red) {} }
             }
-            u.progress?.let { Small(it) { message = null; thread { service.region.cancel() } } }
             // T574 (ADR 0089 item 12): the button opens the one editor, a polygon on the view at the view's detail; hidden while an
             // editor's card is up.
             if (u.offerDownload && !io.github.jasondorjeshort.dystopo.app.areas.AreaPicker.onMap()) {
                 if (!u.downloadEnabled) { if (!cramped) Button(u.downloadText, enabled = false) {} } // T343: nothing new here; no room for it when cramped
                 else Button(OnlineUi.DOWNLOAD) {
                     message = if (io.github.jasondorjeshort.dystopo.app.areas.AreaPicker.startDraw(null, fromMap = true)) null else OnlineUi.VIEW_CROSSES
-                }
-            }
-            u.result?.let { (text, dot) -> Small(text, if (dot == null) Ink else color(dot)) {} }
-            u.resultActions.forEach { a -> // T222
-                Button(a) {
-                    if (a == io.github.jasondorjeshort.dystopo.app.firstrun.Screens.STORAGE) io.github.jasondorjeshort.dystopo.app.storage.StorageUi.visible = true
-                    else thread(name = "region-retry") { service.region.retry() }
                 }
             }
             message?.let { Small(it, Red) { message = null } }

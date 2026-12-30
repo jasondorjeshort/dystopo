@@ -34,8 +34,7 @@ import java.util.concurrent.atomic.AtomicLong
  * The downloads of areas of interest, as the rest of the app sees them (T75; ADR 0089): what a download would take ([plan]), its start and end
  * ([start], [startOrQueue], [cancel]), the area at work ([job], `GET /areas/download`), and the words and sums
  * of the budget and of the public map source's cap (T369). Nothing here fetches a tile: a start stores the tap, and the loop ([AreaLoop],
- * [Reconciler]) fetches what the areas want and the phone lacks, block by block. A box is no area of the loop: it is "Download this region"
- * ([OnlineService.region]), a pack built on the server or on the phone.
+ * [Reconciler]) fetches what the areas want and the phone lacks, block by block. A box is asked for as its rectangle ([tiled]).
  *
  * T140 (ADR 0041 §3): the [plan] of a polygon or a disc is the phone's own manifest, with the size line, the time from the last completed download
  * and the less-detail alternative; a corridor's comes from the server when one is set (`POST <server>/area`). Over the pinned budget, a drawn
@@ -179,17 +178,19 @@ object AreaDownload {
 
     /**
      * Downloads [area], or fetches what it lacks and renews what is older: its tap is stored, and it begins at once or when the areas before it are
-     * done. A box goes to "Download this region" (its pack). [tripId]: the trip it was made for; [byApp]: no tap of the user's, so it ends no
+     * done. [tripId]: the trip it was made for; [byApp]: no tap of the user's, so it ends no
      * cancel's wait and brings no roads; [with]: it comes with the user's tap on that area and spends its grant. `download` in the answer: its job, which may be about to begin; `queued` and `behind`: it waits for that area,
      * or for the count of the map tiles. Refused by the budget or by the public host's cap it throws, and its row says why. [of]: the ask is that
      * row's own, whatever id its area has (T573c).
      */
     fun start(area: AreaOfInterest, name: String? = null, tripId: String? = null, contours: Boolean = false, byApp: Boolean = false, with: String? = null, of: String? = null): Map<String, Any?> {
-        if (area.shape !is AreaShape.Box) return AreaLoop.start(area, name, tripId, contours, if (byApp) Asks.By.APP else Asks.By.USER, with, of)
-        require(area.demMaxZoom == null) { "a box is a region pack, which holds one zoom range: leave out demMaxZoom, or draw an area for the medium detail" } // T157
-        val b = area.bounds
-        val region = OnlineService.get(app).region
-        return linkedMapOf("kind" to "box", "region" to region.start(PackBounds(b.minLon, b.minLat, b.maxLon, b.maxLat), area.minZoom, minOf(area.maxZoom, OnlineTiles.DEM_MAX_ZOOM), name))
+        return AreaLoop.start(tiled(area), name, tripId, contours, if (byApp) Asks.By.APP else Asks.By.USER, with, of)
+    }
+
+    /** T589: [a] as the loop downloads it: a box as the rectangle it is, any other shape unchanged. Pure, tested. */
+    internal fun tiled(a: AreaOfInterest): AreaOfInterest {
+        val s = a.shape as? AreaShape.Box ?: return a
+        return regionArea(PackBounds(s.west, s.south, s.east, s.north), a.maxZoom, a.name).withZooms(a.minZoom, a.maxZoom, a.demMaxZoom)
     }
 
     /** The same for an area on the list. */
@@ -320,7 +321,7 @@ object AreaDownload {
      * index stalls, the plan says [Plan.pinnedPartial] (the download's own check waits again before it starts).
      */
     fun plan(area: AreaOfInterest, withLessDetail: Boolean = true): Plan {
-        require(area.shape !is AreaShape.Box) { "a plan is for a corridor or a polygon; a box downloads as an offline map with routing (Download this area)" }
+        require(area.shape !is AreaShape.Box) { "a plan is for a corridor or a polygon; a box is planned as its rectangle" }
         val fetcher = OnlineService.get(app).fetcher ?: throw IllegalStateException(NO_SOURCE)
         val cache = OnlineService.get(app).cache
         val pinnedPartial = !cache.ready && (onMainThread() || runCatching { cache.awaitReady("AreaDownload.plan") }.isFailure)
@@ -848,14 +849,6 @@ internal const val ELEVATION = "dem"
 /** T221: why a download came up short, "1 tile could not be fetched." or "3 tiles could not be fetched.". Pure, tested. */
 internal fun failedTilesLine(n: Int): String = if (n == 1) "1 tile could not be fetched." else "$n tiles could not be fetched."
 
-/**
- * T192: the trail graph's bytes for a pack whose vector tiles take [vectorBytes]: [GRAPH_PER_VECTOR] of them. Measured on
- * the Rainier pack: a 312,356-byte graph (`DYSG` version 5, T189) for 2,630,059 bytes of vector tiles, 0.12.
- */
-internal fun graphEstimateBytes(vectorBytes: Long): Long = Math.round(vectorBytes * GRAPH_PER_VECTOR)
-
-internal const val GRAPH_PER_VECTOR = 0.12
-
 /** T140 (ADR 0041 §5): "Less detail (about 30 MB)". Pure, tested. */
 internal fun lessDetailLine(bytes: Long): String = detailChoiceLine(AreaDetail.LESS, bytes)
 
@@ -910,14 +903,18 @@ internal fun downloadSpeed(recent: List<Map<String, Any?>>, records: List<Areas.
 }
 
 /** T140 (ADR 0041 §5): "Drawn area" or "Around here" with the date, else (a trip's) "Corridor <id>". Pure, tested. */
-internal fun defaultName(area: AreaOfInterest, date: java.time.LocalDate, locale: java.util.Locale = java.util.Locale.getDefault()): String {
-    val day = date.format(java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.MEDIUM).withLocale(locale))
-    return when (shapeName(area)) {
-        "polygon" -> "Drawn area $day"
-        "disc" -> "Around here $day"
+internal fun defaultName(area: AreaOfInterest, date: java.time.LocalDate, locale: java.util.Locale = java.util.Locale.getDefault()): String =
+    when (shapeName(area)) {
+        "polygon" -> "Drawn area ${dayOf(date, locale)}"
+        "disc" -> aroundHereName(date, locale)
         else -> "Corridor ${area.id.take(7)}"
     }
-}
+
+/** "Around here" with the date: a circle's name, and the first run's (T589). Pure, tested. */
+internal fun aroundHereName(date: java.time.LocalDate, locale: java.util.Locale = java.util.Locale.getDefault()): String = "Around here ${dayOf(date, locale)}"
+
+private fun dayOf(date: java.time.LocalDate, locale: java.util.Locale): String =
+    date.format(java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.MEDIUM).withLocale(locale))
 
 /** T140 (T136's follow-up): [recent] without the entry of the job shown above it ([id] finished at [finishedAt]). Pure, tested. */
 internal fun recentWithout(recent: List<Map<String, Any?>>, id: String, finishedAt: Long): List<Map<String, Any?>> =
