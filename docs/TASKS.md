@@ -71,6 +71,7 @@ Every task is done only when: (1) `./gradlew check` passes (existing tests plus 
 **Interacts with:** T587; T589 and T591 (`tools/`: small and first, they take it in).
 **Done when:** the `upgrade` part from v0.1.61-alpha is green with the comparison, names, kinds and places equal in all three states, at least one place found in each map file that holds names; `check` green.
 **Checks:** none beyond `check` and the part.
+**Status:** merged 2026-12-30 (fd82aa712), judge MERGE WITH NOTES after two FIX rounds. Follow-ups: `kill_moment` takes any new block for unpacking, true while nothing else writes blocks then; `off` lies inside `rainier`, so fewer usable maps overlap in the part than before; what opened Android's network settings once is unknown (a red `packs-*` step saves `<step>-opened.log`).
 
 ### T589. The region build, the pack catalogue, the primary map and "Use on this phone" go
 **Goal:** what nothing calls any more leaves the app: the build of a pack from a box (the phone's and the server's), the catalogue's screen, overlay, client and downloader, the main-map choice, the off switch and pack updates; the list screen's opening route and `/holdings` move out of the pack files first. The server keeps its routes for older apps.

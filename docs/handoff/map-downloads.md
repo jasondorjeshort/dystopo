@@ -1,6 +1,6 @@
 # Map downloads
 
-Updated: 2026-12-29, at commit 6e7e0ddec, by D62 (main session, first checkout)
+Updated: 2026-12-30, at commit fd82aa712, by D62 (main session, first checkout)
 Summary: active; the map download design of ADR 0089; wave 62 builds the rest and ships as v0.1.62-alpha
 Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task.md` (first section), the `wave` skill, wave 62 in `docs/TASKS.md` (its plan: `docs/tasks/wave-61.md`); on the first PC first `out/wave61-state.md` (gitignored, serves wave 62 too: commands, reviews, agents; read its last lines first)
 
@@ -12,11 +12,11 @@ Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task
 - **T620** is merged (5eb420697). The idea on the wrong "map tiles only" stays open; so does the finding on `list-opens` (`docs/findings/2026-12-29-the-download-percent-stood-still-for-24-s.md`): a second red there is looked at in the app, not in the limit.
 - **T587** (map packs become areas) is merged: 6e7e0ddec, with the mended delete that T585 needed. Two whole device runs of the update from v0.1.61-alpha were green, one independent; no tile lost. Its Status line has the release notes.
 - **T583b** (a refresh fetches only what changed) is merged: ce7c49a57. Open finding: `docs/findings/2026-12-29-a-route-build-with-0-pieces-after-a-whole-refresh.md`, worth a step before the release if there is room.
-- Code on `main` since v0.1.61-alpha: T583b, T585, T586, T587, T618, T619, T620, T621, T622; no hold. The weekly meter read 60 % on 2026-12-29 (resets Dec 31, 21:00).
+- Code on `main` since v0.1.61-alpha: T583b, T585, T586, T587, T587b, T618, T619, T620, T621, T622; no hold. The weekly meter read 60 % on 2026-12-29 (resets Dec 31, 21:00).
 
 ## Next
 
-1. T587b (a search compared before and after the conversion): being built on `task/T587b` with its own device run; a judge by reading, the merge. `JAVA_HOME` on this PC is `C:\Program Files\Java\jdk-21`.
+1. T587b (a search compared before and after the conversion) is merged: fd82aa712; the `upgrade` part takes 36 minutes, limit 4,000 s. `JAVA_HOME` on this PC is `C:\Program Files\Java\jdk-21`.
 2. T589 (`task/T589`) is built and not yet run on a device: its implementer takes out "Download from a link", mends the scripts that call removed routes and runs its steps; then a verifier with the `upgrade` part, frames to the owner, the merge.
 3. T590, T591 in series, T578e if there is room (it may be dropped if late). T590 keeps what the server's catalogue needs.
 4. The closing sweep, whole, and v0.1.62-alpha. It adds: the update from v0.1.60, a graph rebuild on a device, a two-phone run, nav-landscape, summit-log, the checks in the board's Later that were made weaker, and `edit-shape` (T619's last fixes ran on the implementer's emulator only). `pieces-plan` was red in both whole `areas` runs (an idea of 2026-12-28); `startup` can be red by `tiles` alone.
