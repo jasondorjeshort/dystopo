@@ -87,6 +87,9 @@ class FileAreas(
 
         /** T587: what was made of the pack's file [copy] and lies beside it (its routing graph, its search index); it goes with the area. */
         fun beside(copy: File): List<File> = emptyList()
+
+        /** T590: whether the packs' files wait with their unpacking, for the room it takes; one that is under way stops at the next tile and [goOn] resumes it. */
+        fun isHeld(): Boolean = false
     }
 
     /** One made account: complete, of an archive with [dataset], in the app's [start]. */
@@ -156,6 +159,7 @@ class FileAreas(
 
     /** The user removes the area while it is worked on. */
     private class Gone : IOException("removed")
+    private class Held : IOException("waits for a download")
 
     private val unpacker = Unpacker(store, free)
     private val areas = LinkedHashMap<String, Area>() // guarded by itself
@@ -391,6 +395,8 @@ class FileAreas(
                 for (x in a.archives) step(id, x.layer)
             } catch (e: Gone) {
                 // who takes it waits for its lock
+            } catch (e: Held) {
+                // [goOn]
             } catch (e: UnpackBusyException) {
                 host.told("$id: ${e.message}") // the next call
             } catch (e: IOException) {
@@ -399,6 +405,11 @@ class FileAreas(
                 progress = null
             }
         }
+    }
+
+    /** T590: the packs' files whose unpacking waited ([Host.isHeld]), and those that lacked the room. */
+    fun goOn() {
+        for (a in all()) if (a.pack != null && a.archives.any { it.first == null && !it.gone && (it.stays == null || it.stays == Stays.SPACE) }) work(a.id)
     }
 
     private fun step(id: String, l: BlockLayer) {
@@ -432,12 +443,15 @@ class FileAreas(
         // Protected only while its area is on the list: a block nobody owns could be cleared.
         if (host.areas()?.contains(id) != true) return
         if (x.isShort) return stay(id, l, Stays.DAMAGED) // T587: what is not all there is left as it is
+        fun held() = a.pack != null && host.isHeld()
+        if (held()) return
         at(Step.UNPACK, copy)
         val before = a.archives.takeWhile { it.layer != l }.sumOf { it.bytes }
         val since = System.nanoTime()
         val account = try {
             unpacker.unpack(copy, id, rank = x.maxZoom, dataset = x.dataset) { done, of ->
                 onStep(id)
+                if (held()) throw Held()
                 progress = id to ((before + (if (of == 0) 0.0 else x.bytes.toDouble() * done / of)) * 100 / a.bytes).toInt().coerceIn(0, 99)
             }.account
         } catch (e: NotEnoughSpaceException) {
@@ -449,6 +463,8 @@ class FileAreas(
         } catch (e: UnpackBusyException) {
             throw e
         } catch (e: Gone) {
+            throw e
+        } catch (e: Held) {
             throw e
         } catch (e: IOException) {
             set(id, l) { it.copy(stays = Stays.FAILED, tries = it.tries + 1) }

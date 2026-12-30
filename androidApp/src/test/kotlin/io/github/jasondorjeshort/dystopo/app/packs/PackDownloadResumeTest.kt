@@ -288,12 +288,36 @@ class PackDownloadResumeTest {
 
     /** T590: a graph fetched alone is no job any more, so its map is not busy and becomes an area; nothing of it is deleted. */
     @Test
-    fun anOlderAppsFetchOfAGraphAloneIsLeft() {
+    fun anOlderAppsFetchOfAGraphAloneIsDropped() {
         val alone = File(dir, ".downloads/t.json").apply { parentFile.mkdirs(); writeText("""{"name":"t","demUrl":"t-dem.pmtiles","vectorUrl":"t-outdoors.pmtiles","graphOnly":true,"graph":{"target":"x.graph"}}""") }
-        val d = downloader().apply { log = { _, _ -> } }
-        d.resumePending()
+        val other = File(dir, ".downloads/note.txt").apply { writeText("x") }
+        val part = File(dir, "x.graph.part").apply { writeText("x") }
+        val said = ArrayList<String>()
+        val d = downloader().apply { log = { m, _ -> said += m } }
+        repeat(2) { d.resumePending() }
         assertNull(d.job("t"))
-        assertTrue(alone.isFile)
+        assertFalse(alone.exists())
+        assertEquals(1, said.size, "$said")
+        assertTrue(other.isFile && part.isFile)
+    }
+
+    /** T590: the maps go on once no job counts any more, also where the last one failed or was cancelled. */
+    @Test
+    fun aJobThatFailsOrIsCancelledIsOverBeforeItSaysSo() {
+        val left = Collections.synchronizedList(ArrayList<Int>())
+        val d = downloader().apply { log = { _, _ -> }; clock = { 1L }; freeOverride = 0L }
+        d.over = { left += d.activeCount() }
+        fun start(name: String) = d.startCatalog(name, mapOf(io.github.jasondorjeshort.dystopo.packs.PackRole.DEM to Triple("http://127.0.0.1/$name-dem.pmtiles", "00", 1_000L)), emptySet(), update = false, catalog = emptyMap())
+        fun awaits(n: Int) { val until = System.nanoTime() + 5_000_000_000L; while (left.size < n && System.nanoTime() < until) Thread.sleep(10) }
+        val job = start("rainier")
+        awaits(1)
+        assertEquals("failed", job.state)
+        assertEquals(DownloadStatus.Failure.SPACE, job.failure)
+        assertEquals(listOf(0), left.toList())
+        assertTrue(d.cancel("rainier"))
+        assertEquals(listOf(0, 0), left.toList())
+        assertFalse(d.cancel("rainier"))
+        assertEquals(2, left.size, "there was nothing to cancel")
     }
 
     @Test

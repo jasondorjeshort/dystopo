@@ -32,7 +32,7 @@ import kotlin.math.floor
  *
  * **One state word per row**, by the first of the proposal's table that holds ([PACK_WORDS] and [AREA_WORDS] in that order):
  * Removing, Needs a newer app, Downloading / Updating / Building, Paused, Waiting / Update queued,
- * Download stopped, Not on this phone, Part saved, Incomplete, Update available, Tidying this map (T590: a pack's, with or without "stopped"), Saved (an area's), May be cleared.
+ * Download stopped, Not on this phone, Part saved, Incomplete, Update available, Tidying this map (T590: a pack's, alone, "stopped" or "goes on once the downloads end"), Saved (an area's), May be cleared.
  *
  * **An update** (T406, the owner's words of 2026-11-30): while a map on the phone downloads again (Update, Download again) its
  * row reads [UPDATING] with its percent, [UPDATE_QUEUED] while it waits behind another download (a pack's job queued, an area
@@ -191,6 +191,8 @@ object OfflineMapList {
         val unreadableFiles: Set<String> = emptySet(),
         /** T590: the map files that are no areas yet are being made ones now ([io.github.jasondorjeshort.dystopo.app.packs.MapFiles.working]). */
         val tidyingFiles: Boolean = false,
+        /** T590: they wait for the catalogue's downloads ([io.github.jasondorjeshort.dystopo.app.packs.MapFiles.isHeld]). */
+        val tidyingHeld: Boolean = false,
         /** T585: what the source is called that such an area can be updated from; null: there is none. */
         val updateFrom: String? = null,
         /** T618: the areas whose count is under way and of which nobody knows an earlier one: their rows say [COUNTING], and nothing that the count may deny. */
@@ -259,7 +261,7 @@ object OfflineMapList {
 
     // T585 (ADR 0031, listed for the owner)
     /** An opened file's area: its note, and the percent while its file is unpacked. */
-    data class FileRow(val area: FileAreas.Area, val percent: Int? = null)
+    data class FileRow(val area: FileAreas.Area, val percent: Int? = null, /** T590: a map file's unpacking waits for a download. */ val held: Boolean = false)
 
     const val ADDING_FILE = "Adding the file"
     const val UPDATE_FROM = "Update from "
@@ -275,6 +277,7 @@ object OfflineMapList {
     // T587 (ADR 0031, listed for the owner): the same of a map file of an app before the areas, which the user never opened and may not have elsewhere.
     const val TIDYING_FILE = "Tidying this map"
     const val TIDYING_WAITS = "Tidying this map stopped. It goes on by itself."
+    const val TIDYING_HELD = "Tidying this map goes on once the downloads end." // T590
     const val TIDYING_STOPPED = "Tidying this map did not finish"
     const val MAP_FILE_WHOLE = "The app keeps the whole file and draws the map from it."
     const val MAP_FILE_KEPT = "The app keeps the whole file."
@@ -283,6 +286,7 @@ object OfflineMapList {
     const val FILE_REST = "The rest still works."
     const val FILE_UNREADABLE = "This map cannot be read now"
     const val NO_WAY_BACK = "It cannot be brought back from this phone."
+    const val GOOD_FILE_TOO = "Its other file, which can be read, goes too." // T590
     const val NO_WAY_BACK_BUT = "It cannot be brought back from this phone, unless you open the file again."
 
     /** "Some of its elevation is missing. The rest still works.", of what neither the store nor a file has any more. No word of Remove: what is left is all there is. */
@@ -314,7 +318,7 @@ object OfflineMapList {
     /** The closed row's line of a file's area, with its tone; null: all of it is in the app's store. */
     fun fileLine(f: FileRow): Pair<String, Tone>? {
         val pack = f.area.pack != null
-        val adding = if (pack) TIDYING_FILE else ADDING_FILE
+        val adding = if (pack && f.held && f.percent == null) TIDYING_HELD else if (pack) TIDYING_FILE else ADDING_FILE
         if (f.percent != null) return percentLine(adding, f.percent.toDouble()) to Tone.BUSY
         if (f.area.archives.any { it.lost > 0 }) return filePartLine(f.area) to Tone.BAD
         // T587: another file in a pack's place is not this area's, whose store has it all.
@@ -488,7 +492,7 @@ object OfflineMapList {
     const val MAY_BE_CLEARED = "May be cleared"
 
     /** The words a pack row can take, in the table's order; [AREA_WORDS] an area row's. */
-    val PACK_WORDS = listOf(REMOVING, DOWNLOADING, UPDATING, PAUSED, UPDATE_QUEUED, WAITING, STOPPED, NOT_ON_PHONE, INCOMPLETE, UPDATE_AVAILABLE, TIDYING_FILE, TIDYING_WAITS)
+    val PACK_WORDS = listOf(REMOVING, DOWNLOADING, UPDATING, PAUSED, UPDATE_QUEUED, WAITING, STOPPED, NOT_ON_PHONE, INCOMPLETE, UPDATE_AVAILABLE, TIDYING_FILE, TIDYING_WAITS, TIDYING_HELD)
     val AREA_WORDS = listOf(REMOVING, NEEDS_NEWER, DOWNLOADING, UPDATING, UPDATE_QUEUED, WAITING, STOPPED, PART_SAVED, UPDATE_AVAILABLE, SAVED, MAY_BE_CLEARED)
 
     // T386 (ADR 0031): a change of detail. Its words come before the table's for the rows it concerns (a raise or a lower under
@@ -701,7 +705,7 @@ object OfflineMapList {
             pack == null -> NOT_ON_PHONE to Tone.BAD
             !usable || pack.errors.isNotEmpty() -> INCOMPLETE to Tone.BAD // T590: one of its two files cannot be read, so it is never made an area
             update -> UPDATE_AVAILABLE to Tone.PLAIN
-            else -> (if (i.tidyingFiles) TIDYING_FILE else TIDYING_WAITS) to Tone.BUSY // T590: a map file is to be an area
+            else -> (if (i.tidyingHeld) TIDYING_HELD else if (i.tidyingFiles) TIDYING_FILE else TIDYING_WAITS) to Tone.BUSY // T590: a map file is to be an area
         }
         val bounds = pack?.bounds ?: newest?.area?.bounds?.toList()
         val detail = ArrayList<String>()
@@ -736,7 +740,8 @@ object OfflineMapList {
             newest != null -> recordLevel(newest)
             else -> null
         }
-        return Row(PACK + p, newest?.name ?: removal?.record?.name ?: p, bytes, state, tone, detail, actions, bounds, p, newest?.id, sortAt, level)
+        return Row(PACK + p, newest?.name ?: removal?.record?.name ?: p, bytes, state, tone, detail, actions, bounds, p, newest?.id, sortAt, level,
+            removeWarns = pack?.let { listOfNotNull(GOOD_FILE_TOO.takeIf { _ -> it.hasDem && it.hasVector && it.errors.size == 1 }, NO_WAY_BACK).joinToString(" ") })
     }
 
     /** [roads]: of a country's roads, whose line has no share: the user never drew its ground. */
@@ -1020,8 +1025,14 @@ object OfflineMapList {
         val cancelArea: String? = null,
     )
 
-    /** T576: whether [row]'s Remove asks first, with what it frees: an area's, not the stop of its update, nor a pack's. */
-    fun asksBeforeRemove(row: Row): Boolean = row.recordId != null && row.pack == null && REMOVE in row.actions && REMOVE_STOPS_ONLY !in row.detail
+    /** T576: whether [row]'s Remove asks first, with what it frees: an area's, and (T590) that of a map file on the phone; not the stop of an update, nor of a first download. */
+    fun asksBeforeRemove(row: Row): Boolean = REMOVE in row.actions && REMOVE_STOPS_ONLY !in row.detail && (if (row.pack == null) row.recordId != null else row.removeWarns != null)
+
+    /** T590: what [Areas.removeAsk] is while [row]'s Remove asks: a map file's row by its own id, as its Remove takes the file and not an area. */
+    fun removeKey(row: Row): String? = if (row.pack == null) row.recordId else row.id
+
+    /** T590: what a map file's Remove frees, known at once; null: an area's, which is worked out. */
+    fun removeFrees(row: Row): String? = row.pack?.let { RemoveFigure(row.bytes, 0L, 0L).line }
 
     /** [row]'s Remove under [i]; null when the row offers none (a removal under way). */
     fun removePlan(row: Row, i: Inputs): RemovePlan? {

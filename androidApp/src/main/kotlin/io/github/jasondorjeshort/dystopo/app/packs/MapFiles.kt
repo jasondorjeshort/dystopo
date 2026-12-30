@@ -81,48 +81,35 @@ internal object MapFiles : FileAreas.Host {
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "map-files").apply { isDaemon = true } }
 
     /** T587: whether the packs are made areas now, for the notification ([PackMigrationWorker]) and their rows. */
-    @Volatile var working = false
-        private set
+    val working: Boolean get() = moves.working
+
+    /** T590: whether a catalogue download waits or runs, so that the packs wait ([MapMoves]). */
+    override fun isHeld(): Boolean = PackManager.get(app).downloads.activeCount() > 0
 
     /** T587: the packs become areas, after what is an area already. */
     private val packs = object : PackMigration.Host {
         private val manager get() = PackManager.get(app)
         override fun packs() = manager.toMove()
         override fun isBusy(name: String) = manager.isBusy(name)
+        override fun isHeld() = MapFiles.isHeld()
         override fun <T> alone(act: () -> T): T = manager.alone(act)
         override fun told(line: String) = MapFiles.told(line)
     }
     private val migration by lazy { PackMigration(files, packs) }
 
-    /** Whether [begin] was called: until then no map file is touched. */
-    @Volatile private var begun = false
+    private val moves by lazy {
+        MapMoves(files, migration, worker, before = {
+            val manager = PackManager.get(app)
+            manager.keepPrimary()
+            if (!isHeld() && (files.hasWork(PackMigrationWorker.FROM_BYTES) || manager.list().any { it.errors.isEmpty() && it.info.bytes >= PackMigrationWorker.FROM_BYTES })) PackMigrationWorker.ask(app)
+        }, broke = ::brokeOff)
+    }
 
     /** At the app's first screen. */
-    fun begin() {
-        begun = true
-        move { files.begin() }
-    }
+    fun begin() = moves.begin()
 
-    /** T590: the server's ready-made map that was just downloaded, or its update, becomes an area now and not at the next start. Before [begin] that one finds it. */
-    fun arrived() {
-        if (begun) move {}
-    }
-
-    /** What [first] does, then every pack there is, with the notification where it is long. */
-    private fun move(first: () -> Unit) = worker.execute {
-        working = true
-        try {
-            run {
-                val manager = PackManager.get(app)
-                manager.keepPrimary()
-                if (files.hasWork(PackMigrationWorker.FROM_BYTES) || manager.list().any { it.errors.isEmpty() && it.info.bytes >= PackMigrationWorker.FROM_BYTES }) PackMigrationWorker.ask(app)
-            }
-            run(first)
-            run { migration.run() }
-        } finally {
-            working = false
-        }
-    }
+    /** T590: a download of a ready-made map from the server, or of its update, is over, however it ended: the maps become areas now and not at the next start. */
+    fun arrived() = moves.arrived()
 
     /** What is worked on, by its name on the list, with its percent where one is known. */
     fun doing(): Pair<String?, Int?> = files.progress?.let { (id, percent) -> (Areas.get(id)?.name ?: files.get(id)?.name) to percent } ?: (migration.now to null)
@@ -131,8 +118,10 @@ internal object MapFiles : FileAreas.Host {
     fun wake() = worker.execute { run { files.work() } }
 
     private fun run(what: () -> Unit) {
-        runCatching(what).onFailure { Log.w(TAG, "the work on the files broke off", it) }
+        runCatching(what).onFailure(::brokeOff)
     }
+
+    private fun brokeOff(e: Throwable) { Log.w(TAG, "the work on the files broke off", e) }
 
     override fun areas(): Set<String>? = Areas.releaseList.saved()?.ids
     override fun listWhole(): Boolean = Areas.readWhole()
@@ -221,7 +210,7 @@ internal object MapFiles : FileAreas.Host {
         return linkedMapOf("area" to by, "from" to id) + out
     }
 
-    fun json(): Map<String, Any?> = files.json() + mapOf("source" to sourceName(), "working" to working, "listWhole" to listWhole(), "packs" to migration.json())
+    fun json(): Map<String, Any?> = files.json() + mapOf("source" to sourceName(), "working" to working, "held" to isHeld(), "listWhole" to listWhole(), "packs" to migration.json())
 
     private const val PUBLIC_SOURCE = "the public map source"
     private const val OWN_SOURCE = "your server"

@@ -259,8 +259,8 @@ internal fun MapRow(row: OfflineMapList.Row, open: Boolean, onAction: (String) -
         // T576: on a line of its own, so a longer one never squeezes the name
         row.stateLine?.let { BasicText(it, style = TextStyle(color = toneColor(row.tone), fontSize = 13.sp, fontWeight = FontWeight.Bold)) }
         // T576: Remove's question in place of the row's lines and actions while it is asked
-        val asks = row.recordId?.takeIf { open && it == Areas.removeAsk && OfflineMapList.asksBeforeRemove(row) }
-        if (asks != null) RemoveAsk(asks, row.name, row.removeWarns) { onAction(OfflineMapList.REMOVE) }
+        val asks = OfflineMapList.removeKey(row)?.takeIf { open && it == Areas.removeAsk && OfflineMapList.asksBeforeRemove(row) }
+        if (asks != null) RemoveAsk(asks, row.name, row.removeWarns, OfflineMapList.removeFrees(row)) { onAction(OfflineMapList.REMOVE) }
         val updates = row.recordId?.takeIf { asks == null && open && it == Areas.updateAsk } // T585
         val update = row.actions.firstOrNull { it.startsWith(OfflineMapList.UPDATE_FROM) }
         if (updates != null && update != null) UpdateAsk(updates, row.name, update.removePrefix(OfflineMapList.UPDATE_FROM)) { onAction(update) }
@@ -271,7 +271,7 @@ internal fun MapRow(row: OfflineMapList.Row, open: Boolean, onAction: (String) -
             androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 for (a in row.actions) when (a) {
                     OfflineMapList.RENAME -> Action(a) { renaming = row.name }
-                    OfflineMapList.REMOVE -> Action(a, Color(0xFFD73027)) { if (OfflineMapList.asksBeforeRemove(row)) Areas.removeAsk = row.recordId else onAction(a) } // T576
+                    OfflineMapList.REMOVE -> Action(a, Color(0xFFD73027)) { if (OfflineMapList.asksBeforeRemove(row)) Areas.removeAsk = OfflineMapList.removeKey(row) else onAction(a) } // T576
                     OfflineMapList.DISMISS -> Action(a, Muted) { onAction(a) }
                     else -> Action(a) { if (a.startsWith(OfflineMapList.UPDATE_FROM)) Areas.updateAsk = row.recordId else onAction(a) } // T585
                 }
@@ -286,15 +286,15 @@ internal fun MapRow(row: OfflineMapList.Row, open: Boolean, onAction: (String) -
 // T576
 /**
  * T576 (ADR 0089, ADR 0031): Remove's question on an area's row, with what it frees and what stays ([removeFigure], worked out off the UI thread,
- * once, and again when the list of areas changed, [figureFrom], or the blocks did, [followFigure]). The first figure is spoken, a later one only shown. Remove never waits for the figure. `POST /areas/ui?remove=<id>` asks it, for frames.
+ * once, and again when the list of areas changed, [figureFrom], or the blocks did, [followFigure]). The first figure is spoken, a later one only shown. Remove never waits for the figure. T590: [frees], a map file's, is known at once. `POST /areas/ui?remove=<id>` asks it, for frames.
  */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun RemoveAsk(id: String, name: String, warns: String?, onRemove: () -> Unit) {
-    var line by remember(id) { mutableStateOf(RemoveFigure.WORKING) }
+private fun RemoveAsk(id: String, name: String, warns: String?, frees: String?, onRemove: () -> Unit) {
+    var line by remember(id, frees) { mutableStateOf(frees ?: RemoveFigure.WORKING) }
     var told by remember(id) { mutableStateOf(0) }
     val all = Areas.list
-    LaunchedEffect(remember(all, id) { figureFrom(all, id) }) {
+    if (frees == null) LaunchedEffect(remember(all, id) { figureFrom(all, id) }) {
         val blocks = io.github.jasondorjeshort.dystopo.app.online.OnlineService.get().blocks
         followFigure({ blocks.changes }, {
             withContext(Dispatchers.IO) {
@@ -394,6 +394,7 @@ internal fun offlineMapInputs(app: DystopoApp = DystopoApp.instance, t: SheetTim
     }.map { it.id }.toSet() }
     val tidying = records.map { it.id }.filterTo(HashSet()) { io.github.jasondorjeshort.dystopo.app.blocks.BlockMigration.pending(it) } // T573a
     val (queued, cut) = OfflineMapList.waits(AreaDownload.queued, records, tidying)
+    val held = MapFiles.isHeld() // T590
     return OfflineMapList.Inputs(
         packs = packs, records = records, removals = Areas.removals,
         coverage = counted.mapValues { (_, c) -> (c["share"] as? Number)?.toDouble() } +
@@ -423,8 +424,8 @@ internal fun offlineMapInputs(app: DystopoApp = DystopoApp.instance, t: SheetTim
         standings = standings, // T573a
         uncounted = known.filterValues { it?.failed == true }.keys, // T618
         ofTrips = t.of("trips") { records.filter(Areas::isTrips).associate { it.id to Areas.tripsFor(it) } }, // T573c
-        files = MapFiles.progress().let { p -> MapFiles.files.all().associate { it.id to OfflineMapList.FileRow(it, p?.takeIf { (id, _) -> id == it.id }?.second) } }, updateFrom = MapFiles.sourceName(), // T585
-        unreadableFiles = MapFiles.files.unreadable.toSet(), tidyingFiles = MapFiles.working, // T587, T590
+        files = MapFiles.progress().let { p -> MapFiles.files.all().associate { it.id to OfflineMapList.FileRow(it, p?.takeIf { (id, _) -> id == it.id }?.second, held = held) } }, updateFrom = MapFiles.sourceName(), // T585
+        unreadableFiles = MapFiles.files.unreadable.toSet(), tidyingFiles = MapFiles.working, tidyingHeld = held, // T587, T590
         public = service.fetcher?.server == io.github.jasondorjeshort.dystopo.app.online.DirectSources.SERVER, // T573b
     )
 }

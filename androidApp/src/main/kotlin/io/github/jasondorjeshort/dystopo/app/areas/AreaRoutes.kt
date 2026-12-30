@@ -204,7 +204,7 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  * - T386, T576: an area with added detail that waits carries `raise` (`minZoom`, `maxZoom`, `demMaxZoom` held, `deferred`); `POST
  *   /areas/rows/action?action=Start` starts it. Its shape and detail are changed by `POST /areas/{id}/edit` alone.
  * - T576: `GET /areas/{id}/remove` is what the row's Remove says before it is made: `frees`, `shared` (stays, other saved areas use it), `beside` (goes with an area beside it), `ofFile`
- *   (stays, a map file's), `unreadable`, `line`, `ms`. `POST /areas/ui?remove=<id>` opens the row with its question (`remove=0` takes it back).
+ *   (stays, a map file's), `unreadable`, `line`, `ms`. `POST /areas/ui?remove=<id>` (T590: or a map file's `pack:<name>`) opens the row with its question (`remove=0` takes it back).
  *   `GET /areas/rows` gives each row's `stateLine`, what the closed row says (null: nothing), beside `state`. Debug builds: `POST
  *   /areas/fixture/state?id=<area>&as=full|network|closed|failing|budget|nosource|cap|raise|done` writes the area's record as a download that ended
  *   so leaves it, its tiles untouched, and answers its row; `POST /areas/fixture/unused?id=<area>` takes the area off the list and leaves its blocks,
@@ -403,7 +403,7 @@ object AreaRoutes {
                     // T221: as a tap on the row; T234: a row id of `GET /areas/rows` too (`pack:<name>`, `area:<id>`).
                     r.query["detail"]?.let { d -> Areas.get(d.removePrefix(OfflineMapList.AREA))?.let { Areas.toggleDetail(it.id) } ?: d.takeIf { it.startsWith(OfflineMapList.PACK) || it.startsWith(OfflineMapList.APP) }?.let { Areas.toggleDetail(it) } } // T421: `app:trip`, `app:world`
                     r.query["remove"]?.let { s -> // T576
-                        val id = Areas.get(s.removePrefix(OfflineMapList.AREA))?.id
+                        val id = s.takeIf { it.startsWith(OfflineMapList.PACK) } ?: Areas.get(s.removePrefix(OfflineMapList.AREA))?.id // T590: `pack:<name>`
                         if (id != null) { Areas.detailOpen = Areas.detailOpen + id; Areas.rowWanted = id }
                         Areas.removeAsk = id
                     }

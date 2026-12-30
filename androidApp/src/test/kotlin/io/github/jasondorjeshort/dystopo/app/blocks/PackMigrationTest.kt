@@ -13,6 +13,7 @@ import io.github.jasondorjeshort.dystopo.app.areas.withPackAs
 import io.github.jasondorjeshort.dystopo.app.packs.FileAreas
 import io.github.jasondorjeshort.dystopo.app.packs.FilesPause
 import io.github.jasondorjeshort.dystopo.app.packs.MapFiles
+import io.github.jasondorjeshort.dystopo.app.packs.MapMoves
 import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.app.storage.Storage
 import io.github.jasondorjeshort.dystopo.areas.AreaAsk
@@ -118,6 +119,11 @@ class PackMigrationTest {
         private var records: List<Areas.Record> = emptyList()
         var pace: () -> Unit = {}
         val busy = HashSet<String>()
+        @Volatile var held = false
+        /** T590: the turns asked for, which [work] takes one after the other. */
+        val turns = ArrayDeque<Runnable>()
+        lateinit var moves: MapMoves
+        fun work() { while (true) (turns.removeFirstOrNull() ?: return).run() }
         var starts = 0
         lateinit var store: BlockStore
         lateinit var files: FileAreas
@@ -131,6 +137,8 @@ class PackMigrationTest {
             files = FileAreas(imports, store, this, start = "start$starts", free = { free }, pace = { pace() }, at = { s, f -> step("$s ${f.name}") })
             releases = ReleaseLog(File(root, "releases"), saves0)
             migration = PackMigration(files, this)
+            turns.clear()
+            moves = MapMoves(files, migration, { turns += it }, broke = { throw it })
             PackSet.claimed = files::claims
             if (real) readList()
         }
@@ -185,6 +193,7 @@ class PackMigrationTest {
             )
         }
         override fun isBusy(name: String) = name in busy
+        override fun isHeld() = held
         override fun <T> alone(act: () -> T): T = act()
 
         fun put(name: String, seed: Int = 587, at: File = root, x0: Int = 328): File {
@@ -599,6 +608,106 @@ class PackMigrationTest {
         repeat(2) { p.start(); p.begin() }
         assertEquals(setOf("none"), p.migration.kept.keys)
         assertTrue(none.isFile && !f.exists())
+        p.assertReads()
+    }
+
+    /** T590: a download that ends before the app's first screen moves nothing; that screen's own turn finds the map. */
+    @Test
+    fun aMapThatArrivesBeforeTheFirstScreenIsFoundByIt() {
+        val p = Phone("early")
+        p.put("rainier-outdoors.pmtiles")
+        p.moves.arrived()
+        assertTrue(p.turns.isEmpty() && p.files.all().isEmpty())
+        p.moves.begin()
+        p.work()
+        assertNull(p.line(p.area("rainier")))
+        p.assertReads()
+    }
+
+    /** T590: a map that arrives while the start's own turn reads another one, which has its list of the maps already, has a turn after it. */
+    @Test
+    fun aMapThatArrivesDuringTheStartsTurnIsTaken() {
+        val p = Phone("during")
+        p.put("rainier-outdoors.pmtiles")
+        var came = false
+        p.pace = { if (!came) { came = true; p.put("bonneville-outdoors.pmtiles", 3, x0 = 380); p.moves.arrived() } }
+        p.moves.begin()
+        p.turns.removeFirst().run()
+        assertEquals(listOf("rainier"), p.files.all().map { it.pack })
+        p.assertReads(why = "between the turns")
+        p.work()
+        assertEquals(setOf<String?>("rainier", "bonneville"), p.files.all().map { it.pack }.toSet())
+        assertTrue(p.files.all().all { p.line(it) == null })
+        p.assertReads()
+    }
+
+    /** T590: an update takes the place of a file that is being hashed: neither is made an area by the old hash, and the new one is, at the call of its arrival. */
+    @Test
+    fun anUpdateDuringTheHashingIsTakenAsTheNewFile() {
+        val p = Phone("replaced")
+        val f = p.put("rainier-outdoors.pmtiles")
+        var came = false
+        p.pace = { if (!came) {
+            came = true
+            val part = File(p.root, "part-outdoors.pmtiles")
+            p.tiles[f] = write(part, 99, 328)
+            part.setLastModified(DATE + 5_000)
+            try { ReplaceFile.atomicRename(part, f) } catch (e: IOException) { f.writeBytes(part.readBytes()); f.setLastModified(DATE + 5_000); part.delete() } // Windows does not replace an open file
+            p.moves.arrived()
+        } }
+        p.moves.begin()
+        p.turns.removeFirst().run()
+        assertTrue(p.files.all().isEmpty() && f.isFile)
+        assertEquals(setOf("rainier"), p.migration.kept.keys)
+        p.assertReads(why = "between the turns")
+        p.work()
+        assertNull(p.line(p.area("rainier")))
+        p.start(); p.begin()
+        assertFalse(f.exists())
+        p.assertReads()
+    }
+
+    /** T590: while a download waits or runs no map file takes more room than its own, and each is drawn; what was held, also in the middle, goes on by itself after the last one. */
+    @Test
+    fun whileADownloadIsNotOverNothingIsUnpacked() {
+        val p = Phone("held")
+        val f = p.put("rainier-outdoors.pmtiles")
+        p.held = true
+        p.moves.begin()
+        p.moves.arrived() // the first of two is done
+        p.work()
+        assertTrue(f.isFile && p.files.all().isEmpty() && p.store.all().isEmpty())
+        assertEquals(mapOf("rainier" to PackMigration.HELD), p.migration.kept)
+        p.assertReads(why = "held")
+
+        p.held = false
+        var n = 0
+        p.step = { s -> if (s.startsWith("rename") && ".json" !in s && ++n == 4) p.held = true } // another one is asked for
+        p.moves.arrived()
+        p.work()
+        p.step = {}
+        val a = p.area("rainier")
+        val some = p.store.all().size
+        assertTrue(some > 0 && a.archives.single().let { it.first == null && it.stays == null && it.tries == 0 }, "$some ${a.archives}")
+        assertEquals("Tidying this map goes on once the downloads end.", OfflineMapList.fileLine(OfflineMapList.FileRow(a, null, held = true))?.first)
+        p.assertReads(why = "held in the middle")
+        p.moves.arrived()
+        p.work()
+        assertEquals(some, p.store.all().size, "still held")
+
+        p.held = false
+        p.free = 0
+        p.moves.arrived()
+        p.work()
+        assertTrue(p.line(p.area("rainier"))!!.startsWith("Needs "))
+        p.free = Long.MAX_VALUE
+        p.moves.arrived() // the last one was cancelled: its parts made room
+        p.work()
+        assertNull(p.line(p.area("rainier")))
+        assertTrue(p.store.all().size > some && f.isFile)
+        p.assertReads(why = "unpacked")
+        p.start(); p.begin()
+        assertFalse(f.exists())
         p.assertReads()
     }
 

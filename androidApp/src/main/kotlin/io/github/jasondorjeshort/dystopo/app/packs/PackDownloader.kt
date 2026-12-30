@@ -79,6 +79,10 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
     /** T592: the log (a warning when there is an exception); a test, where Android's is absent, sets its own. */
     internal var log: (String, Throwable?) -> Unit = { m, e -> if (e == null) Log.i(PackManager.TAG, m) else Log.w(PackManager.TAG, m, e) }
 
+    /** T590: called when a job is over for now, done, paused, failed or cancelled, and counts no more ([activeCount]); on any thread. */
+    internal var over: () -> Unit = { MapFiles.arrived() }
+    internal var clock: () -> Long = { SystemClock.elapsedRealtime() }
+
     /**
      * One file of a job: an archive ([role]), or (T189) a role-less derived file ([role] null, [kind] `graph`), whose
      * label in the saved state and the JSON is [kind].
@@ -181,7 +185,7 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
         fun json(): Map<String, Any?> {
             val done = bytesDone
             val total = bytesTotal
-            val elapsed = if (sessionStartedAt == 0L) 0L else (finishedAt ?: SystemClock.elapsedRealtime()) - sessionStartedAt
+            val elapsed = if (sessionStartedAt == 0L) 0L else (finishedAt ?: clock()) - sessionStartedAt
             return linkedMapOf(
                 "name" to name, "state" to state, "error" to error, "createdAt" to createdAt, // T96: the Share screen hides a peer's failure from before its state changed
                 "update" to update, "catalog" to catalog,
@@ -247,7 +251,7 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
 
     /**
      * Re-queues the downloads recorded on disk (the app was killed or restarted mid-download). T590: the fetch of a graph alone that an
-     * older app began is no job here, so its map is not busy and becomes an area; its state and part files stay as they are.
+     * older app began is no job here, so its map is not busy and becomes an area; its state file goes, its part file stays as it is.
      */
     fun resumePending() {
         val files = stateDir.listFiles { f -> f.name.endsWith(".json") }.orEmpty()
@@ -256,6 +260,7 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
                 val saved = DownloadStatus.Saved.parse(f.readText())
                 if (saved.graphOnly) {
                     log("the fetch of ${saved.name}'s graph alone, by an older app, is not resumed", null)
+                    f.delete()
                     continue
                 }
                 savedJob(saved)
@@ -396,6 +401,7 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
             listOfNotNull(File(dir, RoutingGraph.fileNameFor(PackNames.fileName(name, PackRole.VECTOR)) + ".part"), job?.graph?.part) // T189
         parts.forEach { it.delete() }
         if (job != null) executor.execute { parts.forEach { it.delete() } }
+        if (had) over()
         return had
     }
 
@@ -450,7 +456,7 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
     private fun run(job: Job) {
         if (job.cancelled) return
         job.state = "running"
-        job.sessionStartedAt = SystemClock.elapsedRealtime()
+        job.sessionStartedAt = clock()
         prime(job)
         try {
             if (job.awaitingFirstBytes && !online()) throw Offline()
@@ -466,21 +472,20 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
             }
             job.files.filter { it.status == "verified" }.forEach { it.status = "done" }
             job.graph?.takeIf { it.status == "verified" }?.let { installGraph(job, it) }
-            job.finishedAt = SystemClock.elapsedRealtime()
+            job.finishedAt = clock()
             job.catalog?.let { c -> manager.catalogClient.recordInstalled(job.name, c, job.files.filter { it.sha256 != null && it.role != null }.associate { it.role!! to (it.target to it.sha256!!) }) }
             job.state = "done"
             File(stateDir, "${job.name}.json").delete()
-            Log.i(PackManager.TAG, "downloaded pack ${job.name}: ${job.bytesDone} bytes${if (job.update) " (update)" else ""}${job.graph?.let { ", graph ${it.status}${it.reason?.let { r -> " ($r)" } ?: ""}" } ?: ""}")
+            log("downloaded ${job.name}: ${job.bytesDone} bytes${if (job.update) " (update)" else ""}${job.graph?.let { ", graph ${it.status}${it.reason?.let { r -> " ($r)" } ?: ""}" } ?: ""}", null)
             if (job.update) manager.onUpdated(job.name) else manager.onDownloaded(job.name)
-            MapFiles.arrived() // T590
         } catch (_: Cancelled) {
             job.state = "cancelled"
         } catch (_: Offline) {
             job.state = "paused"
             watchNetwork()
         } catch (e: HashMismatch) {
-            Log.w(PackManager.TAG, "download of ${job.name} rejected: ${e.message}")
-            job.finishedAt = SystemClock.elapsedRealtime()
+            log("download of ${job.name} rejected: ${e.message}", null)
+            job.finishedAt = clock()
             job.error = e.message
             job.failure = DownloadStatus.Failure.DAMAGED
             job.state = "failed"
@@ -489,13 +494,15 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
             job.files.forEach { it.part.delete() }
             job.graph?.part?.delete()
         } catch (e: Exception) {
-            Log.w(PackManager.TAG, "download of ${job.name} failed", e)
-            job.finishedAt = SystemClock.elapsedRealtime()
+            log("download of ${job.name} failed", e)
+            job.finishedAt = clock()
             job.error = e.message ?: e.javaClass.simpleName
             job.failure = DownloadStatus.classify(e)
             job.shortBytes = (e as? NotEnoughSpace)?.shortBytes ?: if (job.failure == DownloadStatus.Failure.SPACE) shortBy(job.remainingBytes()) else null
             job.state = "failed"
             // The state file stays, so the next app start (or a new POST) resumes from the part file.
+        } finally {
+            over()
         }
     }
 
@@ -646,7 +653,7 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
         if (why != null) {
             g.status = "skipped"
             g.reason = why
-            Log.i(PackManager.TAG, "graph shipped with ${job.name} not taken: $why")
+            log("graph shipped with ${job.name} not taken: $why", null)
             return
         }
         try {
