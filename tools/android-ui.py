@@ -1705,6 +1705,16 @@ def top_close(nodes):
     return closes[-1] if closes else None
 
 
+def open_offline_maps(dev):
+    """Offline maps by its button, the tap repeated when the busy app lost it (T587b: the map's own words were then taken for the list); the sheet's nodes."""
+    for _ in range(3):
+        dev.tap_text(PACKS_CHIP, timeout=15)
+        if dev.wait_for("^Choose a country$", 8)[0]:
+            time.sleep(2.5)
+            return dev.nodes()
+    raise RuntimeError("Offline maps did not open after three taps")
+
+
 def close_sheet(dev):
     n = top_close(dev.nodes())
     if n:
@@ -4314,9 +4324,7 @@ def part_upgrade(args):
     # data is made and after the upgrade, frames `upgrade-offline-before` and `upgrade-offline-after`: every line the old build
     # listed without a figure in it (the rows' names, words and lines; sizes and progress may move) is listed again.
     def offline_rows(frame):
-        dev.tap_text(PACKS_CHIP, timeout=10)
-        time.sleep(2.5)
-        nodes = dev.nodes()
+        nodes = open_offline_maps(dev)
         png = dev.screencap(frame)[0]
         texts = [t.strip() for t in dev.texts(nodes) if t.strip()]
         close_sheet(dev)
@@ -4503,9 +4511,7 @@ def upgraded_area(dev, args, new_apk, names):
     st = {}
 
     def rows(frame):
-        dev.tap_text(PACKS_CHIP, timeout=10)
-        time.sleep(2.5)
-        nodes = dev.nodes()
+        nodes = open_offline_maps(dev)
         png = dev.screencap(frame)[0]
         texts = [t.strip() for t in dev.texts(nodes) if t.strip()]
         dev.tap_text(AREA_NAME, timeout=5)  # its opened row: the size, and how much of it is here
@@ -4998,8 +5004,9 @@ def upgraded_packs(dev, args, new_apk, names):
         return debug.launch_crash(dev.exe, dev.serial, package=PACKAGE)
 
     def built():
-        """What was built of the maps: the routing pieces and the search shards, with their sizes and dates."""
-        text = su(dev, f"cd {data}/files && find routing/pieces search/shards -type f ! -name stamps.txt ! -name \"*.json\" -exec stat -c %n:%s:%Y {{}} + 2>/dev/null", timeout=300)
+        """What was built of the maps: the routing pieces and the search shards, with their sizes and dates. T587b: not a shard's summary and the sizes looked up, which are
+        written again when its tiles moved to another copy (ShardRun: a new stamp, nothing built)."""
+        text = su(dev, f"cd {data}/files && find routing/pieces search/shards -type f ! -name stamps.txt ! -name \"*.json\" ! -name \"*.sum\" ! -name blocks.sizes -exec stat -c %n:%s:%Y {{}} + 2>/dev/null", timeout=300)
         return set(text.split())
 
     def until(what, done, timeout=900):
@@ -5049,9 +5056,7 @@ def upgraded_packs(dev, args, new_apk, names):
             st["aimed"] = killed_at("second", lambda: True) + killed_at("delete", lambda: any(x["second"] and not x["gone"] for n in notes() for x in n["archives"]))
 
     def rows(frame):
-        dev.tap_text(PACKS_CHIP, timeout=15)
-        time.sleep(2.5)
-        texts = [t.strip() for t in dev.texts(dev.nodes()) if t.strip()]
+        texts = [t.strip() for t in dev.texts(open_offline_maps(dev)) if t.strip()]
         png = dev.screencap(frame)[0]
         close_sheet(dev)
         return texts, png
