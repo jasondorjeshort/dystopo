@@ -221,14 +221,16 @@ class PackMigrationTest {
 
     private fun gzip(b: ByteArray) = ByteArrayOutputStream().also { o -> GZIPOutputStream(o).use { it.write(b) } }.toByteArray()
 
-    private fun write(to: File, seed: Int, x0: Int): Map<Long, String> {
+    private fun write(to: File, seed: Int, x0: Int, deepest: Int = 12, metadata: String = """{"name":"Rainier"}""", box: List<Double>? = null): Map<Long, String> {
         val dem = "dem" in to.name
         val r = Random(seed)
         val tiles = HashMap<Long, ByteArray>()
-        for (z in 6..12) for (y in (719 shl 1 shr (12 - z))..(721 * 2 - 1 shr (12 - z))) for (x in (x0 shl 1 shr (12 - z))..((x0 + 2) * 2 - 1 shr (12 - z))) tiles[TileIds.fromZxy(z, x, y)] = r.nextBytes(100 + r.nextInt(1000))
+        fun at(v: Int, z: Int) = v shl deepest - 11 shr deepest - z
+        fun last(v: Int, z: Int) = (v shl deepest - 11) - 1 shr deepest - z
+        for (z in 6..deepest) for (y in at(719, z)..last(721, z)) for (x in at(x0, z)..last(x0 + 2, z)) tiles[TileIds.fromZxy(z, x, y)] = r.nextBytes(100 + r.nextInt(1000))
         val w = PmtilesWriter(if (dem) TileType.PNG else TileType.MVT, if (dem) Compression.NONE else Compression.GZIP, Compression.GZIP, ::gzip, initialLeafSize = 64, maxHeadBytes = 600)
         for ((id, b) in tiles) w.addTile(id, if (dem) b else gzip(b))
-        to.outputStream().use { out -> w.finish(ByteSink { out.write(it) }, """{"name":"Rainier"}""") }
+        to.outputStream().use { out -> ByteSink { out.write(it) }.let { s -> if (box == null) w.finish(s, metadata) else w.finish(s, metadata, box[0], box[1], box[2], box[3]) } }
         to.setLastModified(DATE)
         return tiles.mapValues { Sha256.hex(it.value) }
     }
@@ -281,6 +283,34 @@ class PackMigrationTest {
         assertTrue(OfflineMapList.MAP_FILE_KEPT in p.detail(c) && "Remove" in row(c).actions)
         assertTrue(listOf(pair[0], pair[1], terrain, old, outside, same).none { it.exists() })
         println("T587: $before tiles of ${p.tiles.size} files hashed before and after")
+    }
+
+    /**
+     * What the maps hold of every block is the same before, with the first account and with the files gone: which tiles count as whole, how deep, and which are listed. A box
+     * that cuts tiles, and an elevation map with and without its edge tiles whole: a routing piece's key is made of just these.
+     */
+    @Test
+    fun whatAMapHoldsOfABlockIsTheSameAsAnArea() {
+        val box = listOf(-122.21, 46.97, -122.02, 47.10) // no tile's edge
+        for (metadata in listOf("""{"name":"Rainier","source":"best","noDataMeters":0.0}""", """{"name":"Rainier","provenance":["openfreemap"]}""", """{"name":"Rainier"}""")) {
+            val p = Phone("blocks${metadata.hashCode()}")
+            for ((i, n) in listOf("rainier-dem.pmtiles", "rainier-outdoors.pmtiles").withIndex()) File(p.root, "packs/$n").let { it.parentFile!!.mkdirs(); p.tiles[it] = write(it, i, 328, 14, metadata, box) }
+            fun held() = PackSet.open(p.roots, off = emptySet(), mounts = p.files.mounts()).let { s ->
+                try {
+                    val r = s.regions.single()
+                    val blocks = p.tiles.values.flatMap { it.keys }.toSet().map { TileIds.toZxy(it) }.flatMap { t -> BlockLayer.entries.mapNotNull { BlockKey.of(it, t.z, t.x, t.y) } }.toSet()
+                    blocks.associateWith { k -> r.holding.partsOf(k).single().let { h -> h.tiles to h.copy.depth } } to (0..15).map { z -> listOf(r.dem!!, r.osm!!).map { it.ids(z).sorted() } }
+                } finally { s.close() }
+            }
+            val file = held()
+            assertTrue(file.first.values.any { it.second != null } && file.first.values.any { it.second == null })
+            p.begin()
+            assertEquals(file, held(), "unpacked, $metadata")
+            p.start()
+            p.begin()
+            assertTrue(p.tiles.keys.none { it.exists() })
+            assertEquals(file, held(), "gone, $metadata")
+        }
     }
 
     /** The app dies at every write, rename, delete and save in turn, of three starts: every tile is read at each start after it, and all ends the same. */

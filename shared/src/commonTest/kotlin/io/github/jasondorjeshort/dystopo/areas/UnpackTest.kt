@@ -173,6 +173,26 @@ class UnpackTest {
         assertEquals(BlockPick.RANK_PUBLIC, w.block(square)!!.rank)
     }
 
+    /** T587: an elevation file that keeps its edge tiles whole counts them as a map of whole tiles does; any other, a metadata of a vector map too, does not. */
+    @Test
+    fun anElevationFileWhoseEdgeTilesAreWholeHasThemWhole() {
+        val all = tiles(Random(31), 12..14)
+        val t = PackPrecedence.tileBounds(13, 331 * 4 + 1, 722 * 4 + 1)
+        val cut = listOf(t.minLon - 0.001, t.minLat - 0.001, t.maxLon + 0.001, t.maxLat + 0.001) // one tile, and a little of its neighbours
+        val inside = BlockKey(BlockLayer.ELEVATION, 13, 331 * 4 + 1, 722 * 4 + 1)
+        fun of(metadata: String) = complete(archive(all, TileType.PNG, cut, compressed = false, metadata = metadata)).first
+        for (whole in listOf("""{"source":"best","noDataMeters":0.0}""", """{"wholeTiles":true}""")) of(whole).let { s ->
+            assertEquals(14, s.block(inside)!!.depth)
+            assertEquals(13, s.block(inside.copy(x = inside.x + 1))!!.depth, whole) // what lies wholly past the box is of nobody
+            assertFalse(s.tile(13, inside.x + 1, inside.y)!!.clipped)
+            assertTrue(s.tile(13, inside.x + 2, inside.y)!!.clipped)
+        }
+        for (other in listOf("{}", """{"wholeTiles":false,"source":"best","noDataMeters":0.0}""", """{"provenance":["openfreemap"]}""")) of(other).let { s ->
+            assertEquals(14, s.block(inside)!!.depth)
+            assertNull(s.block(inside.copy(x = inside.x + 1))!!.depth, other)
+        }
+    }
+
     @Test
     fun aTileThatDoesNotDecodeCostsItselfAndIsNamed() {
         val all = tiles(Random(4), 8..14)

@@ -202,7 +202,8 @@ and 8). The archive is only read, and nothing is deleted.
   (`File.usableSpace`), not what `df` tells root. Where it runs short, what is whole stays and a later start goes on. A phone
   without any space cannot even start the app: WorkManager's database fails to open and ends it.
 - A tile is clipped when the header's box does not contain it, one wholly outside the box too. A map whose provenance names
-  `openfreemap` keeps whole tiles, so there only those outside the box are.
+  `openfreemap` keeps whole tiles, and so does an elevation file that says so (`wholeTiles`, or our older files' marks; `android-app.md`),
+  so there only those outside the box are (T587: else a route would lose its heights along the map's edge).
 - A tile the archive cannot give (cut off, not to be decompressed, over 16 MiB) is not written. Its block is complete only to above it.
 - The content hash of every tile is the phone's.
 

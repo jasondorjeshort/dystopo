@@ -56,8 +56,10 @@ internal class StoredArchive(private val store: BlockStore, private val layer: B
         trunk()?.let { h -> store.trunkFile(h) { t -> t.forEach { tz, x, y -> if (tz == z) ids += TileIds.fromZxy(tz, x, y) } } }
         for (key in store.all().filter { !it.isTrunkFile && isOurs(it) && z in it.key.z..it.key.holds }.mapTo(HashSet()) { it.key }) {
             val h = block(key) ?: continue
-            val tiles = store.tilesOf(h)
-            BlockTiles.forEach(key, z) { tz, x, y -> if (tz == z && tiles.has(BlockTiles.index(key, tz, x, y))) ids += TileIds.fromZxy(tz, x, y) }
+            val at = ArrayList<Pair<Int, Long>>()
+            BlockTiles.forEach(key, z) { tz, x, y -> if (tz == z) at += BlockTiles.index(key, tz, x, y) to TileIds.fromZxy(tz, x, y) }
+            val tiles = store.tilesOf(h).let { t -> if (at.all { (i, _) -> t.has(i) }) t else store.thereIn(h) } // T587: a directory lists what its box cuts too
+            for ((i, id) in at) if (tiles.has(i)) ids += id
         }
         return ids.asSequence()
     }

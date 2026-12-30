@@ -424,6 +424,9 @@ class OpenBlock internal constructor(
 ) {
     val held: BlockTiles = entries.foldIndexed(BlockTiles()) { i, a, e -> if (e.counts) a.plus(i) else a }
 
+    /** T587: [held] and the tiles an archive's edge clipped: all that [tile] can answer. */
+    val there: BlockTiles get() = entries.foldIndexed(BlockTiles()) { i, a, e -> if (!e.absent) a.plus(i) else a }
+
     /**
      * The tile at [BlockTiles.index] [index]: null when the block has nothing there, [BlockTile.bytes] null when the source has
      * none. Throws [DamagedTileException] when that tile cannot be read; the others can.

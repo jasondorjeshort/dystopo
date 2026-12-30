@@ -309,6 +309,9 @@ class BlockStore internal constructor(
     /** T573a: as [tilesOf], those found damaged too; null when the file cannot be read. */
     fun listed(held: Held): BlockTiles? = known(held) ?: reading(held, asking = true) { it.block?.held }.orNull()?.also { held.write.holds = it }
 
+    /** T587: [tilesOf] and the tiles an archive's edge clipped, which its name does not tell: the file is opened. */
+    fun thereIn(held: Held): BlockTiles = (reading(held, asking = true) { it.block?.there }.orNull() ?: BlockTiles()) - damagedTiles(held)
+
     private fun known(held: Held): BlockTiles? = held.named() ?: held.write.holds
 
     private fun damagedTiles(held: Held): BlockTiles =

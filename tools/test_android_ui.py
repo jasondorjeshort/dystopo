@@ -2385,6 +2385,7 @@ for _strict in (False, True):
 _status = [("GET", "/packs"), ("GET", "/dem/11/331/722.png")]
 assert ui.asked_problems(_status, _status * 9) == []
 assert ui.asked_problems(_status, [("GET", f"/dem/12/{_i}/722.png") for _i in range(ui.PACK_ASKS)]) == []
+assert ui.lines_problems(0.05, 0.045) == [] and ui.lines_problems(0.05, 0.01) and ui.lines_problems(0.05, None) and ui.lines_problems(None, 0.05)
 assert ui.asked_problems([("POST", "/area")], [("POST", "/area")]) == []  # a kept trip's map, planned by the older build as well
 for _more, _says in (([("GET", f"/dem@u1/12/{_i}/722.png") for _i in range(ui.PACK_ASKS + 1)], "101 tiles"), ([("POST", "/build")], "to make"), ([("GET", "/out/x-dem.pmtiles")], "map files")):
     _got = ui.asked_problems(_status, _status + _more)

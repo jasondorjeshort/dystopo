@@ -531,6 +531,7 @@ def find_any(dev, patterns, timeout=10):
 
 # Paradise (Mount Rainier, areas.json "rainier"): the views and walks below stay inside the Rainier pack.
 PARADISE = (46.7864, -121.7366)
+PACK_LINES = (46.80, -121.56)  # T587: in the sweep's map of Rainier, 13 km east of the kept trip and its corridor
 PANORAMA = (46.8024, -121.7289)
 
 
@@ -5006,8 +5007,14 @@ def upgraded_packs(dev, args, new_apk, names):
                 return fail(f"Settings > Sources: {line}")
             open_map(dev, *PARADISE, 13, cold=True)
         r = map_settled(dev, "upgrade-packs-before")
+        bare = r.get("contourShare")
         st["route"], _ = plan_and_keep(dev)
         st["rows"], png = rows("upgrade-packs-list-before")
+        # The kept trip's map holds "the source has none" for every tile, and is picked before the maps along the trip: the lines go there in
+        # this release already. So what the lines are held to is seen beside the trip.
+        open_map(dev, *PARADISE, 13, cold=True)
+        st["trip"] = map_settled(dev, "upgrade-packs-before-trip").get("contourShare")
+        st["lines"], lined = lines("upgrade-packs-lines-before")
         st["listed"] = on_phone()
         st["heads"] = {**{n: map_file_head(src) for n, src in files.items()}, "inside-dem.pmtiles": map_file_head(boxed)}
         # What the old build made of the maps, before anything is an area: whatever is made anew after the upgrade shows against it.
@@ -5022,7 +5029,13 @@ def upgraded_packs(dev, args, new_apk, names):
             st["asked"] = st["asks"].take()
         ok = r["ok"] and len(st["listed"]) == len(files) + 2 and bool(re.search(r"\b(km|mi)\b", st["route"]))
         return {"ok": ok, "files": st["listed"], "sha256": st["sums"], "tiles": {n: len(t) for n, t in st["made"].items()}, "route": st["route"], "built": sorted(st["built"]), "steady": steady,
-                "server": line, "asked": len(st.get("asked", [])), "rows": sheet_rows(st["rows"])[:40], "png": [r.get("png"), png]}
+                "server": line, "asked": len(st.get("asked", [])), "rows": sheet_rows(st["rows"])[:40], "contourShare": {"beforeTheTrip": bare, "withTheTrip": st["trip"], "besideIt": st["lines"]}, "png": [r.get("png"), png, lined]}
+
+    def lines(name):
+        """The contour lines' share of the view of [PACK_LINES], beside the kept trip, and its frame."""
+        open_map(dev, *PACK_LINES, 13, cold=True)
+        r = map_settled(dev, name)
+        return r.get("contourShare"), r.get("png")
 
     def full():
         """The new build on a phone with little room: what fits is unpacked, the large map stays a file, is drawn and says how much it needs, no file goes, and
@@ -5080,7 +5093,9 @@ def upgraded_packs(dev, args, new_apk, names):
         ends = lambda: (lambda l: len(l) >= want and all(x["first"] or x["stays"] == "damaged" for x in l))([x for n in notes() for x in n["archives"]])
         seconds = until("the first accounts", ends)
         r = map_settled(dev, "upgrade-packs-stored")
-        return {"ok": r["ok"], "kills": seen, "seconds": seconds, "png": r.get("png")}
+        now, lined = lines("upgrade-packs-lines-stored")
+        bad = lines_problems(st["lines"], now)
+        return {"ok": r["ok"] and not bad, **({"error": "; ".join(bad)} if bad else {}), "kills": seen, "seconds": seconds, "contourShare": contour_figures(st, r, now), "png": [r.get("png"), lined]}
 
     def gone():
         """The starts after it, one killed before the second account and one before a delete: the files go but the truncated one, every tile is in the store,
@@ -5095,6 +5110,7 @@ def upgraded_packs(dev, args, new_apk, names):
             open_map(dev, *PARADISE, 13, cold=True)
             until("the second accounts", done)
         r = map_settled(dev, "upgrade-packs-after")
+        beside, lined = lines("upgrade-packs-lines-after")
         line, _ = plan_and_keep(dev)
         texts, png = rows("upgrade-packs-list-after")
         now, _ = all_built(timeout=600)
@@ -5128,10 +5144,11 @@ def upgraded_packs(dev, args, new_apk, names):
             bad.append(f"{len(again)} routing pieces or search shards were built again or went: {again[:4]}")
         if not r["ok"]:
             bad.append("the map is not drawn")
+        bad += lines_problems(st["lines"], beside)
         unlooked = packs_unlooked(notes(), cut, st["steady"], asked)
         return {"ok": False if bad else None if unlooked else True, **({"skipped": "in part: " + "; ".join(unlooked)} if unlooked else {}),
-                "maps": table, "builtAnew": again, "tiles": sum(len(t) for t in st["made"].values()), "files": here, "route": line,
-                "asked": None if asked is None else {"all": len(asked), "tiles": sum(bool(PACK_TILE.fullmatch(p)) for _, p in asked), "newTiles": sorted({p for _, p in asked if PACK_TILE.fullmatch(p)} - {p for _, p in st["asked"]}), "others": sorted({f"{m} {p}" for m, p in asked if not PACK_TILE.fullmatch(p)})}, "rows": sheet_rows(texts)[:40], "png": [r.get("png"), png], **({"error": "; ".join(bad)} if bad else {})}
+                "contourShare": contour_figures(st, r, beside), "maps": table, "builtAnew": again, "tiles": sum(len(t) for t in st["made"].values()), "files": here, "route": line,
+                "asked": None if asked is None else {"all": len(asked), "tiles": sum(bool(PACK_TILE.fullmatch(p)) for _, p in asked), "newTiles": sorted({p for _, p in asked if PACK_TILE.fullmatch(p)} - {p for _, p in st["asked"]}), "others": sorted({f"{m} {p}" for m, p in asked if not PACK_TILE.fullmatch(p)})}, "rows": sheet_rows(texts)[:40], "png": [r.get("png"), png, lined], **({"error": "; ".join(bad)} if bad else {})}
 
     def alive():
         if not st.get("skip"):
@@ -5142,6 +5159,15 @@ def upgraded_packs(dev, args, new_apk, names):
             st["asks"].server.shutdown()
         return alive_and_clean(dev)
     return [("packs-previous", previous), ("packs-full", saying(full)), ("packs-killed", saying(killed, watch=True)), ("packs-gone", saying(gone, watch=True)), ("packs-alive", alive)]
+
+
+def contour_figures(st, r, beside):
+    return {"atTheTrip": [st["trip"], r.get("contourShare")], "besideIt": [st["lines"], beside]}
+
+
+def lines_problems(before, after):
+    """T587: the same view of the same ground has as many contour lines as it had ([map_settled]'s contourShare); a map without any still settles, on its roads' colour."""
+    return [] if before and after and after >= 0.6 * before else [f"the map's contour lines went: {after} of its samples have their colour, before {before}"]
 
 
 def square_of(src, folder, areas_part):

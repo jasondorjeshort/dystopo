@@ -128,8 +128,11 @@ class UnpackArchive private constructor(
     }
     private val role = if (layer == BlockLayer.MAP) PackRoleZooms.VECTOR else PackRoleZooms.DEM
 
-    /** The box alone decides, not the header's zooms. */
-    private val coverage = PackCoverage("", 0, TileIds.MAX_ZOOM, PackBounds.of(header), wholeTiles = layer == BlockLayer.MAP && PackPrecedence.wholeTiles(metadata))
+    /**
+     * The box alone decides, not the header's zooms. T587: an elevation file that says its edge tiles are whole has them whole here too, as while it is
+     * read as a file: else a route would lose the heights along its edge as it is unpacked.
+     */
+    private val coverage = PackCoverage("", 0, TileIds.MAX_ZOOM, PackBounds.of(header), wholeTiles = if (layer == BlockLayer.MAP) PackPrecedence.wholeTiles(metadata) else PackPrecedence.wholeElevation(metadata))
 
     /** The rank of a map's trunk file; a block's comes from its tiles' marks. */
     val mapRank: Int get() = when (schema) {
