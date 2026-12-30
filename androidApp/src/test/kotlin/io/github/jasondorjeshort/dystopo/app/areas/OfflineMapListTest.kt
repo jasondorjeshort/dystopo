@@ -286,7 +286,7 @@ class OfflineMapListTest {
     /** T590: a map file is never called saved: it is to be an area; one of whose two files cannot be read at all never is one, and does not say that it goes on. */
     @Test
     fun aMapFileThatCannotBeMovedDoesNotSayThatItGoesOn() {
-        val row = L.rows(L.Inputs(packs = listOf(usable.copy(errors = listOf("rainier-outdoors.pmtiles: no header"))), tidyingFiles = true)).single()
+        val row = L.rows(L.Inputs(packs = listOf(usable.copy(hasVector = false, errors = listOf("rainier-outdoors.pmtiles: no header"))), tidyingFiles = true)).single()
         assertEquals("Incomplete", row.state)
         assertTrue("rainier-outdoors.pmtiles: no header" in row.detail && L.REMOVE in row.actions, row.toString())
         assertTrue(L.SAVED !in L.PACK_WORDS)
@@ -295,7 +295,7 @@ class OfflineMapListTest {
     /** T590: Remove of a map file asks first, by the row's own key, and says that the good file goes as well; a stop of a download does not ask. */
     @Test
     fun removeOfAMapFileAsksAndSaysWhatGoes() {
-        val broken = usable.copy(errors = listOf("rainier-outdoors.pmtiles: no header"))
+        val broken = usable.copy(hasVector = false, errors = listOf("rainier-outdoors.pmtiles: no header"))
         for (records in listOf(emptyList(), listOf(rec("a0001", p, 1)))) {
             val row = L.rows(L.Inputs(packs = listOf(broken), records = records)).single()
             assertTrue(L.asksBeforeRemove(row))
@@ -306,7 +306,7 @@ class OfflineMapListTest {
         fun row(vararg packs: L.Pack, jobs: List<L.Job> = emptyList()) = L.rows(L.Inputs(packs = packs.toList(), jobs = jobs)).single()
         assertEquals(L.NO_WAY_BACK, row(usable).removeWarns)
         assertTrue(L.asksBeforeRemove(row(usable)))
-        assertEquals(L.NO_WAY_BACK, row(broken.copy(errors = listOf("a", "b"))).removeWarns, "no good file")
+        assertEquals(L.NO_WAY_BACK, row(broken.copy(hasDem = false, errors = listOf("a", "b"))).removeWarns, "no good file")
         assertFalse(L.asksBeforeRemove(row(usable, jobs = listOf(L.Job(p, "running", "downloading", update = true)))), "the map stays")
         assertFalse(L.asksBeforeRemove(row(jobs = listOf(L.Job(p, "failed", "stopped")))), "there is no map yet")
         val area = L.rows(L.Inputs(records = listOf(rec("a0001", null, 1)))).single()

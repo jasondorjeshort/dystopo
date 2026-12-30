@@ -433,6 +433,21 @@ class PackMigrationTest {
         p.assertReads()
     }
 
+    /** T590: Remove of a map with one of its two files cut short says that the other goes too; of one file alone there is no other. */
+    @Test
+    fun removeOfAHalfDamagedMapSaysThatTheGoodFileGoesToo() {
+        for (alone in listOf(false, true)) {
+            val p = Phone("half-$alone")
+            val dem = p.put("rainier-dem.pmtiles")
+            if (!alone) p.put("rainier-outdoors.pmtiles", seed = 588)
+            RandomAccessFile(dem, "rw").use { it.setLength(it.length() - 40) }
+            p.begin()
+            val a = p.area("rainier")
+            assertEquals("rainier-dem.pmtiles is incomplete and cannot be drawn", p.line(a))
+            assertEquals((if (alone) "" else "Its other file, which can be read, goes too. ") + "It cannot be brought back from this phone.", row(p.files.get(a.id)!!).removeWarns)
+        }
+    }
+
     /** A header that counts wrong: all of it can be read, and it stays. */
     @Test
     fun aWrongCountKeepsTheFile() {

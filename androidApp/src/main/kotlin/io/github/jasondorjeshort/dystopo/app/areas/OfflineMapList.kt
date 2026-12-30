@@ -301,7 +301,9 @@ object OfflineMapList {
     }
 
     /** What Remove's question says of a file's area before any figure: its blocks, and a copy that is still there, are the only ones the app knows of. */
-    fun noWayBack(a: FileAreas.Area): String = if (a.pack != null) NO_WAY_BACK else again(NO_WAY_BACK_BUT, a)
+    fun noWayBack(a: FileAreas.Area): String =
+        if (a.pack == null) again(NO_WAY_BACK_BUT, a)
+        else listOfNotNull(GOOD_FILE_TOO.takeIf { a.archives.size == 2 && a.archives.count { it.isShort } == 1 }, NO_WAY_BACK).joinToString(" ")
 
     /** "rainier-dem.pmtiles is incomplete and cannot be drawn" */
     fun fileShortLine(file: String): String = "$file is incomplete and cannot be drawn"
@@ -741,7 +743,7 @@ object OfflineMapList {
             else -> null
         }
         return Row(PACK + p, newest?.name ?: removal?.record?.name ?: p, bytes, state, tone, detail, actions, bounds, p, newest?.id, sortAt, level,
-            removeWarns = pack?.let { listOfNotNull(GOOD_FILE_TOO.takeIf { _ -> it.hasDem && it.hasVector && it.errors.size == 1 }, NO_WAY_BACK).joinToString(" ") })
+            removeWarns = pack?.let { listOfNotNull(GOOD_FILE_TOO.takeIf { _ -> (it.hasDem || it.hasVector) && it.errors.size == 1 }, NO_WAY_BACK).joinToString(" ") })
     }
 
     /** [roads]: of a country's roads, whose line has no share: the user never drew its ground. */
