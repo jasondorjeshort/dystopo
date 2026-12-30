@@ -472,6 +472,7 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
             File(stateDir, "${job.name}.json").delete()
             Log.i(PackManager.TAG, "downloaded pack ${job.name}: ${job.bytesDone} bytes${if (job.update) " (update)" else ""}${job.graph?.let { ", graph ${it.status}${it.reason?.let { r -> " ($r)" } ?: ""}" } ?: ""}")
             if (job.update) manager.onUpdated(job.name) else manager.onDownloaded(job.name)
+            MapFiles.arrived() // T590
         } catch (_: Cancelled) {
             job.state = "cancelled"
         } catch (_: Offline) {

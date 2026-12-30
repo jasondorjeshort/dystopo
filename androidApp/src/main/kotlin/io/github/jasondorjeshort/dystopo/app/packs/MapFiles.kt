@@ -80,7 +80,7 @@ internal object MapFiles : FileAreas.Host {
 
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "map-files").apply { isDaemon = true } }
 
-    /** T587: whether the work of a start is under way, for its notification ([PackMigrationWorker]). */
+    /** T587: whether the packs are made areas now, for the notification ([PackMigrationWorker]) and their rows. */
     @Volatile var working = false
         private set
 
@@ -94,8 +94,22 @@ internal object MapFiles : FileAreas.Host {
     }
     private val migration by lazy { PackMigration(files, packs) }
 
+    /** Whether [begin] was called: until then no map file is touched. */
+    @Volatile private var begun = false
+
     /** At the app's first screen. */
-    fun begin() = worker.execute {
+    fun begin() {
+        begun = true
+        move { files.begin() }
+    }
+
+    /** T590: the server's ready-made map that was just downloaded, or its update, becomes an area now and not at the next start. Before [begin] that one finds it. */
+    fun arrived() {
+        if (begun) move {}
+    }
+
+    /** What [first] does, then every pack there is, with the notification where it is long. */
+    private fun move(first: () -> Unit) = worker.execute {
         working = true
         try {
             run {
@@ -103,7 +117,7 @@ internal object MapFiles : FileAreas.Host {
                 manager.keepPrimary()
                 if (files.hasWork(PackMigrationWorker.FROM_BYTES) || manager.list().any { it.errors.isEmpty() && it.info.bytes >= PackMigrationWorker.FROM_BYTES }) PackMigrationWorker.ask(app)
             }
-            run { files.begin() }
+            run(first)
             run { migration.run() }
         } finally {
             working = false

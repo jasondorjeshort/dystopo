@@ -194,7 +194,7 @@ internal fun rowAction(row: OfflineMapList.Row, action: String, inputs: OfflineM
     }
 }
 
-/** T235: the outlines of the rows a record does not draw: a pack with no record, by its bounds (west, south, east, north). */
+/** T235: the outlines of the rows a record does not draw: a map file with no record that is not an area yet (T590: it is drawn, so it is outlined), by its bounds (west, south, east, north). */
 internal fun packBoxes(rows: List<OfflineMapList.Row>): Map<String, List<Double>> =
     rows.filter { it.pack != null && it.recordId == null && it.bounds?.size == 4 }.associate { it.id to it.bounds!! }
 
@@ -424,7 +424,7 @@ internal fun offlineMapInputs(app: DystopoApp = DystopoApp.instance, t: SheetTim
         uncounted = known.filterValues { it?.failed == true }.keys, // T618
         ofTrips = t.of("trips") { records.filter(Areas::isTrips).associate { it.id to Areas.tripsFor(it) } }, // T573c
         files = MapFiles.progress().let { p -> MapFiles.files.all().associate { it.id to OfflineMapList.FileRow(it, p?.takeIf { (id, _) -> id == it.id }?.second) } }, updateFrom = MapFiles.sourceName(), // T585
-        unreadableFiles = MapFiles.files.unreadable.toSet(), // T587
+        unreadableFiles = MapFiles.files.unreadable.toSet(), tidyingFiles = MapFiles.working, // T587, T590
         public = service.fetcher?.server == io.github.jasondorjeshort.dystopo.app.online.DirectSources.SERVER, // T573b
     )
 }

@@ -20,6 +20,9 @@ import kotlin.math.floor
  * from the server's catalog, from a nearby phone, a region download, a drawn area or a trip's corridor). It
  * reads nothing itself: the Areas sheet's poll and `GET /areas/rows` gather the [Inputs] ([offlineMapInputs]).
  *
+ * T590 (ADR 0089): a pack is no kind of map any more. What is called so here is a server's ready-made map while it downloads, or a map file that is
+ * not an area yet (it waits for the one before it, or cannot be read): its row says so, and goes when its area's comes ([fileRow]).
+ *
  * **The join**, one row per pack name and one per record without a pack:
  * - `pack:P` for every name P that a pack on the phone, a record, a download, the region job or a removal names; named by
  *   the newest record naming P, else P. Its state comes from the removal, then the download, then the pack itself.
@@ -29,7 +32,7 @@ import kotlin.math.floor
  *
  * **One state word per row**, by the first of the proposal's table that holds ([PACK_WORDS] and [AREA_WORDS] in that order):
  * Removing, Needs a newer app, Downloading / Updating / Building, Paused, Waiting / Update queued,
- * Download stopped, Not on this phone, Part saved, Incomplete, Update available, Saved, May be cleared.
+ * Download stopped, Not on this phone, Part saved, Incomplete, Update available, Tidying this map (T590: a pack's, with or without "stopped"), Saved (an area's), May be cleared.
  *
  * **An update** (T406, the owner's words of 2026-11-30): while a map on the phone downloads again (Update, Download again) its
  * row reads [UPDATING] with its percent, [UPDATE_QUEUED] while it waits behind another download (a pack's job queued, an area
@@ -186,6 +189,8 @@ object OfflineMapList {
         val files: Map<String, FileRow> = emptyMap(),
         /** T587: the files' areas whose notes cannot be read ([FileAreas.unreadable]). */
         val unreadableFiles: Set<String> = emptySet(),
+        /** T590: the map files that are no areas yet are being made ones now ([io.github.jasondorjeshort.dystopo.app.packs.MapFiles.working]). */
+        val tidyingFiles: Boolean = false,
         /** T585: what the source is called that such an area can be updated from; null: there is none. */
         val updateFrom: String? = null,
         /** T618: the areas whose count is under way and of which nobody knows an earlier one: their rows say [COUNTING], and nothing that the count may deny. */
@@ -483,7 +488,7 @@ object OfflineMapList {
     const val MAY_BE_CLEARED = "May be cleared"
 
     /** The words a pack row can take, in the table's order; [AREA_WORDS] an area row's. */
-    val PACK_WORDS = listOf(REMOVING, DOWNLOADING, UPDATING, PAUSED, UPDATE_QUEUED, WAITING, STOPPED, NOT_ON_PHONE, INCOMPLETE, UPDATE_AVAILABLE, SAVED)
+    val PACK_WORDS = listOf(REMOVING, DOWNLOADING, UPDATING, PAUSED, UPDATE_QUEUED, WAITING, STOPPED, NOT_ON_PHONE, INCOMPLETE, UPDATE_AVAILABLE, TIDYING_FILE, TIDYING_WAITS)
     val AREA_WORDS = listOf(REMOVING, NEEDS_NEWER, DOWNLOADING, UPDATING, UPDATE_QUEUED, WAITING, STOPPED, PART_SAVED, UPDATE_AVAILABLE, SAVED, MAY_BE_CLEARED)
 
     // T386 (ADR 0031): a change of detail. Its words come before the table's for the rows it concerns (a raise or a lower under
@@ -694,9 +699,9 @@ object OfflineMapList {
             removal != null -> removingWord(removal) to Tone.BUSY
             job != null -> jobWord(job)
             pack == null -> NOT_ON_PHONE to Tone.BAD
-            !usable -> INCOMPLETE to Tone.BAD
+            !usable || pack.errors.isNotEmpty() -> INCOMPLETE to Tone.BAD // T590: one of its two files cannot be read, so it is never made an area
             update -> UPDATE_AVAILABLE to Tone.PLAIN
-            else -> SAVED to Tone.GOOD
+            else -> (if (i.tidyingFiles) TIDYING_FILE else TIDYING_WAITS) to Tone.BUSY // T590: a map file is to be an area
         }
         val bounds = pack?.bounds ?: newest?.area?.bounds?.toList()
         val detail = ArrayList<String>()

@@ -5,8 +5,6 @@ app/areas/AreaDownload.kt | is tiles in the cache; the trail graph is built from
 app/areas/AreaRemoval.kt | is the pack {}: {} | developer-only: refuses POST /areas/pin on a pack's record; the list shows no toggle there (PACK_NOTE says why)
 app/packs/PackCatalogClient.kt | the server has no pack | developer-only: a JSON reason in GET /packs/catalog's graph offer, read by the owner of a debug build
 app/packs/PackCatalogClient.kt | the server ships no graph with this pack | developer-only: a JSON reason in GET /packs/catalog's graph offer
-app/packs/ShippedGraphs.kt | a download of this pack without the graph is running | developer-only: a JSON reason in GET /route/status's graph source
-app/packs/ShippedGraphs.kt | no graph came with this pack | developer-only: a JSON reason in GET /route/status's graph source
 app/share/PeerServe.kt | no DEM pack here | developer-only: the JSON error of the peer's tile route, not shown
 app/storage/Storage.kt | packs are removed in the pack list | developer-only: refuses POST /storage/clear for the offline maps' store; the screen has no Clear there
 dystopo/routing/GraphTiles.kt | one graph per pack, before T76 | developer-only: names a graph file format from before T76 in a rebuild error
