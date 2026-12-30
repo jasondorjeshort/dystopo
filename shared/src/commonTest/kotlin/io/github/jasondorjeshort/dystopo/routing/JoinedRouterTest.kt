@@ -455,7 +455,7 @@ class JoinedRouterTest {
         assertEquals(emptyList(), w.hoped())
     }
 
-    /** Wherever the memory ends, the drive is a failed one and asks for no pieces; what is asked for the end's map, which is held whole, is all of it. */
+    /** Wherever the memory ends, the drive is a failed one and asks for no pieces; each piece of the end's map is asked for before it is read, one by one (T578e). */
     @Test
     fun aDriveThatDoesNotFitTheMemoryIsAFailedOneAndTheNextIsPlanned() {
         val w = Blocks(starts, ends)
@@ -465,7 +465,8 @@ class JoinedRouterTest {
         assertTrue(asked.size >= 4, "a piece at each end, the end's map and the arrays: $asked")
         assertTrue(asked.all { it > 0 })
         val end = (w.endBytes() * JoinedRouter.HEAP_PER_FILE_BYTE).toLong()
-        assertTrue(asked.any { a -> asked.any { b -> a + b in end - 4..end } }, "the end's map: $end in $asked")
+        val parts = asked.filter { it < end - 4 } // the arrays are larger here
+        assertTrue(parts.size >= 4 && parts.sum() >= end - 4, "the end's map: $end in $asked")
         w.built -= 1025 to 1023
         asked.clear()
         val round = found(w.route(fits = { asked += it; true }, hoping = { false }))

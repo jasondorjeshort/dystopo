@@ -210,9 +210,9 @@ class JoinedRouter(
     /** T578d: the pieces still to be built that a route's search came to, as [TileRouter]'s: of the last route's last search. */
     val met: MetGaps? = null,
     /**
-     * T578d: whether so many more bytes of heap are to be had for the join's search ([PlanHeap.fits]). It holds every piece of the end's
-     * map until it is over, and those it came to at the start; it asks before it reads the former, all at once, before it reads one of
-     * the latter, and before its arrays grow. At the first no it ends, as [NO_MEMORY].
+     * T578d: whether so many more bytes of heap are to be had for the join's search ([PlanHeap.fits]). It looks at every piece
+     * of the end's map once and holds until it is over those with a way in from the major roads and those it comes to, there and at the
+     * start (T578e); it asks before it reads one and before its arrays grow. At the first no it ends, as [NO_MEMORY].
      */
     val fits: (bytes: Long) -> Boolean = { true },
     /** T578e: whether a way over the missing pieces ([MetGaps.hope]) is to be looked for beside this answer: false where who plans knows that there is none. */
@@ -372,13 +372,21 @@ class JoinedRouter(
         fun lacking(lonE6: Int, latE6: Int): List<Pair<Int, Int>> =
             tiles(lonE6, latE6).let { tl -> if (tl.size < 2) emptyList() else tl.filter { (x, y) -> map.pieces.lacks(x, y) } }
 
-        fun all(): List<GraphPiece> {
+        /**
+         * T578e: each piece of the map once, by [look], which says whether the search will come back to it. Only such a piece is held from here on:
+         * the others are read again if a road leads there. Before, all of them were held until the plan was over.
+         */
+        fun each(look: (GraphPiece) -> Boolean) {
             val b = map.bounds
-            val seen = LinkedHashSet<GraphPiece>()
-            val tiles = map.pieces.tilesIn(b[0], b[1], b[2], b[3])
-            need(tiles.sumOf { (x, y) -> if (key(x, y) in memo) 0L else heapOf(x, y) }, "the pieces of ${map.name}") // T578d
-            for ((x, y) in tiles) seen += read(x, y)
-            return seen.toList()
+            val seen = HashSet<Triple<Int, Int, Int>>()
+            for ((x, y) in map.pieces.tilesIn(b[0], b[1], b[2], b[3])) {
+                val held = memo[key(x, y)]
+                if (held == null) heapOf(x, y).let { if (it > 0) need(it, "a piece of ${map.name}") } // T578d
+                val here = held ?: map.pieces.pieces(x, y)
+                var keep = false
+                for (p in here) if (seen.add(Triple(p.archive, p.x, p.y)) && look(p)) keep = true
+                if (keep && held == null) memo[key(x, y)] = here
+            }
         }
     }
 
@@ -692,10 +700,10 @@ class JoinedRouter(
             }
             val eMap = eMap!!
             val te = t.snap.edge
-            for (p in eView.all()) {
+            eView.each { p ->
+                val before = exitCount
                 val g = p.graph
-                if (!g.source.drive) continue
-                for (n in 0 until g.nodeCount) {
+                if (g.source.drive) for (n in 0 until g.nodeCount) {
                     val lat = g.nodeLat[n] / E6; val lon = g.nodeLon[n] / E6
                     var major = false
                     for (i in g.adjStart[n] until g.adjStart[n + 1]) {
@@ -755,6 +763,7 @@ class JoinedRouter(
                         }
                     }
                 }
+                exitCount > before
             }
         }
 
