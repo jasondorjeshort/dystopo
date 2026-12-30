@@ -34,6 +34,18 @@ class SearchCoverageTest {
         assertEquals(SEARCH_TILES_ONLY, MapCoverage.searchSentence(MapCoverage.TILES_ONLY, 0))
     }
 
+    /** T620: while a downloaded area over the view is being looked at, the box does not say that there are map tiles only, nor offers a map. */
+    @Test
+    fun anAreaStillLookedAtIsNoMapTilesOnly() {
+        for (c in listOf(MapCoverage.TILES_ONLY, MapCoverage.NO_MAP)) {
+            val search = MapCoverage.forSearch(c, areaCovers = false, looking = true)
+            assertEquals("looking", search.code)
+            assertEquals(SEARCH_LOOKING, MapCoverage.searchSentence(search, 0))
+            assertEquals(MapCoverage.VECTOR, MapCoverage.forSearch(c, areaCovers = true, looking = true), "a smaller area is known to have it")
+        }
+        assertEquals(MapCoverage.VECTOR, MapCoverage.forSearch(MapCoverage.VECTOR, areaCovers = false, looking = true))
+    }
+
     /**
      * T391 (the closing sweep of wave 49, `features` search-tiles): with the pack off and the server unreachable the source
      * word at a place inside an area kept as tiles was `none`, so a route there read `no-map`; the area makes it `tiles-only`

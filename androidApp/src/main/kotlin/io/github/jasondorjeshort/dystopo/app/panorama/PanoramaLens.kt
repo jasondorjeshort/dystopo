@@ -73,9 +73,8 @@ internal fun LensOverlays(plotW: Dp, plotH: Dp, switchBox: RimBox?, arrow: OffVi
             }
         }
         val layers = plate(Item.LAYERS) ?: PanoramaOverlays.Plate { PanoramaOverlays.Size(0.0, 0.0) }
-        val list = plate(Item.LIST) ?: PanoramaOverlays.Plate { PanoramaOverlays.Size(0.0, 0.0) }
         val input = PanoramaOverlays.Input(
-            w, h, density.density.toDouble(), switchBox, layers, list,
+            w, h, density.density.toDouble(), switchBox, layers,
             followWidth = ms[Item.FOLLOW]?.maxIntrinsicWidth(Constraints.Infinity)?.toDouble(),
             place = plate(Item.PLACE), picked = plate(Item.PICKED), hint = plate(Item.HINT),
             credit = plate(Item.CREDIT), correction = plate(Item.CORRECTION),

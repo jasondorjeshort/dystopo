@@ -52,7 +52,7 @@ at the feature and named; the card closes), else a search result's marker while 
 stays), else the fix. T510: a kept place comes after the card and before the fix, and a search marker wins over it only
 when the result was chosen after the place was kept (`SwitchFrom.KEPT`, `from` `kept`). A peak picked inside the view is not the map's selection. T326: "Panorama" from the map does the
 same; between Horizon and Panorama the view changes and keeps its place and a picked peak (`HorizonPlace.switchAction`).
-T344: the fourth segment, "List" (the List view, `android-panorama-view.md` › The List view), does the same.
+T344: the fourth segment, "List" (the List view, `android-panorama-view.md` › The List view), does the same; T622: it is the one way into the List, from the Panorama too.
 Each segment is a tab (`selectable`, `Role.Tab`), tags `horizonSwitch.map`, `horizonSwitch.horizon`,
 `horizonSwitch.panorama` and `horizonSwitch.list`; the group's label "Map, horizon, panorama or list view". Debug:
 `POST /horizon/switch?to=map|horizon|panorama|list` answers both rectangles (`map`, `view`), `showing` and `viewPx`. No compass shortcut: MapLibre's compass shows only while the map is turned, and its

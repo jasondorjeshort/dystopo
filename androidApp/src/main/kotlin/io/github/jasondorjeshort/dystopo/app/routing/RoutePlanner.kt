@@ -855,8 +855,8 @@ object RoutePlanner {
         fun allLeft() = met?.left(passes = { x, y -> finder.at(Square(x, y)).let { it.held || it.file != null } }) { x, y -> finder.at(Square(x, y)).missing }
         fun crossed() = (local as? LongRoutes.Joined)?.takeIf { it.crossed } // T578d
         if (server == null) return Network(Measured(local), area, building, uncovered, finder, busy, holes, ended(), met = { met?.gaps.orEmpty() }, left = ::allLeft, crossed = ::crossed)
-        val boxes = states.values.map { it.bounds } + AreaRouting.boxes()
-        val either = FallbackRouter(LongRoutes.Held(local), server) { lat, lon -> boxes.any { b -> lon in b[0]..b[2] && lat in b[1]..b[3] } }
+        val boxes = states.values.map { it.bounds }
+        val either = FallbackRouter(LongRoutes.Held(local), server) { lat, lon -> boxes.any { b -> lon in b[0]..b[2] && lat in b[1]..b[3] } || AreaRouting.covers(lat, lon) }
         val byServer = { either.lastRemote?.get("found") == true }
         return Network(Measured(either), area, building, uncovered, finder, busy, holes, ended(), met = { if (byServer()) emptyList() else met?.gaps.orEmpty() }, left = { if (byServer()) null else allLeft() }, remote = byServer, crossed = { if (byServer()) null else crossed() })
     }

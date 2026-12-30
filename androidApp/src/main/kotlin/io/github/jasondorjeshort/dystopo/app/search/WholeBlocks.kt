@@ -16,6 +16,7 @@ import io.github.jasondorjeshort.dystopo.routing.PartitionedGraphBuild
 import io.github.jasondorjeshort.dystopo.routing.PieceKey
 import io.github.jasondorjeshort.dystopo.routing.RoutingGraphBuilder
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * T573b: an area that is not finished counts for routes and for the search of places block by block: where a map block is **whole**.
@@ -24,12 +25,20 @@ import java.util.concurrent.ConcurrentHashMap
  * map file's edge cuts is as usable as a finished area's. Where it is not whole the area's own copy counts for nothing ([missing],
  * [without]); what a map or a finished area holds there counts as ever.
  *
- * [unfinished] gives the same list while nothing in it changed. No tile is read, only what is held ([block]); an answer stays while [generation]
- * does. Any thread; on the UI's, [of] answers what was last known and looks [behind].
+ * T620: a block is looked at once for an area ([has], [missing] and the count [of] share the answer) and again only when what lies on it may have
+ * changed ([ground], `HeldPicks.groundOf`). So a route and a search ask for the blocks they need alone, and the count of a whole area is made once,
+ * by one thread for all who wait, and later corrected where tiles came or went.
+ *
+ * [unfinished] gives the same list while nothing in it changed. No tile is read, only what is held ([block]); [generation] moves with any change. Any
+ * thread; on the UI's, [of] and [has] answer what was last known and look [behind].
  */
 class WholeBlocks(
     private val block: (BlockKey) -> HeldBlock, private val generation: () -> Long, private val unfinished: () -> List<Areas.Record>,
     private val clock: () -> Long = System::currentTimeMillis, private val behind: (() -> Unit) -> Unit = { it() },
+    /** A number that is another once a block or height tile over the square may be held otherwise; without one, any change makes all be looked at again. */
+    private val ground: (Square) -> Long = { generation() },
+    /** Told of a look [behind] that failed. */
+    private val failed: (Throwable) -> Unit = {},
 ) {
     /** The whole blocks of an area, and a [name] that is another when they are. */
     class Blocks(val squares: Set<Square>) {
@@ -45,6 +54,9 @@ class WholeBlocks(
         private val wide by lazy { io.github.jasondorjeshort.dystopo.areas.Blocks.reach(area, top) }
         private val asked = ConcurrentHashMap<Square, List<Pair<Int, Int>>>()
 
+        /** T620: what was found of each block looked at. */
+        val looked = ConcurrentHashMap<Square, Look>()
+
         /** The map tiles it asks of a block: those of its shape; of a block that only its margin reaches, those. */
         fun asked(s: Square): List<Pair<Int, Int>> = if (top < ROOT) emptyList() else asked.getOrPut(s) {
             val all = PieceKey.tiles(s.x, s.y, top)
@@ -58,6 +70,9 @@ class WholeBlocks(
             out
         }
     }
+
+    /** Whether a block was [whole] when its ground had the number [ground]; it was still so at [generation]. */
+    private class Look(val ground: Long, val generation: Long, val whole: Boolean)
 
     private var from: List<Areas.Record>? = null
     private var kept: List<Ask> = emptyList()
@@ -93,13 +108,52 @@ class WholeBlocks(
         return over.all { (x, y) -> block(HeldBlock.keyOver(BlockLayer.ELEVATION, hz, x, y)).holders(hz, x, y).isNotEmpty() }
     }
 
+    /** [whole] as it is now, looked at only when it may be another than it was. */
+    private fun wholeNow(a: Ask, s: Square): Boolean {
+        val all = generation()
+        val at = ground(s) // before anything is looked at, as above
+        val was = a.looked[s]
+        val same = was != null && was.ground == at
+        if (same && was!!.generation == all) return was.whole
+        val w = if (same) was!!.whole else whole(a, s).also { looks.incrementAndGet() }
+        a.looked[s] = Look(at, all, w)
+        return w
+    }
+
+    /**
+     * T620: whether unfinished area [r] has block [s] whole, by looking at that block alone. Without [wait] what was last known, null when nobody has
+     * looked yet, and it is looked at [behind].
+     */
+    fun has(r: Areas.Record, s: Square, wait: Boolean = !AreaDownload.onMainThread()): Boolean? {
+        val a = ask(r)
+        val l = a.looked[s]
+        if (!wait && l != null && l.generation == generation()) return l.whole
+        fun look() = if (a.asked(s).isEmpty()) false.also { a.looked[s] = Look(0, generation(), false) } else wholeNow(a, s)
+        if (wait) return timed { look() }
+        once("${r.id} ${s.x}/${s.y}") { look() }
+        return l?.whole
+    }
+
+    /**
+     * [look] on a thread of its own, one at a time for [what]. Nobody waits for that thread but by the area's lock, which a throw lets go: who waited then
+     * counts by itself. So a throw ends here, nothing is known by it, and the next ask looks again; also where the thread could not be started.
+     */
+    private fun once(what: String, look: () -> Unit) {
+        if (!looking.add(what)) return
+        fun over(e: Throwable?) {
+            looking -= what
+            if (e != null) { failures.incrementAndGet(); failed(e) }
+        }
+        try { behind { over(runCatching(look).exceptionOrNull()) } } catch (e: Throwable) { over(e) }
+    }
+
     /** The unfinished areas, as a copy names its holders, that ask something of block [s] and have it not whole. */
     fun missing(s: Square): Set<String> {
         val at = generation() // before anything is looked at: a change meanwhile makes the next ask look again
         val asks = asks()
         if (asks.isEmpty()) return emptySet()
         val k = known.takeIf { it.generation == at && it.asks === asks } ?: Known(at, asks).also { known = it }
-        return k.missing.getOrPut(s) { asks.filter { it.asked(s).isNotEmpty() && !whole(it, s) }.mapTo(HashSet()) { it.holder } }
+        return k.missing[s] ?: timed { asks.filter { it.asked(s).isNotEmpty() && !wholeNow(it, s) }.mapTo(HashSet()) { it.holder } }.also { k.missing[s] = it }
     }
 
     /** [b] without what is an unfinished area's alone, where that has the block not whole. */
@@ -112,27 +166,61 @@ class WholeBlocks(
 
     /** The blocks that unfinished area [r] has whole. While tiles come they are looked for again every [EVERY_MS] at most, and in a tenth of the time. */
     fun of(r: Areas.Record, wait: Boolean = !AreaDownload.onMainThread()): Blocks {
-        val l = last[r.id]?.takeIf { it.area == r.area }
-        if (l != null && (l.generation == generation() || clock() - l.at in 0 until maxOf(EVERY_MS, REST * l.took))) return l.blocks
-        if (wait) return look(r)
-        if (looking.add(r.id)) behind { try { look(r) } finally { looking -= r.id } }
-        return l?.blocks ?: NONE
+        if (!wait) return known(r) ?: NONE
+        return recent(r) ?: timed { synchronized(ask(r)) { recent(r) ?: count(r) } } // who waited for another's count takes it
     }
+
+    /** T620: [of] as last counted, null when it never was; what is due is counted [behind]. */
+    fun known(r: Areas.Record): Blocks? {
+        recent(r)?.let { return it }
+        once(r.id) { synchronized(ask(r)) { recent(r) ?: count(r) } }
+        return last[r.id]?.takeIf { it.area == r.area }?.blocks
+    }
+
+    private fun recent(r: Areas.Record): Blocks? =
+        last[r.id]?.takeIf { it.area == r.area && (it.generation == generation() || clock() - it.at in 0 until maxOf(EVERY_MS, REST * it.took)) }?.blocks
 
     /** Every block that unfinished area [r] asks for, whole or not. */
     fun all(r: Areas.Record): Set<Square> = ask(r).squares
 
     private fun ask(r: Areas.Record) = asks().firstOrNull { it.id == r.id && it.area == r.area } ?: Ask(r.id, r.area)
 
-    private fun look(r: Areas.Record): Blocks {
+    private fun count(r: Areas.Record): Blocks {
         val at = generation()
         val began = clock()
         val a = ask(r)
-        val b = Blocks(a.squares.filterTo(LinkedHashSet()) { whole(a, it) })
+        val squares = a.squares.filterTo(LinkedHashSet()) { wholeNow(a, it) }
+        val b = last[r.id]?.blocks?.takeIf { it.squares == squares } ?: Blocks(squares)
         last[r.id] = Last(r.area, at, clock(), clock() - began, b)
         if (last.size > MOST) last.keys.retainAll(unfinished().mapTo(HashSet()) { it.id })
         return b
     }
+
+    /** Blocks looked at for an area since the start, each some 17 picks. */
+    val looks = AtomicLong()
+
+    /** Looks [behind] that failed since the start. */
+    private val failures = AtomicLong()
+
+    private class Spent { var times = 0L; var ns = 0L; var longest = 0L }
+
+    private val spent = HashMap<String, Spent>()
+
+    private fun <T> timed(work: () -> T): T {
+        val t0 = System.nanoTime()
+        try { return work() } finally {
+            val ns = System.nanoTime() - t0
+            val who = Thread.currentThread().name
+            synchronized(spent) { spent.getOrPut(if (who in spent || spent.size < MOST) who else "others") { Spent() }.let { it.times++; it.ns += ns; it.longest = maxOf(it.longest, ns) } }
+        }
+    }
+
+    /** `GET /holdings` `picks.whole`: the [looks], the [failures] behind, how long each thread was in here for an answer that was not there yet, and the areas counted. */
+    fun json(): Map<String, Any?> = linkedMapOf(
+        "looks" to looks.get(), "failures" to failures.get(),
+        "waits" to synchronized(spent) { spent.toSortedMap().mapValues { (_, s) -> linkedMapOf("times" to s.times, "ms" to s.ns / 1e6, "longestMs" to s.longest / 1e6) } },
+        "counted" to last.toSortedMap().mapValues { (_, l) -> linkedMapOf("whole" to l.blocks.squares.size, "tookMs" to l.took) },
+    )
 
     companion object {
         const val ROOT = PartitionedGraphBuild.ZOOM

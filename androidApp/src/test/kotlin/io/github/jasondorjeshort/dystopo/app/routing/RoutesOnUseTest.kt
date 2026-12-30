@@ -75,8 +75,10 @@ class RoutesOnUseTest {
     fun theGroundThatADownloadBringsOnTheWay() {
         val line = (0..5).map { sq(it, 0) }
         val asked = setOf(sq(1, 0), sq(2, 0), sq(3, 0), sq(2, 1))
-        assertEquals(listOf(sq(2, 0), sq(3, 0)), RouteBlocks.coming(line, asked, whole = setOf(sq(1, 0))))
-        assertEquals(emptyList(), RouteBlocks.coming(line, asked, whole = asked))
+        val looked = ArrayList<Square>()
+        assertTrue(RouteBlocks.coming(line, asked) { looked += it; it == sq(1, 0) })
+        assertEquals(listOf(sq(1, 0), sq(2, 0)), looked, "of the line, up to the first that it brings")
+        assertFalse(RouteBlocks.coming(line, asked) { true })
     }
 
     @Test

@@ -49,7 +49,7 @@ class PanoramaOverlaysTest {
         val viewFrom = 0.5 * 14 * font * 14 + 24 // "View from here"
         return PanoramaOverlays.Input(
             w, h, dp, switchBox(h, font),
-            layers = button("Layers", font), list = button("List view", font),
+            layers = button("Layers", font),
             followWidth = (0.5 * 14 * font * 12 + 24) * dp,
             // "At Mount Rainier, 7.6 km NNW of you" bold 16 sp with "Back to here" beside it.
             place = if (c.place) plate(35, 16.0, font, extra = backButton) else null,
@@ -157,12 +157,12 @@ class PanoramaOverlaysTest {
         // The zoom buttons and Follow phone at the lower right, clear of the switch at the lower left.
         assertEquals(w - 8 * dp, l[Item.ZOOM_OUT]!!.right, 0.01)
         assertTrue(l[Item.FOLLOW]!!.bottom < l[Item.ZOOM_IN]!!.top)
-        // Layers and List view side by side at the upper right, under the tape.
-        assertEquals(l[Item.LAYERS]!!.top, l[Item.LIST]!!.top, 0.01)
+        // Layers at the upper right, under the tape.
         assertTrue(l[Item.LAYERS]!!.top >= 22 * dp)
-        // T470: the Settings gear at their right, in the same row, at the plot's right margin.
-        assertEquals(l[Item.LIST]!!.top, l[Item.SETTINGS]!!.top, 0.01)
-        assertTrue(l[Item.SETTINGS]!!.left >= l[Item.LIST]!!.right)
+        // T470: the Settings gear at its right, in the same row, at the plot's right margin; T622: one gap apart, no room
+        // left where the list button stood.
+        assertEquals(l[Item.LAYERS]!!.top, l[Item.SETTINGS]!!.top, 0.01)
+        assertEquals(l[Item.LAYERS]!!.right + 6 * dp, l[Item.SETTINGS]!!.left, 0.01)
         assertEquals(w - 6 * dp, l[Item.SETTINGS]!!.right, 0.01)
         // Half the window at least is free land between the upper and the lower overlays.
         assertTrue(l.free.bottom - l.free.top > 0.5 * 866 * dp, "free ${l.free}")
@@ -217,15 +217,15 @@ class PanoramaOverlaysTest {
         assertTrue(b.bottom <= l[Item.FOLLOW]!!.top, "$b")
     }
 
-    /** T470: where the three do not fit in one row the gear stands alone at the top right, Layers and List view under it. */
+    /** T470: where Layers and the gear do not fit in one row the gear stands alone at the top right, Layers under it. */
     @Test
     fun theGearStandsAloneAtTheTopRightWhenTheRowIsFull() {
         val i = input(411.0, 866.0, 1.0, null, Case.NOTHING)
-        val wide = PanoramaOverlays.Plate { maxW -> PanoramaOverlays.Size(min(maxW, 190 * dp), 48 * dp) }
-        val l = PanoramaOverlays.place(PanoramaOverlays.Input(i.width, i.height, dp, i.switchBox, wide, wide, followWidth = i.followWidth, settings = gear))
+        val wide = PanoramaOverlays.Plate { maxW -> PanoramaOverlays.Size(min(maxW, 380 * dp), 48 * dp) }
+        val l = PanoramaOverlays.place(PanoramaOverlays.Input(i.width, i.height, dp, i.switchBox, wide, followWidth = i.followWidth, settings = gear))
         val g = l[Item.SETTINGS]!!
         assertEquals(411 * dp - 6 * dp, g.right, 0.01)
-        assertTrue(l[Item.LAYERS]!!.top >= g.bottom && l[Item.LIST]!!.top >= g.bottom, "${l[Item.LAYERS]} ${l[Item.LIST]} under $g")
+        assertTrue(l[Item.LAYERS]!!.top >= g.bottom, "${l[Item.LAYERS]} under $g")
         assertNull(l.overlap())
     }
 
@@ -299,7 +299,7 @@ class PanoramaOverlaysTest {
         assertNull(on[Item.ONE_X])
         val i = input(411.0, 866.0, 1.0, null, Case.NOTHING)
         val without = PanoramaOverlays.place(
-            PanoramaOverlays.Input(i.width, i.height, dp, i.switchBox, i.layers, i.list, followWidth = i.followWidth, settings = gear),
+            PanoramaOverlays.Input(i.width, i.height, dp, i.switchBox, i.layers, followWidth = i.followWidth, settings = gear),
         )
         assertNull(without[Item.ONE_X])
         // The lower left plates keep clear of it: a correction stacked above the switch stands left of it or above it.

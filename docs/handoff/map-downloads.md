@@ -1,26 +1,27 @@
 # Map downloads
 
-Updated: 2026-12-29, at commit 19dd76aba, by D62 (main session, first checkout)
+Updated: 2026-12-29, at commit 5eb420697, by D62 (main session, first checkout)
 Summary: active; the map download design of ADR 0089; wave 62 builds the rest and ships as v0.1.62-alpha
 Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task.md` (first section), the `wave` skill, wave 62 in `docs/TASKS.md` (its plan: `docs/tasks/wave-61.md`); on the first PC first `out/wave61-state.md` (gitignored, serves wave 62 too: commands, reviews, agents; read its last lines first)
 
 ## Now
 
-- **T586** (maps from another phone): 257d845fb on `task/T586`, CI green. Its two-phone run went red on 2026-12-29: the transfer was whole, then the receiving phone, offline, did not finish drawing (three contour tiles timed out). An implementer looks for the cause, fixes it and repeats the run; then a judge reads the change since ea8e4d1c9, the JSON and the frames.
-- **T621** (a pinned map for the sweep's server): ca2962266 on `task/T621`, CI green, judged "merge with notes"; a small fix round runs. Not merged before two things: the origin of three groups of elevation tiles outside the boxes of `areas.json` is traced, and `clear-restart` (red once, one file the index lacks) has passed three repeats. Until it lands the areas steps are red on every build ("failed 4: the network stopped answering"); it is not the app.
-- **T622** (the Panorama's "List view" button goes; the owner): being built on `task/T622`, code and CI only; its device steps and frames come after T586's run.
-- **T620** (routes and search wait for a large unfinished area): being built on `task/T620`, code and CI only; its device numbers (step `whole-blocks`) come after T586's run.
-- No code on `main` since 7b1b0867f (T585, T618, T619 merged); no hold. The weekly meter read 59 % on 2026-12-29 (resets Dec 31, 21:00).
+- **T586** (maps from another phone): 7b2325954 on `task/T586`, CI green, judged ready by reading. MapLibre gave up on our own loopback server after 10 s and never asked for that tile again (older than the branch); it waits 120 s now. Its two-phone run is going: first a build with the old limit (it must be red), then the mended one three times offline, then the whole run. Its branch brings an open finding (no tile answered for 11 s after a cold start offline).
+- **T621** (a pinned map for the sweep's server) is merged: ecaab2081. An areas step needs the set `out/areas-cache` in the main checkout (`python -I tools/areas-cache.py check` says whether it is there).
+- **T622** (the Panorama's "List view" button goes; the owner) is merged: 3e56d8923; its frames were sent to the owner.
+- **T620** is merged (5eb420697). The idea on the wrong "map tiles only" stays open; so does the finding on `list-opens` (`docs/findings/2026-12-29-the-download-percent-stood-still-for-24-s.md`): a second red there is looked at in the app, not in the limit.
+- **T587** (packs become areas): 289d02320 on `task/T587`, CI green, reviewed three times by reading: ready for the device run. It holds the mended delete (a file goes only after the blocks are synced to the disk). **T585 on `main`, in no release, has the unmended line, so v0.1.62-alpha does not ship without T587.** Its device run, from its worktree: `tools\sweep.ps1 -Only upgrade -PrevRelease v0.1.61-alpha -NoSkips -PartTimeouts upgrade=7200`; read `asked.tiles` and `asked.others` by eye.
+- **T583b** (a refresh fetches only what changed): 518c27c52 on `task/T583b`, CI green, judged ready by reading. Its device run: `tools\areas-scenario.ps1 -Steps refresh-difference,edit-shape`, and one look at the row of a map whose server is older ("Saved"; "Download again" fetches nothing).
+- Code on `main` since v0.1.61-alpha: T585, T618, T619, T620, T621, T622; no hold. The weekly meter read 60 % on 2026-12-29 (resets Dec 31, 21:00).
 
 ## Next
 
-1. T586: the fix round's report, a judge, the merge, log, cleanup. The pair needs 21 GB free (load gate at 15 GB); on this PC `JAVA_HOME` is `C:\Program Files\Java\jdk-21`.
-2. T621: the fix round, `clear-restart` three times by a runner, the judge on the delta, the merge; then the set is copied into the main checkout before the worktree goes (the command: `out/wave61-state.md`). Before any areas step or the sweep.
-3. T622: CI green, then a runner for its `features` steps and frames, a judge, the merge.
-4. T620's report, a runner for its step `whole-blocks`, a judge, the merge (after T621's); then T583b, T587, T589 to T591 and T578e (T583b and T578e may be dropped if late). Two heavy lanes are the ceiling.
-5. The closing sweep, whole, and v0.1.62-alpha. It adds: the update from v0.1.60, a graph rebuild on a device, a two-phone run, nav-landscape, summit-log, the checks in the board's Later that were made weaker, and `edit-shape` (T619's last fixes ran on the implementer's emulator only). `pieces-plan` was red in both whole `areas` runs (an idea of 2026-12-28); `startup` can be red by `tiles` alone.
-6. At the close: the update from the base (Hatchery `main` 8ff857e held both carry-backs) and T595's follow-ups carried back. T608 (another session's) stays off `main` until v0.1.62-alpha.
-7. Wave 63: the bugs (the ideas of 2026-12-26 to 2026-12-29, the route card's two gaps), the owner's two choices below and T604. Triage (the scan): predictions are due since 2026-12-01 (`docs/ideas/2026-12-11-adr-predictions-due-checklist.md`).
+1. T586: the pair run, the judge on its JSON and frames, the merge, log, cleanup. The pair needs 21 GB free (load gate at 15 GB); on this PC `JAVA_HOME` is `C:\Program Files\Java\jdk-21`.
+2. T620 is cleaned up by a chore, which also adds its 23 tiles to `out/areas-cache` (`python -I tools/areas-cache.py make`, then `check`).
+3. T587: the device run by a single verifier (a kill and a restart watched), the merge; then T583b's device steps and merge; then T589 to T591 and T578e (T583b and T578e may be dropped if late). One emulator run at a time beside T586's pair: T586, T587, T583b.
+4. The closing sweep, whole, and v0.1.62-alpha. It adds: the update from v0.1.60, a graph rebuild on a device, a two-phone run, nav-landscape, summit-log, the checks in the board's Later that were made weaker, and `edit-shape` (T619's last fixes ran on the implementer's emulator only). `pieces-plan` was red in both whole `areas` runs (an idea of 2026-12-28); `startup` can be red by `tiles` alone.
+5. At the close: the update from the base (Hatchery `main` 8ff857e held both carry-backs) and T595's follow-ups carried back. T608 (another session's) stays off `main` until v0.1.62-alpha.
+6. Wave 63: the bugs (the ideas of 2026-12-26 to 2026-12-29, the route card's two gaps), the owner's two choices below, T604 and T623 (both in `SkyGround.kt`). Triage (the scan): predictions are due since 2026-12-01 (`docs/ideas/2026-12-11-adr-predictions-due-checklist.md`).
 
 ## For the owner
 
