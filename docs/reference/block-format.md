@@ -210,6 +210,8 @@ and 8). The archive is only read, and nothing is deleted.
 - A tile is clipped when the header's box does not contain it, one wholly outside the box too. A map whose provenance names
   `openfreemap` keeps whole tiles, and so does an elevation file that says so (`wholeTiles`, or our older files' marks; `android-app.md`),
   so there only those outside the box are (T587: else a route would lose its heights along the map's edge).
+  A file's name gives only the depth down to which its block has every tile; at a map's edge deeper ones are there in part, and an
+  unpacked map answers for them from the block's index, as it did from the archive's directory (`BlockStore.wholeIn`, T587).
 - A tile the archive cannot give (cut off, not to be decompressed, over 16 MiB) is not written. Its block is complete only to above it.
 - The content hash of every tile is the phone's. So it is in a server's block once a refresh has compared it (T583b); a first download leaves them out, and the first refresh makes them.
 
