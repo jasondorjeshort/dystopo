@@ -4348,7 +4348,8 @@ def part_upgrade(args):
                 **({} if ok else {"error": f"Offline maps lost lines at the upgrade: {lost[:5]}"})}
     # end T444c
 
-    # T587b: with the name lookup off Android says that the private DNS cannot be reached, over the app's top row, where a tap then opens the system's settings.
+    # T587b: no notice comes over the app's top row, where the steps tap. One run found Android's network settings in front of the map before the first search; what opened
+    # them is not known: the notice of the private DNS leads there, but it was of low importance when looked at, and such a one does not come over the app.
     was = (dev.shell("settings", "get", "global", HEADS_UP, check_ok=False) or "").strip()
     dev.shell("settings", "put", "global", HEADS_UP, "0", check_ok=False)
     try:
