@@ -19,7 +19,8 @@ It fails only on a row it could not read (a route that did not answer, or answer
 evidence, not a verdict. Each task that fixes a row (T340 to T343) adds its own assertion in a block at the end of this file.
 
 State it pins, so a row does not depend on what ran before it:
-- the maps: the fixture's install moves every other map aside (and the end puts them back), so only the pair is open;
+- the maps: the phone's own maps and areas are taken aside first (T589: device_maps.Aside; an earlier part leaves an area made of a
+  file, which the fixture's install does not move) and put back at the end, so only the pair is open;
 - the online tile cache is emptied first (`POST /online/cache/clear`), and the direct sources' block cache (`cache/sources/`,
   with the app stopped): an earlier part's cached tiles or blocks would answer offline;
 - each network phase starts with a cold start of the app, so a horizon or a Panorama place kept from the phase before
@@ -245,7 +246,15 @@ def t352_rows(dev, wait_ms, raw_dir):
         dev.adb("logcat", "-c", timeout=30)
         row["out"], row["in"] = map_out(dev, fine), map_in(dev, fine)
         time.sleep(2.0)  # the open Panorama sees the new map set (its place goes stale) and reads again
-        do("panorama", f"/panorama?wait={wait_ms}", timeout=wait_ms / 1000 + 60)
+        # T589: removed and opened again are two changes of the map set, and an answer may fall between the view read for the first
+        # and the one read for the second: read until the opened map is in it, or the time is up (then what stands is judged).
+        row["panoramaReads"], until = 0, time.time() + wait_ms / 1000
+        while True:
+            p = do("panorama", f"/panorama?wait={wait_ms}", timeout=wait_ms / 1000 + 60)
+            row["panoramaReads"] += 1
+            if fine in (get(p, "work", "terrain", "demPacks") or []) and get(p, "candidates") is not None or time.time() > until:
+                break
+            time.sleep(0.5)
         do("horizon", f"/horizon?wait={wait_ms}", timeout=wait_ms / 1000 + 60)
         _, log = dev.adb("logcat", "-d", "-s", "Dystopo", timeout=60)
         do("mapBack", "/horizon/switch?to=map", "POST")
@@ -383,6 +392,7 @@ def run(dev, out_path, wait_ms, from_dir=None, keep=False):
         print(f"[two-maps] memory after {after}: {json.dumps(p)}", file=sys.stderr, flush=True)
 
     named_by_file(dev)
+    own = device_maps.Aside(lambda *a, timeout=60: dev.adb(*a, timeout=timeout)[1], fx.PACKAGE)
     try:
         mark("start")
         built = fx.build(from_dir)
@@ -390,6 +400,7 @@ def run(dev, out_path, wait_ms, from_dir=None, keep=False):
         if not built.get("ok"):
             table.update(ok=False, error=built.get("error"))
             return table
+        own.take()  # what a killed run left aside comes back first
         inst = fx.install(dev)
         table["install"] = inst
         if not inst.get("ok"):
@@ -451,6 +462,11 @@ def run(dev, out_path, wait_ms, from_dir=None, keep=False):
                 table["restore"] = fx.restore(dev)
             except Exception as e:
                 table["restore"] = {"ok": False, "error": f"{type(e).__name__}: {e}"[:300]}
+            try:
+                own.back()
+                dev.restart()
+            except Exception as e:
+                table["restore"] = {**table["restore"], "ok": False, "ownMaps": f"{type(e).__name__}: {e}"[:300]}
             mark("restore")
         table["seconds"] = round(time.time() - t0, 1)
     return table
@@ -556,7 +572,7 @@ def assertions(table):
 # network off and a cold start (so nothing kept from the phases answers): the place inside both maps read with the fine map
 # removed, then with its file opened again and no restart (the app's pid the same), then with both maps removed; both are opened
 # again at the end, whatever failed. With the fine map gone every reader is on the wide one (the maps in use, the Horizon's and
-# the Panorama's terrain); opened again it is read again; both gone, the map says "No offline map here" with its action (with the
+# the Panorama's terrain); opened again it is read again; both gone, the phone holds no map and the first-run card shows (with the
 # online sources off as well, put back at the end: the network off alone leaves the phone's own reading of the sources counted
 # as drawing). Depends on nothing an earlier part leaves: it switches the network off and restarts the app itself; it needs only
 # the fixture this part installed.
@@ -616,6 +632,12 @@ def t342_collect(dev, wait_ms, raw_dir):
 
 def t342_assertions(table):
     out = []
+    # T418: outside every map the line shows only where nothing draws but the overview (`blank`); where tiles viewed earlier draw,
+    # none. Read in the eight rows (T589: with both maps switched off the message was the outside one too; both removed, it is the card).
+    for r in table.get("rows") or []:
+        m = get(r, "summary", "map") or {}
+        if m.get("mapMessage") == "outside" and bool(m.get("actionShown")) != (m.get("blank") is not False):
+            out.append({"what": "T342:outside-line", "row": f"{r.get('network')}/{r.get('place')}", "map": m})
     t = table.get("t342")
     if not isinstance(t, dict):
         return out  # not run: the phases failed before it (the table's error says why), or a table from before T342
@@ -648,9 +670,7 @@ def t342_assertions(table):
                 out.append({"what": "T342:restarted", "pids": [before, r.get("pid")]})
         if case == "both-removed":
             m = sm.get("map") or {}
-            # T418: the line shows only where nothing draws but the overview (`blank`); where tiles viewed earlier draw, none.
-            line_ok = bool(m.get("actionShown")) if m.get("blank") is not False else not m.get("actionShown")
-            if in_use or m.get("mapMessage") != "outside" or not line_ok or m.get("noPack") or m.get("cardVisible"):
+            if in_use or m.get("mapMessage") != "nothingHeld" or not m.get("cardVisible") or m.get("actionShown"):
                 out.append({"what": "T342:both-removed-message", "inUse": in_use, "map": m})
     return out
 # end T342
@@ -1368,13 +1388,13 @@ def t368_assertions(table):
 # tile is served by the cache and, online, a map serves the vector tile; where the cache serves a tile the chip does not say
 # "on this phone"; online, where nothing on the phone serves the vector tile, the chip names the network (T341's z7.5 and
 # T339's outside), and offline outside both maps it says "no data here"; the button is shown only online, and reads "Already
-# on this phone" only where the chip says "on this phone"; the first-run card shows nowhere, and the map's message is
+# on this phone" only where the chip says "on this phone"; the first-run card shows nowhere there, and the map's message is
 # "outside" only offline outside both maps at z12 (`none` elsewhere; at z7.5 the view reaches the maps). The chip's word while a deeper tile is fetched behind a map:
 # the map serves now, so the map's (`OnlineView.sourceOf`); a cached elevation tile at a zoom a map stores is the map's too
 # (T368's rule; `GET /holdings` names the cache there, ranking it by the source's depth: T368's follow-up). Then search (`GET /search`, the index built first) for a name in
 # the coarse map from a point inside it only (found, `vector`) and from outside both (a sentence, no `vector`), each phase.
 # Last, offline with no server and the phone's own reading of the sources on (T342's and T332's follow-up): both maps removed,
-# the map says "No offline map here" where neither was. Pinned: it switches
+# the phone holds no map: the first-run card shows. Pinned: it switches
 # the network and restarts the app itself and empties the caches; the server and direct reading are read first and put back, the maps opened again; the clock only in its waits. It depends on no earlier part, only on the fixture this part installed.
 T359_ZOOMS = [12, 7.5]
 T359_SEARCH = "Longmire"  # in the coarse map's index (a public place in the Rainier fixture)
@@ -1435,7 +1455,7 @@ def t359_collect(dev, raw_dir):
                 for z in T359_ZOOMS:
                     out["rows"].append(t359_row(dev, place, net, z, raw_dir))
             out["search"] += t359_search(dev, net)
-        # Offline, no server, the phone's own reading on, both maps off.
+        # Offline, no server, the phone's own reading on, both maps removed.
         fx.network(dev, False)
         dev.call("/settings?server=", "POST")
         dev.call("/firstrun/direct?on=1", "POST")
@@ -1510,7 +1530,7 @@ def t359_assertions(table):
         o = (t.get("noMap") or [{}])[0]
         if any(not x.get("ok") for x in t.get("removed") or [{}]):
             out.append({"what": "T359:not-removed", "removed": t.get("removed")})
-        if o.get("mapMessage") != "outside" or o.get("cardVisible"):
+        if o.get("mapMessage") != "nothingHeld" or not o.get("cardVisible"):
             out.append({"what": "T359:no-map-message", "mapMessage": o.get("mapMessage"), "card": o.get("cardVisible")})
     return out
 # end T359

@@ -167,33 +167,31 @@ assert [f["what"] for f in part.assertions({"rows": [], "t352": {"rows": []}})] 
 # end T352
 
 # T342's block: with the fine map removed every reader is on the wide one, opened again (no restart) it is read again, both gone the
-# outside message with its action.
+# first-run card.
 W, F = fx.MAPS[0]["name"], fx.MAPS[1]["name"]
-def t342_row(case, in_use, hm, pm, pid=4242, message="none", action=False):
+def t342_row(case, in_use, hm, pm, pid=4242, message="none", card=False):
     return {"case": case, "ok": True, "pid": pid, "horizonMaps": hm, "panoramaMaps": pm,
-            "summary": {"maps": {"inUse": in_use}, "map": {"mapMessage": message, "actionShown": action, "noPack": False, "cardVisible": False}}}
+            "summary": {"maps": {"inUse": in_use}, "map": {"mapMessage": message, "actionShown": None, "noPack": card, "cardVisible": card}}}
 t342_good = {"changes": [{"name": F, "ok": True, "error": None}], "rows": [
     t342_row("fine-removed", [W], [W], [W]),
     t342_row("fine-opened-again", [W, F], [F, W], [F, W]),
-    t342_row("both-removed", [], None, None, pid=4343, message="outside", action=True)]}
+    t342_row("both-removed", [], None, None, pid=4343, message="nothingHeld", card=True)]}
 assert part.t342_assertions({"t342": t342_good}) == [], part.t342_assertions({"t342": t342_good})
 assert part.t342_assertions({}) == [], "a table without the block's rows asserts nothing"
 t342_bad = {"changes": [{"name": F, "ok": False, "error": "HTTP 500"}], "rows": [
     t342_row("fine-removed", [W, F], [F, W], [W]),
     t342_row("fine-opened-again", [W], [W], [W], pid=1),
-    t342_row("both-removed", [], None, None, message="nothingHeld")]}
+    t342_row("both-removed", [], None, None, message="outside")]}
 assert sorted(f["what"] for f in part.t342_assertions({"t342": t342_bad})) == sorted([
     "T342:change", "T342:fine-removed-inUse", "T342:fine-removed-horizon", "T342:opened-again-inUse",
     "T342:opened-again-horizon", "T342:opened-again-panorama", "T342:restarted", "T342:both-removed-message"]), part.t342_assertions({"t342": t342_bad})
 # T418: where tiles viewed earlier draw (`blank` false) the outside message has no line; a line there is the bug.
-def t418_both_gone(blank, action):
-    r = t342_row("both-removed", [], None, None, pid=4343, message="outside", action=action)
-    r["summary"]["map"]["blank"] = blank
-    return {"t342": {"changes": [], "rows": t342_good["rows"][:2] + [r]}}
-assert part.t342_assertions(t418_both_gone(False, None)) == []
-assert part.t342_assertions(t418_both_gone(True, "Offline maps")) == []
-assert [f["what"] for f in part.t342_assertions(t418_both_gone(False, "Offline maps"))] == ["T342:both-removed-message"]
-assert [f["what"] for f in part.t342_assertions(t418_both_gone(True, None))] == ["T342:both-removed-message"]
+def t418_outside(blank, action):
+    return {"rows": [{"network": "off", "place": "outside", "summary": {"map": {"mapMessage": "outside", "blank": blank, "actionShown": action}}}]}
+assert part.t342_assertions(t418_outside(False, None)) == []
+assert part.t342_assertions(t418_outside(True, "Offline maps")) == []
+assert [f["what"] for f in part.t342_assertions(t418_outside(False, "Offline maps"))] == ["T342:outside-line"]
+assert [f["what"] for f in part.t342_assertions(t418_outside(True, None))] == ["T342:outside-line"]
 # T589: an area made of a file is read under the file's name; another map's name stays.
 assert part.by_file_name({"inUse": [f"{W} (file)", f"{F} (file 2)", "rainier (file)"], "copy": f"map:{F} (file)@0a"}) == {"inUse": [W, F, "rainier (file)"], "copy": f"map:{F}@0a"}
 # end T342
@@ -365,7 +363,7 @@ for net in ("off", "on"):
             t359_rows.append(t359_row(net, place, z, src, vec, m, msg="outside" if (net == "off" and place == "outside" and z >= 8) else "none"))
 t359_search = [{"network": n, "place": "wide-only", "reason": "found", "coverage": "vector", "hits": [part.T359_SEARCH]} for n in ("off", "on")] + \
               [{"network": n, "place": "outside", "reason": "no-map", "coverage": "no-map", "sentence": "Search needs an offline map here"} for n in ("off", "on")]
-t359_none = [dict(t359_row("no-map", "outside", 12, "no data here", None, None, msg="outside", network=False))]
+t359_none = [dict(t359_row("no-map", "outside", 12, "no data here", None, None, msg="nothingHeld", network=False), cardVisible=True)]
 t359_good = {"rows": t359_rows, "search": t359_search, "noMap": t359_none, "removed": [{"ok": True}, {"ok": True}]}
 assert part.t359_assertions({"t359": t359_good}) == [], part.t359_assertions({"t359": t359_good})
 assert part.t359_assertions({}) == []

@@ -13135,13 +13135,17 @@ def route_map_switch_step(dev, args):
         device_maps.remove_map(srv.call, m["area"])
 
     def finish(name, r, want, made0, keep):
-        end = time.time() + MS_WAIT_S
-        while time.time() < end:
-            st, p = states()
-            if (st.get(keep) or {}).get("status") in ("ready", "error", "refused") and all(v.get("status") in ("ready", "error", "refused", "cancelled") for v in st.values()):
-                break
-            time.sleep(1)
+        def settle():
+            end = time.time() + MS_WAIT_S
+            while time.time() < end:
+                st, _ = states()
+                if (st.get(keep) or {}).get("status") in ("ready", "error", "refused") and all(v.get("status") in ("ready", "error", "refused", "cancelled") for v in st.values()):
+                    break
+                time.sleep(1)
+
+        settle()
         r["routes"].append(route())
+        settle()  # T589: the last removal's look at the pieces, all there, may begin after the first "ready"
         st, p = states()
         r.update(log=log(), wantM=want, status=(st.get(keep) or {}).get("status"), after=pieces(), made=made(p) - made0, packs=sorted(st))
         r["readAgain"] = len(re.findall(r"read again", r["log"]))
