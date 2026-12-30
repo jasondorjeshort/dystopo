@@ -449,7 +449,6 @@ internal fun offlineMapInputs(app: DystopoApp = DystopoApp.instance, t: SheetTim
             records.filter { it.id in counted && !it.isWhole && it.raise == null && !Areas.peakNames(it) }.associate { it.id to known[it.id]?.saved }, // T573b
         counting = counting, // T618
         jobs = manager.downloads.snapshot().mapNotNull { OfflineMapList.Job.of(it) },
-        regionJob = runCatching { OfflineMapList.RegionJob.of(service.region.json(), now) }.getOrNull(),
         areaJob = areaJobNow(),
         queued = TripCorridors.queued,
         catalog = runCatching { t.of("catalog") { manager.catalogClient.rows() } }.getOrDefault(emptyList()).associate { it.pack.name to it.status },
@@ -492,7 +491,6 @@ internal fun areaJobNow(): OfflineMapList.AreaJob? =
 internal fun runRowAction(row: OfflineMapList.Row, action: String, inputs: OfflineMapList.Inputs, app: DystopoApp = DystopoApp.instance): Map<String, Any?> {
     require(action in row.actions) { "${row.id} offers ${row.actions}, not '$action'" }
     val manager = PackManager.get(app)
-    val region = io.github.jasondorjeshort.dystopo.app.online.OnlineService.get(app).region
     val p = row.pack
     fun record() = row.recordId?.let { Areas.get(it) } ?: throw NoSuchElementException("no area for ${row.id}")
     fun hasJob(name: String) = manager.downloads.job(name)?.state.let { it == "queued" || it == "running" || it == "paused" || it == "failed" }
@@ -510,11 +508,7 @@ internal fun runRowAction(row: OfflineMapList.Row, action: String, inputs: Offli
         OfflineMapList.UPDATE -> if (p != null) manager.catalogClient.update(p).json() else AreaDownload.startOrQueue(record())
         OfflineMapList.DOWNLOAD_AGAIN -> AreaDownload.startOrQueue(record())
         OfflineMapList.UPDATE_NOW -> AreaDownload.startOrQueue(record()) // T443d: a tap finishes the automatic refresh at once, uncounted
-        OfflineMapList.RETRY, OfflineMapList.RESUME_NOW -> when {
-            p == null -> AreaDownload.startOrQueue(record())
-            hasJob(p) -> manager.downloads.retry(p).json()
-            else -> region.retry()
-        }
+        OfflineMapList.RETRY, OfflineMapList.RESUME_NOW -> if (p == null) AreaDownload.startOrQueue(record()) else manager.downloads.retry(p).json()
         OfflineMapList.DISMISS -> linkedMapOf("area" to Areas.dismiss(record().id)?.json())
         OfflineMapList.BUILD_ROUTES -> DownloadWorker.buildFromRow(record()) // T473
         OfflineMapList.KEEP, OfflineMapList.ALLOW_CLEARING -> TripCorridors.userPin(record().id, action == OfflineMapList.KEEP).json()
@@ -539,10 +533,8 @@ internal fun runRowAction(row: OfflineMapList.Row, action: String, inputs: Offli
             plan.cancelArea?.let { id -> out["areaStopped"] = AreaDownload.unqueue(id) || AreaDownload.cancel(id) } // T406: the area stays
             plan.tripRemove?.let { out["area"] = TripCorridors.userRemove(it) }
             plan.cancelJob?.let { out["jobCancelled"] = manager.downloads.cancel(it) }
-            if (plan.cancelRegion) out["region"] = region.cancel()
             out["records"] = plan.records.mapNotNull { id -> Areas.get(id)?.let { Areas.remove(it.id) } }
             plan.deletePack?.let { name -> if (manager.find(name) != null || hasJob(name)) out["pack"] = manager.delete(name) }
-            plan.dismissRegion?.let { region.dismiss(it) }
             out
         }
         // T464 (ADR 0074's amendment): Continue goes on from where the limit of one tap stopped it, as a new download

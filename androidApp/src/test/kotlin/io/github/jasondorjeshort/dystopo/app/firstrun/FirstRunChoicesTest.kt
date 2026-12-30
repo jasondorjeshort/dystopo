@@ -11,7 +11,7 @@ import kotlin.test.assertTrue
 
 /**
  * T220 (the survey `first-run-and-share.md`, the critic's objection 16): the first-run card's choices, each with one
- * sentence and one of them primary; the four states' one sentence; the region button's rule while the card is up.
+ * sentence and one of them primary; the four states' one sentence; the map's download button while the card is up.
  */
 class FirstRunChoicesTest {
     private val mb = 40L * 1024 * 1024
@@ -69,9 +69,30 @@ class FirstRunChoicesTest {
     }
 
     @Test
-    fun theRegionButtonIsNotOfferedWhileTheCardIsUp() {
+    fun theMapsButtonIsNotOfferedWhileTheCardIsUp() {
         val view = OnlineView(46.85, -121.76, 12.0, io.github.jasondorjeshort.dystopo.packs.PackBounds(-121.9, 46.7, -121.5, 47.0), OnlineService.CACHED)
-        assertTrue(OnlineUi("online", view, mapOf("state" to "idle"), false).offerDownload)
-        assertFalse(OnlineUi("online", view, mapOf("state" to "idle"), false, firstRunCard = true).offerDownload)
+        assertTrue(OnlineUi("online", view).offerDownload)
+        assertFalse(OnlineUi("online", view, firstRunCard = true).offerDownload)
+    }
+
+    /** T589: "Download the map around me" makes an area of tiles, at the detail the editor opens such a circle with. */
+    @Test
+    fun theMapAroundMeIsAnAreaOfTiles() {
+        val a = aroundMeArea(FirstRun.boxAround(46.7864, -121.7366, FirstRun.HALF_SIDE_KM), "Around here")
+        assertTrue(a.shape is io.github.jasondorjeshort.dystopo.areas.AreaShape.Polygon)
+        assertEquals(io.github.jasondorjeshort.dystopo.areas.AreaDetail.MEDIUM, io.github.jasondorjeshort.dystopo.areas.AreaDetail.of(a))
+        assertEquals("Around here", a.name)
+        assertTrue(a.bounds.minLat < 46.7864 && a.bounds.maxLat > 46.7864)
+        assertEquals(180.0, FirstRun.boxAround(-16.8, 179.99, FirstRun.HALF_SIDE_KM).maxLon) // Taveuni, Fiji: its side of the 180th meridian
+    }
+
+    @Test
+    fun theCardFollowsThatArea() {
+        assertEquals("Downloading Around here: 40%", aroundMeLine("Around here", "downloading", null, 40.7, underWay = true))
+        assertEquals("Downloading Around here", aroundMeLine("Around here", "pending", null, null, underWay = false))
+        assertEquals("Download failed: the connection dropped", aroundMeLine("Around here", "failed", "the connection dropped", null, underWay = false))
+        assertEquals("Downloading Around here: 1%", aroundMeLine("Around here", "failed", "the connection dropped", 1.0, underWay = true))
+        assertEquals(null, aroundMeLine("Around here", "done", null, 100.0, underWay = false))
+        assertEquals(null, aroundMeLine("Around here", "cancelled", null, null, underWay = false))
     }
 }

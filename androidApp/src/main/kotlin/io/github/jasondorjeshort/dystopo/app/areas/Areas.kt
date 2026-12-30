@@ -38,8 +38,7 @@ import io.github.jasondorjeshort.dystopo.app.online.settledYes
  * `online/TileCache.kt`) until the user unpins it, after which they are ordinary least-recently-used entries.
  *
  * Two kinds of content (see [AreaManifest]):
- * - a box downloads a region pack ("Download this region", [io.github.jasondorjeshort.dystopo.app.online.RegionDownload]):
- *   archives are never evicted, so a pack-backed area stays until it is removed (which deletes the pack);
+ * - a map file on the phone (a pack): archives are never evicted, so a pack-backed area stays until it is removed (which deletes the pack);
  * - a corridor (a trip's "Download for offline", `POST /areas/download`) fetches the DEM and vector tiles within its
  *   buffer into the tile cache ([AreaDownload]), where the pins keep them.
  *

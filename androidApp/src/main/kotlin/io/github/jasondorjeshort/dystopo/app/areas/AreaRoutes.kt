@@ -30,14 +30,13 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  * - `POST /areas/download`: downloads an area. The area as a JSON body (`{"kind": "corridor", "line": [[lon, lat], ...],
  *   "bufferM": 500, "minZoom": 8, "maxZoom": 15}`, see [AreaOfInterest]) or query parameters (`bbox=w,s,e,n`,
  *   `line=lat,lon;lat,lon`, or `trip=<trip id or prefix>` for a kept route's corridor; with `bufferM`, `minZoom`,
- *   `maxZoom`, `name`, `contours=1`). A box is "Download this region" (a pack); a corridor is fetched into the tile
+ *   `maxZoom`, `name`, `contours=1`). A box is downloaded as its rectangle (T589), a corridor as it is, into the tile
  *   cache and pinned. `GET /areas/download`: progress; `DELETE /areas/download`: cancel. T157: `demMaxZoom` (body or
  *   query) caps the elevation below `maxZoom` (vector to `min(maxZoom, 14)`), or `detail=full|medium|less|roads` in the query sets
- *   the zooms (medium: `maxZoom` 14, `demMaxZoom` 13; its id differs from the less and full ones'); a box with a cap is
- *   refused (400: a region pack holds one zoom range).
+ *   the zooms (medium: `maxZoom` 14, `demMaxZoom` 13; its id differs from the less and full ones').
  * - T95: `POST /areas/plan` with the same parameters: the corridor's manifest size, tiles per route, and whether the
  *   pinned budget allows it (`fits`, `refusal`), with nothing started (what a trip's Offline button shows). T369: a box
- *   (`bbox=`) is planned as "Download this area" plans it, as a rectangle; with no server set the plan's `cap` (`direct`,
+ *   (`bbox=`) is planned as its rectangle, as it is downloaded; with no server set the plan's `cap` (`direct`,
  *   `vectorTiles`, `maxTiles` 3000, `maxBytes` 50000000, `over`, `refusal`) is the public vector source's cap, and over it
  *   `refusal` is the cap's sentence ("This area needs about 4,700 map tiles, and the public map source allows 3,000 a
  *   download. ..."), ahead of the budget's; every start refuses alike (409 with the sentence). `GET /areas/download` `cap`
@@ -52,7 +51,7 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   `blocks`, of them `missing` (`lacking`: a tile of it is nowhere on the phone) and `newer` at the source (`newerIn` its layers; null: not
  *   known), `heldBack`, and of its `tiles` `tilesHeld` and `tilesDone` (what an update does not have to fetch). T619: `bytesLeft` is about
  *   what makes it whole ([io.github.jasondorjeshort.dystopo.areas.TileSizes]). Null: the record alone says it.
- * - `POST /areas/{id}/pin?on=0|1`: pin or unpin (T91: 409 for a pack-backed area, which is never evicted); `DELETE /areas/{id}`: remove (a box's pack is deleted, a corridor's
+ * - `POST /areas/{id}/pin?on=0|1`: pin or unpin (T91: 409 for a pack-backed area, which is never evicted); `DELETE /areas/{id}`: remove (a map file of its own is deleted, a corridor's
  *   tiles leave the cache).
  * - T106: `POST /areas/{id}/retry` is the card's Retry (the corridor downloaded again, as Download again; 409 for a
  *   pack-backed area); `POST /areas/{id}/dismiss` its Dismiss on a failed, partial or refused download: the message
@@ -80,7 +79,7 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   `copies`, how many of its files' copies are on the phone; `progress`, `source`, this `start`, `unreadable` notes.
  * - T234 (ADR 0056, B1a), the one list of offline maps ([OfflineMapList]): `GET /areas/rows` gives
  *   `{rows:[{id,name,bytes,state,tone,detail,actions,pack,recordId,bounds,detailOpen}],count,ms}`, in the sheet's order, one row per
- *   pack name (`pack:<name>`: on the phone, named by a record, downloading, the region job's) and one per record with no pack or
+ *   pack name (`pack:<name>`: on the phone, named by a record, downloading) and one per record with no pack or
  *   unreadable (`area:<id>`); `state` is the row's word as drawn, `actions` the labels its opened row offers. `POST
  *   /areas/rows/action?id=<row id>&action=<label>` runs one as its tap does (Remove: every record naming the pack, then the pack and
  *   its download; an update or a trail-network fetch is only stopped) and answers its `result` with the rows after it.
@@ -383,7 +382,7 @@ object AreaRoutes {
             "GET" to "/areas/download" -> return Response.json((AreaDownload.json() ?: mapOf("state" to "idle")) + jobJson(app) + ("loop" to AreaLoop.json())) // T508: the runner
             "DELETE" to "/areas/download", "POST" to "/areas/download/cancel" -> return Response.json(mapOf("cancelled" to AreaDownload.cancel(), "download" to AreaDownload.json()))
             "POST" to "/areas/download" -> return Response.json(download(r), 202)
-            "POST" to "/areas/plan" -> return Response.json(AreaDownload.plan(planArea(area(r).second)).json())
+            "POST" to "/areas/plan" -> return Response.json(AreaDownload.plan(AreaDownload.tiled(area(r).second)).json())
             "POST" to "/areas/trim" -> return Response.json(trim(r))
             "GET" to "/areas/trips" -> return Response.json(TripCorridors.json()) // T130
             "POST" to "/areas/trips" -> { // T130: a reconcile now (`wait=ms` answers after it)
@@ -620,15 +619,6 @@ object AreaRoutes {
         )
     }
 
-    /**
-     * T369: a box's plan as "Download this area" plans it ([regionArea]: the box as a rectangle at its zooms), so `POST
-     * /areas/plan?bbox=` reads the size and the cap's refusal; any other shape as it is.
-     */
-    private fun planArea(a: AreaOfInterest): AreaOfInterest {
-        val s = a.shape as? io.github.jasondorjeshort.dystopo.areas.AreaShape.Box ?: return a
-        return regionArea(io.github.jasondorjeshort.dystopo.packs.PackBounds(s.west, s.south, s.east, s.north), a.maxZoom, a.name).let { it.withZooms(a.minZoom, a.maxZoom, a.demMaxZoom) }
-    }
-
     /** T377: the fixture's default ring, around Paradise on Mount Rainier (a public place), inside the Rainier pack. */
     /** T413: the record states the fixture writes (`state=`). */
     private val FIXTURE_STATES = listOf("done", "partial", "failed", "cancelled", "downloading")
@@ -795,9 +785,9 @@ object AreaRoutes {
         )
     }
 
-    /** T106: Retry on an area card: the same corridor downloaded again (a pack-backed area is a region pack: 409). */
+    /** T106: Retry on an area card: the same corridor downloaded again (409 for one that is a map file of its own). */
     private fun retry(rec: Areas.Record): Map<String, Any?> {
-        check(rec.pack == null) { "area ${rec.name} is the pack ${rec.pack}: download a region again from the pack list" }
+        check(rec.pack == null) { "area ${rec.name} is the pack ${rec.pack}: a map file of its own is not downloaded again" }
         check(rec.opaque == null) { "area ${rec.name}: ${io.github.jasondorjeshort.dystopo.areas.NeedsNewerApp.USER_SENTENCE}" } // T140
         return AreaDownload.startOrQueue(rec)
     }

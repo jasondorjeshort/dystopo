@@ -36,7 +36,6 @@ class DownloadStatusTest {
         assertEquals("Download stopped: the server is not answering.", DownloadStatus.of("failed", Failure.SERVER).sentence)
         assertEquals("Download stopped: the server no longer has this file.", DownloadStatus.of("failed", Failure.NOT_FOUND).sentence)
         assertEquals("Download stopped: the file arrived damaged.", DownloadStatus.of("failed", Failure.DAMAGED).sentence)
-        assertEquals("Download stopped: the map could not be built.", DownloadStatus.of("failed", Failure.BUILD).sentence)
         assertEquals("Download stopped: something went wrong.", DownloadStatus.of("failed", Failure.OTHER).sentence)
         assertEquals("Download stopped.", DownloadStatus.of("failed").sentence)
     }
@@ -57,8 +56,6 @@ class DownloadStatusTest {
         assertEquals(Failure.CONNECTION, DownloadStatus.classify(IOException("wrapped", SocketException("Software caused connection abort"))))
         assertEquals(Failure.NOT_FOUND, DownloadStatus.classify(IOException("http://h/x-dem.pmtiles: not found (HTTP 404)")))
         assertEquals(Failure.SERVER, DownloadStatus.classify(IOException("http://h/x-dem.pmtiles: HTTP 503")))
-        assertEquals(Failure.BUILD, DownloadStatus.classify(IOException("server build failed: no data")))
-        assertEquals(Failure.BUILD, DownloadStatus.classify(IOException("server refused the area (HTTP 400): too large")))
         assertEquals(Failure.DAMAGED, DownloadStatus.classify(PackDownloader.HashMismatch("x: hash mismatch")))
         assertEquals(Failure.DAMAGED, DownloadStatus.classify(IOException("x-dem.pmtiles: not a PMTiles archive (bad magic); part file deleted")))
         assertEquals(Failure.REFUSED, DownloadStatus.classify(PackDownloader.RedirectRefused("x: too many redirects")))
@@ -83,6 +80,7 @@ class DownloadStatusTest {
         assertEquals("Not enough space. Free 1 MB or remove a download.", PackDownloader.NotEnoughSpace(1).message)
     }
 
+    /** T589: with the `region` block that an older app wrote for a map built from a box: it reads as if it were not there. */
     private fun stateFile(update: Boolean = false, demTotal: Long? = 800, vectorTotal: Long? = 200): String {
         fun t(n: Long?) = n?.toString() ?: "null"
         return """{"name":"rainier","demUrl":"http://h/out/rainier-dem.pmtiles","vectorUrl":"http://h/out/rainier-outdoors.pmtiles","activate":true,
@@ -105,7 +103,6 @@ class DownloadStatusTest {
         assertEquals("paused", row.word)
         assertEquals("Paused at 40%. Continues when you are online", row.sentence)
         assertEquals(listOf(Action.RESUME_NOW, Action.REMOVE), row.actions)
-        assertEquals("http://h", saved.region?.get("source"), "the wrap-up rode through the kill")
     }
 
     @Test

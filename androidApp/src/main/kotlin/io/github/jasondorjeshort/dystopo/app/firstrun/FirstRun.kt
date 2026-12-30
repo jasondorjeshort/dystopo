@@ -16,10 +16,13 @@ import io.github.jasondorjeshort.dystopo.app.online.OnlineService
 import io.github.jasondorjeshort.dystopo.app.packs.PackManager
 import io.github.jasondorjeshort.dystopo.app.packs.PacksUi
 import io.github.jasondorjeshort.dystopo.app.areas.AreaDownload
-import io.github.jasondorjeshort.dystopo.app.areas.AreaPicker
+import io.github.jasondorjeshort.dystopo.app.areas.Areas
+import io.github.jasondorjeshort.dystopo.app.areas.aroundHereName
+import io.github.jasondorjeshort.dystopo.app.areas.circleDetail
 import io.github.jasondorjeshort.dystopo.app.areas.aboutSize
 import io.github.jasondorjeshort.dystopo.app.areas.regionArea
-import io.github.jasondorjeshort.dystopo.app.online.RegionDownload
+import io.github.jasondorjeshort.dystopo.areas.AreaDetail
+import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
 import io.github.jasondorjeshort.dystopo.render.ContourUnits
 import java.util.concurrent.atomic.AtomicBoolean
@@ -33,14 +36,13 @@ import io.github.jasondorjeshort.dystopo.app.objectStateOf
  * first-run card ([FirstRunCard]) with the ways to get a map, each with one sentence and one of them primary
  * ([firstRunChoices], T220, the survey `first-run-and-share.md`), each reachable through the UI alone:
  * - "Download the map around me": the phone's location (the last fix, else the last known location, else
- *   waiting up to [LOCATION_WAIT_MS] for one) and a box of [HALF_SIDE_KM] around it handed to T38's region
- *   download from the configured server (`POST /build`, then the pack downloader); T80: without a server the
- *   phone builds the pack itself from the public sources ([io.github.jasondorjeshort.dystopo.app.online.LocalPackBuild]).
+ *   waiting up to [LOCATION_WAIT_MS] for one) and a box of [HALF_SIDE_KM] around it downloaded as an area of tiles ([aroundMeArea],
+ *   [AreaDownload.start]), from the server or, with none set, from the public sources: the same as the editor's Download.
  * - T80 "Just look at the map" ([showAroundMe]; "Show the map around me" until T220): the camera to the location, the map read live from the
  *   sources (or the server), nothing saved.
  * - "Choose from server": the pack list with T53's "From server" section open.
  * - "Import pack files": the system file picker ([ImportPicker]) for a `-dem.pmtiles` and an optional
- *   `-outdoors.pmtiles` ([PackManager.importFiles]).
+ *   `-outdoors.pmtiles` ([PackManager.importArea]).
  * The server itself is set and tested in Settings › Sources ([Sources]).
  *
  * The location permission is asked when the app starts ([io.github.jasondorjeshort.dystopo.app.MainActivity]); a tap
@@ -55,7 +57,7 @@ object FirstRun {
     /** A line under the card's buttons (what the last action did or why it could not). */
     var message by objectStateOf<String?>(null)
 
-    /** The "around me" step before the region download takes over: idle, locating, starting, started, failed. */
+    /** The "around me" step before the area's download takes over: idle, locating, starting, started, failed. */
     @Volatile var aroundMe: String = "idle"
         private set
     @Volatile var lastBox: PackBounds? = null
@@ -68,8 +70,8 @@ object FirstRun {
 
     /**
      * T220: what "Download the map around me" would bring, for the card's "Uses about N MB of data": the phone's own plan of
-     * the 16 km box at the fix it already has, tiles and trail graph, as "Download this region" sizes a pack. Null with no
-     * fix or no source: the card then names no size. No wait for a fix and no permission asked for this.
+     * the 16 km box at the fix it already has. Null with no fix or no source: the card then names no size. No wait for a fix and
+     * no permission asked for this.
      */
     @Volatile var estimateBytes: Long? = null
         private set
@@ -91,8 +93,7 @@ object FirstRun {
                 if (server != null && fix != null) {
                     val key = "$server ${(fix.latitude * 100).roundToInt()} ${(fix.longitude * 100).roundToInt()}" // about a kilometre
                     if (key != estimateKey) {
-                        val plan = AreaDownload.plan(regionArea(boxAround(fix.latitude, fix.longitude, HALF_SIDE_KM), RegionDownload.DEFAULT_MAX_ZOOM, null), withLessDetail = false)
-                        estimateBytes = plan.bytes + AreaPicker.graphBytesOf(plan)
+                        estimateBytes = AreaDownload.plan(aroundMeArea(boxAround(fix.latitude, fix.longitude, HALF_SIDE_KM), null), withLessDetail = false).bytes
                         estimateKey = key
                     }
                 }
@@ -160,15 +161,13 @@ object FirstRun {
     /** Starts "Download the map around me" on a background thread ([lat]/[lon]: debug override of the fix). */
     fun downloadAroundMe(lat: Double? = null, lon: Double? = null): Map<String, Any?> {
         val app = DystopoApp.instance
-        val online = OnlineService.get(app)
-        if (online.fetcher == null) {
+        if (OnlineService.get(app).fetcher == null) {
             // T80: only when the phone's own source reading is off (no server and direct sources disabled).
             message = "Set your Dystopo server in ${Screens.SETTINGS} › ${Screens.SOURCES} first, then tap Download again."
             app.map.onMain { SettingsUi.open(io.github.jasondorjeshort.dystopo.app.settings.SettingsLayout.SERVER_GROUP) } // T103: the page with the server field
             return json()
         }
-        val region = online.region
-        if (region.running || aroundMe == "locating") return json()
+        if (aroundMe == "locating" || areaUnderWay()) return json()
         aroundMe = "locating"
         message = "Finding your location..."
         Thread({
@@ -180,7 +179,10 @@ object FirstRun {
                 lastBox = box
                 aroundMe = "starting"
                 runCatching { app.map.setCamera(fix.first, fix.second, 11.0, 0.0, 0.0) }
-                region.start(box, null, null, null)
+                val name = aroundHereName(java.time.LocalDate.now())
+                val area = aroundMeArea(box, name)
+                areaId = area.id
+                AreaDownload.start(area, name)
                 aroundMe = "started"
                 message = null
             } catch (e: Exception) {
@@ -190,6 +192,18 @@ object FirstRun {
             }
         }, "dystopo-firstrun").apply { isDaemon = true }.start()
         return json()
+    }
+
+    /** T589: the area that "Download the map around me" made last; its record says how it stands. */
+    @Volatile private var areaId: String? = null
+
+    private fun areaUnderWay(): Boolean = areaId?.let { AreaDownload.isUnderWay(it) } == true
+
+    /** T589: the card's line of that download ([aroundMeLine]). */
+    fun progressLine(): String? {
+        val r = areaId?.let { Areas.get(it) } ?: return null
+        val job = AreaDownload.job?.takeIf { it.id == r.id && it.running }
+        return aroundMeLine(r.name, r.state, r.error, (job?.json()?.get("percent") as? Number)?.toDouble(), job != null || AreaDownload.isUnderWay(r.id))
     }
 
     /**
@@ -230,11 +244,11 @@ object FirstRun {
         PacksUi.visible = true
     }
 
-    /** A square box of 2 x [halfKm] around a point, for the region download. */
+    /** A square box of 2 x [halfKm] around a point; at the 180th meridian its side of it. */
     fun boxAround(lat: Double, lon: Double, halfKm: Double): PackBounds {
         val dLat = halfKm / 110.57
         val dLon = halfKm / (111.32 * cos(lat * PI / 180).coerceAtLeast(0.05))
-        return PackBounds(lon - dLon, (lat - dLat).coerceAtLeast(-85.0), lon + dLon, (lat + dLat).coerceAtMost(85.0))
+        return PackBounds((lon - dLon).coerceAtLeast(-180.0), (lat - dLat).coerceAtLeast(-85.0), (lon + dLon).coerceAtMost(180.0), (lat + dLat).coerceAtMost(85.0))
     }
 
     private fun hasPermission(app: DystopoApp) =
@@ -307,7 +321,7 @@ object FirstRun {
             "message" to message,
             "aroundMe" to aroundMe, "fix" to lastFix,
             "box" to lastBox?.let { listOf(it.minLon, it.minLat, it.maxLon, it.maxLat) },
-            "region" to OnlineService.get(app).region.json(),
+            "area" to areaId?.let { id -> Areas.get(id)?.let { linkedMapOf("id" to id, "name" to it.name, "state" to it.state, "error" to it.error, "line" to progressLine()) } }, // T589
             "import" to m.importState,
             "serverTest" to Sources.test,
             "assets" to BundledAssets.last, // T80
@@ -317,6 +331,19 @@ object FirstRun {
 
     /** Sets the server like `POST /settings?server=` (validated, [CleartextPolicy] included); error message or null. Call off the main thread. */
     fun setServer(value: String): String? = OnlineRoutes.setServer(DystopoApp.instance, value)
+}
+
+/** T589: [box] as the area that "Download the map around me" downloads, at the detail the editor opens a circle of its size with ([circleDetail]). Pure, tested. */
+internal fun aroundMeArea(box: PackBounds, name: String?): AreaOfInterest = regionArea(box, AreaDetail.byKey(circleDetail(FirstRun.HALF_SIDE_KM * 1_000))!!, name)
+
+/**
+ * T589: the card's line of the download of area [name] by its record ([state], [error]) and the [percent] of the run [underWay]; null once it is
+ * over, or was cancelled. Pure, tested.
+ */
+internal fun aroundMeLine(name: String, state: String, error: String?, percent: Double?, underWay: Boolean): String? = when {
+    underWay || state == "pending" || state == "downloading" -> "Downloading $name" + (percent?.let { ": ${it.toInt().coerceIn(0, 99)}%" } ?: "")
+    state == "failed" || state == "refused" -> "Download failed" + (error?.let { ": $it" } ?: "")
+    else -> null
 }
 
 /** T220: how much a choice on the card asks for attention: filled (the primary one), outlined, or a text action. */

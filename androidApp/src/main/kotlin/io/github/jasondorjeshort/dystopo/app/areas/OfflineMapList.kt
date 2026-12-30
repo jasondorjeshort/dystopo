@@ -99,26 +99,6 @@ object OfflineMapList {
         }
     }
 
-    /** The region job ([io.github.jasondorjeshort.dystopo.app.online.RegionDownload.json]): a row only while it has no download of its own. */
-    data class RegionJob(
-        val name: String, val state: String, val percent: Double? = null, val sentence: String? = null, val error: String? = null,
-        val actions: List<String> = emptyList(), val bounds: List<Double>? = null, val startedAt: Long = 0L,
-    ) {
-        val shown: Boolean get() = state in REGION_STATES
-
-        companion object {
-            fun of(m: Map<String, Any?>, now: Long): RegionJob? {
-                val name = m["name"] as? String ?: return null
-                return RegionJob(
-                    name = name, state = m["state"] as? String ?: "idle", percent = (m["percent"] as? Number)?.toDouble(), sentence = m["sentence"] as? String,
-                    error = (m["errorDetail"] ?: m["error"]) as? String, actions = (m["actions"] as? List<*>).orEmpty().map { it.toString() },
-                    bounds = (m["bbox"] as? List<*>)?.mapNotNull { (it as? Number)?.toDouble() }?.takeIf { it.size == 4 },
-                    startedAt = (m["elapsedMs"] as? Number)?.toLong()?.let { now - it } ?: now,
-                )
-            }
-        }
-    }
-
     /** The tile area download now ([AreaDownload.job]): [id] is its record's. [isNew] false when it downloads a record again; [wasDone]: one that was finished. [saved]: [AreaStanding.saved] as the download counts it, about once a second. */
     data class AreaJob(val id: String, val running: Boolean, val percent: Double? = null, val isNew: Boolean = true, val wasDone: Boolean = false, val saved: Double? = null)
 
@@ -134,7 +114,6 @@ object OfflineMapList {
         val removals: List<Areas.Removal> = emptyList(),
         val coverage: Map<String, Double?> = emptyMap(),
         val jobs: List<Job> = emptyList(),
-        val regionJob: RegionJob? = null,
         val areaJob: AreaJob? = null,
         val queued: Set<String> = emptySet(),
         val catalog: Map<String, CatalogStatus> = emptyMap(),
@@ -510,7 +489,7 @@ object OfflineMapList {
     const val MAY_BE_CLEARED = "May be cleared"
 
     /** The words a pack row can take, in the table's order; [AREA_WORDS] an area row's. */
-    val PACK_WORDS = listOf(REMOVING, DOWNLOADING, UPDATING, BUILDING, FETCHING_TRAILS, PAUSED, UPDATE_QUEUED, WAITING, STOPPED, NOT_ON_PHONE, INCOMPLETE, UPDATE_AVAILABLE, SAVED)
+    val PACK_WORDS = listOf(REMOVING, DOWNLOADING, UPDATING, FETCHING_TRAILS, PAUSED, UPDATE_QUEUED, WAITING, STOPPED, NOT_ON_PHONE, INCOMPLETE, UPDATE_AVAILABLE, SAVED)
     val AREA_WORDS = listOf(REMOVING, NEEDS_NEWER, DOWNLOADING, UPDATING, UPDATE_QUEUED, WAITING, STOPPED, PART_SAVED, UPDATE_AVAILABLE, SAVED, MAY_BE_CLEARED)
 
     // T386 (ADR 0031): a change of detail. Its words come before the table's for the rows it concerns (a raise or a lower under
@@ -644,7 +623,6 @@ object OfflineMapList {
     const val QUEUED_FOR_COUNT = "Starts by itself once the map tiles are counted."
 
     private val LIVE_JOB_STATES = setOf("queued", "running", "paused", "failed")
-    private val REGION_STATES = setOf("building", "downloading", "paused", "failed")
     private val FAILED_RECORD = setOf("failed", "cancelled", "refused")
 
     /** The rows, running or stopped first (a removal keeps its place: T221), then newest first. */
@@ -655,7 +633,6 @@ object OfflineMapList {
         i.packs.forEach { names += it.name }
         i.records.forEach { r -> if (r.opaque == null && !ofFile(r)) r.pack?.let { names += it } }
         i.jobs.filter { it.shown }.forEach { names += it.name }
-        i.regionJob?.takeIf { it.shown }?.let { names += it.name }
         removals.forEach { x -> if (x.record.opaque == null && !ofFile(x.record)) x.record.pack?.let { names += it } }
         val out = ArrayList<Row>()
         for (p in names) out += packRow(p, i, removals)
@@ -721,20 +698,17 @@ object OfflineMapList {
         val newest = recs.firstOrNull()
         val removal = removals.firstOrNull { it.record.pack == p && it.record.opaque == null }
         val job = i.jobs.firstOrNull { it.name == p && it.shown }
-        val region = i.regionJob?.takeIf { it.name == p && it.shown && job == null }
         val usable = pack != null && (pack.usable || (pack.hasVector && !pack.hasDem))
         val update = i.catalog[p] == CatalogStatus.UPDATE
         val (state, tone) = when {
             removal != null -> removingWord(removal) to Tone.BUSY
             job != null -> jobWord(job)
-            region != null -> regionWord(region)
             pack == null -> NOT_ON_PHONE to Tone.BAD
             !usable -> INCOMPLETE to Tone.BAD
             update -> UPDATE_AVAILABLE to Tone.PLAIN
             else -> SAVED to Tone.GOOD
         }
-        // The region job's box also while its download runs (no pack and no record yet), so Show on map has it.
-        val bounds = pack?.bounds ?: newest?.area?.bounds?.toList() ?: i.regionJob?.takeIf { it.name == p }?.bounds
+        val bounds = pack?.bounds ?: newest?.area?.bounds?.toList()
         val detail = ArrayList<String>()
         if (pack != null) detail += if (pack.hasVector && pack.hasDem) HOLDS_ALL else if (pack.hasVector) HOLDS_VECTOR else HOLDS_TERRAIN
         detail += NEVER_CLEARED
@@ -751,19 +725,17 @@ object OfflineMapList {
             if (j.bytesDone > 0 || j.bytesTotal != null) detail += "${sizeText(j.bytesDone)} of ${j.bytesTotal?.let(::sizeText) ?: "?"}"
             if (pack != null && (j.update || j.graphOnly)) detail += REMOVE_STOPS_ONLY
         }
-        region?.let { g -> g.sentence?.let { detail += it }; if (g.state == "failed") g.error?.let { detail += it } }
         pack?.errors?.let { detail += it }
         val actions = ArrayList<String>()
         if (removal == null) {
             if (bounds != null) actions += SHOW_ON_MAP
             if (pack != null && pack.usable && p != i.active && p !in i.off) actions += START_HERE // T342: not while off
             job?.actions?.forEach { a -> if (a != DownloadStatus.Action.REMOVE.label && a !in actions) actions += a }
-            region?.actions?.forEach { a -> if (a != DownloadStatus.Action.REMOVE.label && a !in actions) actions += a }
             if (update && job == null && pack != null) actions += UPDATE
             actions += EDIT_SHAPE // T575: refused with a sentence
             actions += REMOVE
         }
-        val sortAt = listOfNotNull(newest?.createdAt, pack?.modifiedAt, job?.createdAt, region?.startedAt, removal?.record?.createdAt).maxOrNull() ?: 0L
+        val sortAt = listOfNotNull(newest?.createdAt, pack?.modifiedAt, job?.createdAt, removal?.record?.createdAt).maxOrNull() ?: 0L
         val bytes = pack?.bytes ?: job?.let { it.bytesTotal ?: it.bytesDone } ?: newest?.bytes ?: removal?.record?.bytes ?: 0L
         val off = if (usable && removal == null) p in i.off else null // T342: a switch on a map on the phone that opens
         // T366: a pack by its archives (its metadata), else by the newest record naming it; off as its switch says
@@ -1042,14 +1014,6 @@ object OfflineMapList {
         else -> percentWord(if (j.update) UPDATING else DOWNLOADING, j.percent) to Tone.BUSY
     }
 
-    /** The region job's word while it has no download of its own (its build, or a stop before the download). */
-    fun regionWord(g: RegionJob): Pair<String, Tone> = when (g.state) {
-        "building" -> BUILDING to Tone.BUSY
-        "paused" -> percentWord(PAUSED, g.percent, at = true) to Tone.BUSY
-        "downloading" -> percentWord(DOWNLOADING, g.percent) to Tone.BUSY
-        else -> STOPPED to Tone.BAD
-    }
-
     /** "Downloading 40%", "Paused at 40%"; the word alone when the percent is not known. Never 100% before the end. */
     fun percentWord(word: String, percent: Double?, at: Boolean = false): String =
         percent?.let { "$word ${if (at) "at " else ""}${floor(it).toInt().coerceIn(0, 99)}%" } ?: word
@@ -1057,12 +1021,10 @@ object OfflineMapList {
     /**
      * What Remove does to a row, step by step (the join table's last column): [records] removed through [Areas.remove] (an area
      * row's through [TripCorridors.userRemove], [tripRemove]), then [deletePack] ([io.github.jasondorjeshort.dystopo.app.packs.PackManager.delete],
-     * which cancels the download), or only [cancelJob] for an update or a trail-network fetch of a pack that stays;
-     * [cancelRegion] stops the region job's build, [dismissRegion] clears its line.
+     * which cancels the download), or only [cancelJob] for an update or a trail-network fetch of a pack that stays.
      */
     data class RemovePlan(
         val records: List<String> = emptyList(), val tripRemove: String? = null, val deletePack: String? = null, val cancelJob: String? = null,
-        val cancelRegion: Boolean = false, val dismissRegion: String? = null,
         /** T406: an area's update stopped (its running download cancelled, or its place in the queue dropped); the area stays. */
         val cancelArea: String? = null,
     )
@@ -1077,12 +1039,9 @@ object OfflineMapList {
         val pack = i.packs.firstOrNull { it.name == p }
         val job = i.jobs.firstOrNull { it.name == p && it.shown }
         if (pack != null && job != null && (job.update || job.graphOnly)) return RemovePlan(cancelJob = p)
-        val region = i.regionJob?.takeIf { it.name == p && it.shown }
         return RemovePlan(
             records = i.records.filter { it.pack == p && it.opaque == null }.map { it.id },
             deletePack = p.takeIf { pack != null || job != null },
-            cancelRegion = region != null && (region.state == "building" || region.state == "downloading" || region.state == "paused"),
-            dismissRegion = p.takeIf { region != null },
         )
     }
 

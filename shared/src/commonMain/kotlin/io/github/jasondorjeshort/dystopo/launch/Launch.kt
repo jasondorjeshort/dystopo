@@ -57,7 +57,7 @@ object Launch {
     )
     val ONLINE_SERVICE = Stage(
         "online",
-        listOf("OnlineService.get", "OnlineService: TileCache", "OnlineService: after TileCache", "OnlineService: RegionDownload and Areas.attach", "OnlineService: the rest"),
+        listOf("OnlineService.get", "OnlineService: TileCache", "OnlineService: after TileCache", "OnlineService: Areas.attach", "OnlineService: the rest"),
         needs = listOf("settings"), work = setOf(DISK), gate = BEFORE_STYLE, publishes = listOf(ONLINE), allowed = STEP_2,
     )
     /** T242, T267: the online cache's move and index walk, on the cache's own index thread; observed through `TileCache.whenReady`. */

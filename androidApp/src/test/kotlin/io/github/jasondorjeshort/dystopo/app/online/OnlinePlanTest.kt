@@ -1,8 +1,6 @@
 package io.github.jasondorjeshort.dystopo.app.online
 
 import io.github.jasondorjeshort.dystopo.app.AppSettings
-import io.github.jasondorjeshort.dystopo.packs.PackBounds
-import io.github.jasondorjeshort.dystopo.packs.PackNames
 import io.github.jasondorjeshort.dystopo.tiles.ContourTiles
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -34,26 +32,6 @@ class OnlinePlanTest {
         val z7 = OnlineTiles.demTilesFor(7, 20 * 256, 44 * 256, 136, minZoom = DirectSources.DEM_MIN_ZOOM)
         assertTrue(z7.all { it.first == 8 })
         assertEquals(listOf(Triple(8, 40, 88), Triple(8, 41, 88), Triple(8, 40, 89), Triple(8, 41, 89)), z7)
-    }
-
-    @Test
-    fun regionNamesAreValidPackNames() {
-        // T145: `view-<local date>-<n>`, no coordinates; the lowest n not taken.
-        val noon = java.util.Calendar.getInstance().apply { clear(); set(2026, java.util.Calendar.OCTOBER, 25, 12, 0) }.timeInMillis
-        val name = RegionDownload.nameFor(noon, emptySet())
-        assertEquals("view-2026-10-25-1", name)
-        assertTrue(PackNames.isValidName(name))
-        assertEquals("view-2026-10-25-3", RegionDownload.nameFor(noon, setOf("view-2026-10-25-1", "view-2026-10-25-2", "view-2026-10-24-3")))
-        assertTrue(PackNames.isValidName("view-45.84n-6.87e-z8-14"), "names made before T145 still read")
-    }
-
-    @Test
-    fun tileCountMatchesTheServersRule() {
-        val box = PackBounds(6.80, 45.80, 6.93, 45.87)
-        // DEM from z6, OSM to z14: z8..z13 counts each zoom twice.
-        val one = RegionDownload.tileCount(box, 8..8)
-        assertEquals(2, one, "a small box is one tile at z8, DEM and OSM")
-        assertTrue(RegionDownload.tileCount(box, 8..14) < RegionDownload.TILE_LIMIT)
     }
 
     @Test

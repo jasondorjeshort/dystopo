@@ -369,7 +369,6 @@ private fun OfflineMapsScreen(manager: PackManager, close: () -> Unit) {
             else -> background("Removing $name") {
                 // An update's stopped download goes; the map it would have updated stays.
                 if (j["update"] == true) manager.downloads.cancel(name) else manager.delete(name)
-                io.github.jasondorjeshort.dystopo.app.online.OnlineService.get(DystopoApp.instance).region.dismiss(name)
             }
         }
     }

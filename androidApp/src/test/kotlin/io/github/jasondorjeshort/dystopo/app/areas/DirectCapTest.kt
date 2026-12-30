@@ -1,7 +1,6 @@
 package io.github.jasondorjeshort.dystopo.app.areas
 
 import io.github.jasondorjeshort.dystopo.app.online.DirectSources
-import io.github.jasondorjeshort.dystopo.app.online.RegionDownload
 import io.github.jasondorjeshort.dystopo.areas.AreaDetail
 import io.github.jasondorjeshort.dystopo.areas.AreaLimit
 import io.github.jasondorjeshort.dystopo.areas.AreaManifest
@@ -11,7 +10,6 @@ import io.github.jasondorjeshort.dystopo.areas.AreaShape
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
 import io.github.jasondorjeshort.dystopo.areas.TileSet
 import io.github.jasondorjeshort.dystopo.areas.TilesItem
-import io.github.jasondorjeshort.dystopo.packs.PackBounds
 import io.github.jasondorjeshort.dystopo.render.ContourUnits
 import java.io.File
 import kotlin.test.Test
@@ -180,17 +178,6 @@ class DirectCapTest {
         assertEquals("a0003", d.start)
         // T443d (T464's follow-up): with a server set too it waits for its Continue (a phone moved off direct mode never resumes it untapped).
         assertNull(decide(listOf(over), null, 0L, 2048, userPresent = true, direct = false).start)
-    }
-
-    @Test
-    fun thePackPathCountsItsVectorTiles() {
-        val box = PackBounds(-121.86, 46.78, -121.66, 46.93) // Rainier's public box
-        val v = RegionDownload.vectorTileCount(box, 8..14)
-        assertTrue(v in 1..AreaLimit.DIRECT_MAX_TILES.toInt(), "$v")
-        assertEquals(0, RegionDownload.vectorTileCount(box, 15..15))
-        // A 1 degree box at Rainier is over the cap at z8 to z14, a quarter degree within it.
-        assertTrue(AreaLimit.overDirectCap(RegionDownload.vectorTileCount(PackBounds(-122.26, 46.35, -121.26, 47.35), 8..14).toLong()))
-        assertFalse(AreaLimit.overDirectCap(RegionDownload.vectorTileCount(PackBounds(-121.885, 46.725, -121.635, 46.975), 8..14).toLong()))
     }
 
     @Test

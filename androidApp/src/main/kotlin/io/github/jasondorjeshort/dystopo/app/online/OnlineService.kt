@@ -28,8 +28,7 @@ import java.util.concurrent.atomic.AtomicLong
 /**
  * Online mode, process-wide (T38): the server from [AppSettings.server], one [OnlineFetcher] for it over
  * a size-capped [TileCache] in the app's cache dir (shared by every server; keys start with the
- * server), the bookkeeping behind the map's online indicator, and the "Download this region" job
- * ([RegionDownload]). [io.github.jasondorjeshort.dystopo.app.TileService] asks [tilesFor] for its
+ * server) and the bookkeeping behind the map's online indicator. [io.github.jasondorjeshort.dystopo.app.TileService] asks [tilesFor] for its
  * online half when it opens the packs.
  *
  * A background check (every [PROBE_ONLINE_MS], or [PROBE_OFFLINE_MS] while offline) asks the server
@@ -98,8 +97,8 @@ class OnlineService private constructor(private val app: DystopoApp) {
     @Volatile var peers: List<String> = emptyList()
         private set
 
-    init { io.github.jasondorjeshort.dystopo.app.StartupTrace.mark("OnlineService: RegionDownload and Areas.attach") } // T228
-    val region = RegionDownload(this, app)
+    init { io.github.jasondorjeshort.dystopo.app.StartupTrace.mark("OnlineService: Areas.attach") } // T228
+    init { io.github.jasondorjeshort.dystopo.app.areas.Areas.attach(this) }
     init { io.github.jasondorjeshort.dystopo.app.StartupTrace.mark("OnlineService: the rest") } // T228
 
     /**
@@ -878,7 +877,6 @@ class OnlineService private constructor(private val app: DystopoApp) {
         ),
         "styleRefreshesAfterReconnect" to refreshes.get(),
         "serverInfo" to info?.let { mapOf("demMinZoom" to it["demMinZoom"], "demMaxZoom" to it["demMaxZoom"], "osmMaxZoom" to it["osmMaxZoom"]) },
-        "download" to region.json(),
         "viewChanges" to viewChanges.get(), // T41
         "viewSourceIds" to viewSourceIds,
         "sourceRefreshes" to sourceRefreshes.get(), "idleSourceRefreshes" to idleSourceRefreshes.get(), // T110

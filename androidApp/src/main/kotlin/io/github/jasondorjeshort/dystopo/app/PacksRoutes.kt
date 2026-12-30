@@ -15,9 +15,8 @@ import io.github.jasondorjeshort.dystopo.app.packs.PacksUi
  *   a static host; `url` names `<name>-dem.pmtiles`, `<name>-outdoors.pmtiles` or the `<name>` prefix.
  * - `GET /packs/download`: download progress (bytes, percent, rate, resume offsets, HTTP responses); T222: `freeBytes` (usable now, or the figure below; the check itself also counts cached files the system would clear), and per job
  *   what its row says: `word` (`waiting`, `downloading`, `paused`, `stopped`), `sentence`, `actions` (their labels), `failure`
- *   (`connection`, `server`, `notFound`, `damaged`, `refused`, `build`, `space`, `other`), `shortBytes`, `resumedAtLaunch`; `error` stays the raw text.
+ *   (`connection`, `server`, `notFound`, `damaged`, `refused`, `space`, `other`), `shortBytes`, `resumedAtLaunch`; `error` stays the raw text.
  * - `POST /packs/download/retry?name=` (T222): Retry and Resume now: a stopped or paused job runs again from its part files.
- * - `POST /packs/region/retry` (T222): the same for the region job, which builds again when it stopped before its download.
  * - `POST /packs/download/free?bytes=` (T222): a figure for the free space, for the free-space check; without `bytes`, the phone's own again.
  * - `DELETE /packs/{name}` (or `POST /packs/delete?name=`): delete a pack, cancelling its download.
  *
@@ -50,7 +49,6 @@ object PacksRoutes {
                 }
                 r.method == "GET" && r.path == "/packs/download" -> Response.json(m.downloads.json())
                 r.method == "POST" && r.path == "/packs/download/retry" -> Response.json(m.downloads.retry(r.query["name"] ?: return bad("name required")).json()) // T222
-                r.method == "POST" && r.path == "/packs/region/retry" -> Response.json(io.github.jasondorjeshort.dystopo.app.online.OnlineService.get(app).region.retry()) // T222
                 r.method == "POST" && r.path == "/packs/download/free" -> { // T222
                     m.downloads.freeOverride = r.query["bytes"]?.toLongOrNull()
                     Response.json(m.downloads.json())

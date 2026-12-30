@@ -19,7 +19,6 @@ import io.github.jasondorjeshort.dystopo.app.online.LooseTiles
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
 import io.github.jasondorjeshort.dystopo.app.online.OsmRefreshCoalescer
 import io.github.jasondorjeshort.dystopo.app.online.RedrawRetry
-import io.github.jasondorjeshort.dystopo.app.online.RegionDownload
 import io.github.jasondorjeshort.dystopo.app.online.StalledOsmTiles
 import io.github.jasondorjeshort.dystopo.app.online.TileCache
 import io.github.jasondorjeshort.dystopo.app.online.WiderZoom
@@ -39,7 +38,7 @@ internal object LaunchClasses {
     /** Naming a class here is what loads it. */
     fun online(): List<Class<*>> = listOf(
         OnlineService::class.java, TileCache::class.java, BlockStore::class.java, BothStores::class.java, LooseTiles::class.java,
-        CellLedger::class.java, ServedTiles::class.java, RegionDownload::class.java, RedrawRetry::class.java, StalledOsmTiles::class.java,
+        CellLedger::class.java, ServedTiles::class.java, RedrawRetry::class.java, StalledOsmTiles::class.java,
         OsmRefreshCoalescer::class.java,
     )
 

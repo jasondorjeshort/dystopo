@@ -4,13 +4,12 @@ import io.github.jasondorjeshort.dystopo.app.online.OnlineChip
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
 import io.github.jasondorjeshort.dystopo.app.online.OnlineUi
 import io.github.jasondorjeshort.dystopo.app.online.OnlineView
-import io.github.jasondorjeshort.dystopo.packs.PackBounds
 
 /**
  * Debug routes for online mode (T38; registered with one line in [Routes]):
  * - `GET /online`: server, state (online / offline / unknown / none), the view and its source (pack,
  *   online, cached, none), fetcher counters (requests, cache hits, fetches, not found, errors, negative
- *   cache, backoff), the disk cache (entries, bytes, cap, evictions), contours made online, the download job.
+ *   cache, backoff), the disk cache (entries, bytes, cap, evictions), contours made online.
  *   `direct`: the no-server path's record with `direct: true`, or `{direct: false, memory}` with a server (T135: the
  *   heap record, `memory`, either way). `stalledOsm` (T138, T144) and `stalledDem` (T155): tiles answered 404 after a
  *   failed fetch, fetched again and drawn by replacing their map source in place (`pending`, `recorded`, `retried`,
@@ -22,9 +21,6 @@ import io.github.jasondorjeshort.dystopo.packs.PackBounds
  *   card's two sentences), `figure` (the cache's line: "Viewed earlier: 120 MB of 2 GB", or "Counting the map tiles" while the
  *   cache indexes), `link` (its one link's words or null), `rectPx` (the card's rectangle while open). `view` gains `kept`.
  *   `POST /online/chip?open=1|0` opens or closes the card as a tap on the chip does, answering `chip` (`409` while hidden).
- * - `POST /online/download[?bbox=w,s,e,n][&zooms=8-13][&name=][&profile=outdoors|openmaptiles]`: "Download this region" for the box
- *   (default: the visible map) through the server's `/build` and the pack downloader. `GET /online/download`:
- *   progress. `DELETE /online/download`: cancel.
  * - `POST /online/retry`: forget the backoff and recent failures; `POST /online/cache/clear[?pinned=1]`: empty the tile
  *   cache but the pinned offline areas' tiles (T106; with `pinned=1` those too), answering `deleted` and `pinnedKept`.
  *   T355: in direct mode it empties the source block cache too (`cache/sources/`' ranges, the decoded blocks, the open
@@ -58,14 +54,11 @@ object OnlineRoutes {
                 "POST" to "/online/chip" -> {
                     val open = when (r.query["open"]) { "1" -> true; "0" -> false; else -> throw IllegalArgumentException("open must be 1 or 0") }
                     val ui = OnlineUi.make(s, app, OnlineView.current(app))
-                    if (open && ui.hidden) throw IllegalStateException("the chip is hidden (no server and nothing downloading)")
+                    if (open && ui.hidden) throw IllegalStateException("the chip is hidden (no server and no public sources)")
                     app.map.onMain { OnlineChip.open = open }
                     Thread.sleep(400) // a frame or two, so `rectPx` is the drawn card's
                     Response.json(mapOf("chip" to chip(ui)))
                 }
-                "GET" to "/online/download" -> Response.json(s.region.json())
-                "POST" to "/online/download" -> Response.json(startDownload(app, s, r), 202)
-                "DELETE" to "/online/download", "POST" to "/online/download/cancel" -> Response.json(s.region.cancel())
                 "POST" to "/online/retry" -> {
                     s.fetcher?.retryNow()
                     Response.json(s.json(null))
@@ -95,20 +88,6 @@ object OnlineRoutes {
     internal fun clearCache(cache: io.github.jasondorjeshort.dystopo.app.online.TileCache, pinnedToo: Boolean): Map<String, Any?> {
         val deleted = if (pinnedToo) cache.clear() else cache.clearUnkept()
         return linkedMapOf("deleted" to deleted, "pinnedKept" to cache.size, "pinnedToo" to pinnedToo)
-    }
-
-    private fun startDownload(app: DystopoApp, s: OnlineService, r: Request): Map<String, Any?> {
-        val box = r.query["bbox"]?.let { raw ->
-            val v = raw.split(',').map { it.trim().toDoubleOrNull() ?: throw IllegalArgumentException("bbox must be west,south,east,north") }
-            require(v.size == 4) { "bbox must be west,south,east,north" }
-            PackBounds(v[0], v[1], v[2], v[3])
-        } ?: OnlineView.current(app)?.bounds ?: throw IllegalStateException("map not ready; pass bbox=")
-        val zooms = r.query["zooms"]?.let { z ->
-            val parts = z.split('-', ',').map { it.trim().toIntOrNull() ?: throw IllegalArgumentException("zooms must be like 8-13") }
-            require(parts.size == 2 && parts[0] <= parts[1]) { "zooms must be like 8-13" }
-            parts[0] to parts[1]
-        }
-        return s.region.start(box, zooms?.first, zooms?.second, r.query["name"]?.takeIf { it.isNotBlank() }, r.query["profile"]) // T64: profile=outdoors (default) or openmaptiles
     }
 
     /**

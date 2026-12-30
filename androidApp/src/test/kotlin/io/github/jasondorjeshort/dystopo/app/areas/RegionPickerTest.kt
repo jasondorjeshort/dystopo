@@ -44,10 +44,15 @@ class RegionPickerTest {
         )
     }
 
+    /** T589: a box asked for by a route is downloaded as its rectangle, its zooms and the cap of its elevation kept. */
     @Test
-    fun theFirstRunsMapCountsItsTrailGraph() {
-        // T192: the Rainier pack's ratio, 312,356 graph bytes against 2,630,059 of vector tiles.
-        assertEquals(312_000L, graphEstimateBytes(2_600_000L))
+    fun aBoxIsDownloadedAsItsRectangle() {
+        val box = io.github.jasondorjeshort.dystopo.areas.AreaOfInterest(AreaShape.Box(-121.8, 46.8, -121.7, 46.9), 9, 14, "Rainier").withZooms(9, 14, 13)
+        val a = AreaDownload.tiled(box)
+        assertTrue(a.shape is AreaShape.Polygon)
+        assertEquals(listOf<Any?>(9, 14, 13, "Rainier"), listOf(a.minZoom, a.maxZoom, a.demMaxZoom, a.name))
+        assertEquals(box.bounds.toList(), a.bounds.toList())
+        assertEquals(a, AreaDownload.tiled(a))
     }
 
     @Test
