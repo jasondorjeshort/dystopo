@@ -957,7 +957,7 @@ class RoutePieces(unittest.TestCase):
         self.reds(part.map_problems, good, (
             ({"first": {**good["first"], "cutShort": True}}, "first query"), ({"files": 1}, "old index file"), ({"switched": {**good["switched"], "top": None}}, "removed and added"),
             ({"switched": {**good["switched"], "error": "closed"}}, "removed and added"), ({"again": {"blocksCounted": 3, "lookMs": 200, "rebuilt": 0}}, "second start"),
-            ({"again": {"blocksCounted": 0, "lookMs": 900, "rebuilt": 0}}, "second start"), ({"typed": {"letters": [{**p, "ms": 2600}, paradise], "boxMs": 900}}, "past their time"),
+            ({"again": {"blocksCounted": 0, "lookMs": 200, "rebuilt": 1}}, "second start"), ({"typed": {"letters": [{**p, "ms": 2600}, paradise], "boxMs": 900}}, "past their time"),
             ({"typed": {"letters": [p, {**paradise, "cutShort": True}], "boxMs": 900}}, "does not give the place"), ({"typed": {"letters": [p, paradise], "boxMs": 9000}}, "letter by letter")))
 
     def test_what_search_gets_wrong_about_a_lake(self):
