@@ -4,8 +4,13 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+### 2026-12-30
+
+- T587b: A search finds the same over a converted map [from T587's verification, 2026-12-29; before the alpha]
+
 ### 2026-12-29
 
+- T587: The packs on the phone become areas (the irreversible step)
 - T583b: A refresh fetches only what changed
 - T586: Maps from another phone are areas
 - T620: Routes and search do not wait for a whole unfinished area [a bug, found in T618, 2026-12-29; before the last alpha]

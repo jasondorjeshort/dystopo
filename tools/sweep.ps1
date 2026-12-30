@@ -517,6 +517,10 @@ $ceilings['features-routes'] = 2700
 $featuresCeilingByMachine = @{ 'dorje-pc' = @{ 'features' = 2700; 'features-routes' = 3200; 'features-sky' = 5200 } }
 if ($machineLabel -and $featuresCeilingByMachine.ContainsKey($machineLabel)) { foreach ($k in $featuresCeilingByMachine[$machineLabel].Keys) { $ceilings[$k] = $featuresCeilingByMachine[$machineLabel][$k] } }
 # end T488
+# T587b: upgrade had 900 s, which the record lifts to 1800 at most; with the map files' steps and the searches in four states
+# it counted 2308 and 2613 s on dorje-pc (its three reboots not counted): 4000 s, T528's 1.5 times the slowest counted run.
+$ceilings['upgrade'] = 4000
+# end T587b
 # T289: the route sheet's 24 routes took 104 s on the implementer's PC with the graph files built (3 to 6 s a route, mostly
 # the JVM's start and the picture); a graph file built anew adds about a minute a pack, so 600 s.
 $ceilings['route-sheet'] = 600

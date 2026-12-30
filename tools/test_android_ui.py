@@ -2287,7 +2287,7 @@ _real = {k: getattr(ui, k) for k in ("device", "Run", "default_apk", "release_wi
 _real_names, _apk = ui.debug.NamesOff, os.path.abspath(ui.__file__)
 _args = type("A", (), {"prev_apk": _apk, "apk": "new.apk", "server": "http://10.0.2.2:1", "no_skips": False})
 try:
-    ui.device, ui.Run, ui.debug.NamesOff = lambda a, b: _Phone(), lambda dev: _RunOf(), lambda exe, serial: _Names()
+    ui.device, ui.Run, ui.debug.NamesOff = lambda a, b: _Phone(), lambda dev, **k: _RunOf(), lambda exe, serial: _Names()
     _RunOf = type("_RunOf", (_real["Run"],), {})
     ui.release_with_pack = lambda *a, **k: _did.append("previous")
     ui.version_of, ui.map_settled, ui.open_map, ui.alive_and_clean = lambda d: (1, "x"), lambda *a: {"ok": False, "error": "x"}, lambda *a, **k: None, lambda d: {"ok": True}
@@ -2296,7 +2296,7 @@ try:
         for _public, _want in ((True, []), (False, ["off", "previous", "uninstall", "back"])):
             _did.clear()
             _rep = ui.part_upgrade(_args)
-            assert _did == _want and _rep["steps"][0]["ok"] is False, (_public, _did)
+            assert _did == ["get", "put", *_want, "delete"] and _rep["steps"][0]["ok"] is False, (_public, _did)  # T587b: the heads-up notices, off and put back
             assert ("the older app was not started" in _rep["steps"][0]["error"]) == _public, _rep["steps"][0]
         ui.upgraded_area, _public = _real["upgraded_area"], True
         ui.install = lambda d, apk, **k: _did.append("previous")
@@ -2367,6 +2367,45 @@ for _i, _v, _says in ((1, [_cut], "no area"), (2, {}, "3 of 3 tiles gone"), (2, 
                       (1, [_note("m-outdoors.pmtiles", second={"start": "s1"}), _cut], "of one start"), (1, [_note("m-outdoors.pmtiles", attribution="another"), _cut], "attribution"),
                       (1, [{**_note("m-outdoors.pmtiles"), "box": [-122, 46, -121.5, 47]}, _cut], "bounds")):
     _got = ui.moved_packs_problems(*[_v if _k == _i else _w for _k, _w in enumerate(_good)])
+    assert len(_got) == 1 and _says in _got[0], (_says, _got)
+_more = ui.moved_packs_problems(_good[0], _good[1], {("a1", "osm"): {**_made, 5: "x"}}, *_good[3:])
+assert len(_more) == 1 and "1 tiles that the file did not have" in _more[0], _more
+# T587b: the files' own ground, the search box's rows, and what may differ after the update.
+assert all(ui.tile_of_id(_ap.standin.tile_id(*_k)) == _k for _k in ((0, 0, 0), (1, 1, 0), (8, 41, 90), (11, 331, 722), (14, 2650, 5777)))
+with tempfile.TemporaryDirectory() as _d:
+    _src, _own = os.path.join(_d, "s.pmtiles"), os.path.join(_d, "o.pmtiles")
+    _ap.write_map(_src, {**_tiles, (10, 165, 361): _gzip.compress(b"d"), (11, 330, 722): _gzip.compress(b"e"), (12, 660, 1445): _gzip.compress(b"f")}, {"name": "s"}, "mvt", [-121.95, 46.68, -121.45, 46.98])
+    ui.file_of_ground(_src, _own, lambda x, y: x == 330, _ap)
+    assert {ui.tile_of_id(t) for t in ui.map_file_tiles(_own)} == {(8, 41, 90), (10, 165, 361), (11, 330, 722), (12, 660, 1445)} and ui.map_file_head(_own)[1] == {"name": "s"}
+    _box = [v / 1e7 for v in _struct.unpack("<4i", bytes.fromhex(ui.map_file_head(_own)[0])[102:118])]
+    assert _box[0] == -121.95 and abs(_box[2] - (331 / 2048 * 360 - 180)) < 1e-6 and _box[1] == 46.68, _box
+_rows = ui.search_rows(["Search places", "Dege Peak", "Peak  \u00b7  7008 ft  \u00b7  11 mi  \u00b7  older", "Lost Lake", "Lake  \u00b7  0.4 mi", "\u00a9 a \u00b7 b"])
+assert _rows == [["Dege Peak", "Peak, 7008 ft, 11 mi", "older"], ["Lost Lake", "Lake, 0.4 mi", None]], _rows
+_was = {"Dege Peak from 1": _rows[:1], "Lake from 1": _rows, "Qzzyx from 1": []}
+_off = {**_was, "Lake from 1": [_rows[0], [*_rows[1][:2], "off"]]}
+assert ui.search_problems(_was, _was) == ui.search_problems(_was, _off) == ui.search_unfound(_was) == []
+for _now, _says in (({**_was, "Lake from 1": _rows[::-1]}, "finds"), ({**_was, "Lake from 1": []}, "finds"), ({"Lake from 1": _rows, "Qzzyx from 1": []}, "finds None"),
+                    ({**_was, "Dege Peak from 1": [[*_rows[0][:2], "paths"]]}, "other maps"), ({**_was, "Dege Peak from 1": [["Dege Peak", "Peak, 7008 ft, 12 mi", "older"]]}, "finds")):
+    _got = ui.search_problems(_was, _now)
+    assert len(_got) == 1 and _says in _got[0], (_says, _got)
+assert len(ui.search_unfound({"Dege Peak from 1": [[*_rows[0][:2], "paths"]], "Lake from 1": [], "Qzzyx from 1": _rows})) == 3
+_packs = [n for n, _ in ui.upgraded_packs(types.SimpleNamespace(out="."), types.SimpleNamespace(dem="d"), "n", None)]
+assert ui.kill_moment(False, False, 40, []) == "unpacking"
+assert ui.kill_moment(False, True, 90, ["rainier, dem: 664 of 664 tiles"]) == "after the unpacking"
+assert ui.kill_moment(False, False, 0, []) == "before any work was done"
+assert ui.kill_moment(False, False, 0, ["a, osm: its copy went"]) == "a second account or a delete"
+assert ui.kill_moment(True, True, 0, ["waits at the step delete, as files-pause says"]) == "held at the delete"
+assert ui.kills_problems([{"afterS": 1, "in": "held at the delete"}, {"afterS": 2, "in": "unpacking"}]) == []
+assert "no kill fell" in ui.kills_problems([{"afterS": 1, "in": "after the unpacking"}, {"afterS": 2, "in": "held at the delete"}])[0] and ui.kills_problems([])
+assert set(ui.PACK_REBOOTS) < set(_packs) and _packs.index("packs-rebuilt") == _packs.index("packs-gone") + 1, _packs
+_acc = {"a": (5, None), "b": (6, 7), "c": (None, None)}
+assert ui.held_problems(["a", "b"], _acc, {"a": 1, "b": 1}, {"a": 1, "b": 1}) == []
+assert ui.held_problems(["a", "c", "d"], _acc, {"a": 1, "c": 1, "d": 1}, {"c": 1, "d": 1}) == ["c: not unpacked before the look", "d: not unpacked before the look", "a: its file was not there after the look"]
+_idx, _new, _built = {"files/search/shards/8-1-1-search.idx": (9, 100, "h")}, {"files/search/shards/8-1-1-search.idx": (9, 160, "h")}, ["built the search shard 8-1-1"]
+assert ui.anew_problems({"cut": 1}, "cut", _idx, {}, 150, _new, _built) == []
+for _a, _says in ((({"cut": 1, "a": 1}, "cut", _idx, {}, 150, _new, _built), "still"), (({}, "cut", _idx, _idx, 150, _new, _built), "taken away"), (({}, "cut", {}, {}, 150, {}, _built), "taken away"),
+                  (({}, "cut", _idx, {}, 150, _idx, _built), "not built after"), (({}, "cut", _idx, {}, 150, {}, _built), "not built after"), (({}, "cut", _idx, {}, 150, _new, []), "did not log")):
+    _got = ui.anew_problems(*_a)
     assert len(_got) == 1 and _says in _got[0], (_says, _got)
 assert ui.packs_unlooked(_good[1], _good[4], True, []) == []
 assert [_s[:20] for _s in ui.packs_unlooked([_note("m-outdoors.pmtiles", metadata=None), _note("cut-outdoors.pmtiles", metadata=None)], _good[4], False, None)] == [
