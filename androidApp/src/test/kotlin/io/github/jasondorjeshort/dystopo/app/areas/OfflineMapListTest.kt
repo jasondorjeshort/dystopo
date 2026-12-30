@@ -127,6 +127,7 @@ class OfflineMapListTest {
             "Paused at 40%" to { job?.state == "paused" },
             "Update queued" to { job?.state == "queued" && job.update }, // T406
             "Waiting" to { job?.state == "queued" },
+            "Download stopped" to { job?.state == "failed" },
             "Not on this phone" to { pack == null },
             "Incomplete" to { pack != null && !pack.usable && !(pack.hasVector && !pack.hasDem) },
             "Update available" to { i.catalog[p] == CatalogStatus.UPDATE },
