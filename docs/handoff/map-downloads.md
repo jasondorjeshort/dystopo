@@ -17,7 +17,7 @@ Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task
 ## Next
 
 1. T587: its implementer's report, an independent verifier with the whole `upgrade` part, the merge, log, cleanup. `JAVA_HOME` on this PC is `C:\Program Files\Java\jdk-21`.
-2. T583b is cleaned up by a chore.
+2. T589: the owner's answer to the two questions below goes to its implementer.
 3. T589 is being built on `task/T589`, cut from the unmerged `task/T587` (code and CI only; it merges after T587); T590, T591 in series, T578e if there is room (T583b and T578e may be dropped if late). One emulator run at a time.
 4. The closing sweep, whole, and v0.1.62-alpha. It adds: the update from v0.1.60, a graph rebuild on a device, a two-phone run, nav-landscape, summit-log, the checks in the board's Later that were made weaker, and `edit-shape` (T619's last fixes ran on the implementer's emulator only). `pieces-plan` was red in both whole `areas` runs (an idea of 2026-12-28); `startup` can be red by `tiles` alone.
 5. At the close: the update from the base (Hatchery `main` 8ff857e held both carry-backs) and T595's follow-ups carried back. T608 (another session's) stays off `main` until v0.1.62-alpha.
@@ -25,7 +25,8 @@ Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task
 
 ## For the owner
 
-- Nothing blocks. Chosen on 2026-12-29, for wave 63: a changed shape fetches only the new ground (`docs/ideas/2026-12-29-an-edit-of-the-shape-renews-map-tiles-old-by-age.md`), and an area shows its map data's date (`docs/ideas/2026-12-29-an-area-can-show-how-old-its-map-data-is.md`).
+- **Asked on 2026-12-29, for T589; both flows stay until they answer:** (1) "Download from a link" (paste the address of a map file): goes with the old downloader (recommended; the browser and Import do the same), or stays, rebuilt as a small fetch. (2) The ready-made maps of the user's own server ("From server", "Choose from server"): go, areas come from that server through the editor (recommended), or stay, and most of T589 waits.
+- Chosen on 2026-12-29, for wave 63: a changed shape fetches only the new ground (`docs/ideas/2026-12-29-an-edit-of-the-shape-renews-map-tiles-old-by-age.md`), and an area shows its map data's date (`docs/ideas/2026-12-29-an-area-can-show-how-old-its-map-data-is.md`).
 - To send when they like: the letter to the map host (`docs/operator/2026-12-22-send-the-letter-to-the-map-host.md`, about 3 minutes); no bulk read of its planet file until it answers.
 - Issue #39 stays open until a long route build has run on their phone. `stash@{0}` is theirs to drop. The branches `task/T412` and `task/T402` stay unmerged on purpose.
 - To show at the alpha: T574's default detail (about 100 MB against 9 MB around Rainier) and frames, the new strings, and what the loop changes (a tap waits its turn; a cancel stays until a tap; map tiles once viewed below z8 over an area are no longer kept for good); T619: closer sizes, and a download that ends at the budget; T622: the button is gone.
