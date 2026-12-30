@@ -42,7 +42,9 @@ internal class StoredArchive(private val store: BlockStore, private val layer: B
 
     override fun has(z: Int, x: Int, y: Int): Boolean {
         val h = held(z, x, y) ?: return false
-        return if (h.isTrunkFile) store.trunkFile(h) { it.counts(z, x, y) } != null else store.tilesOf(h).has(BlockTiles.index(h.key, z, x, y))
+        if (h.isTrunkFile) return store.trunkFile(h) { it.counts(z, x, y) } != null
+        val i = BlockTiles.index(h.key, z, x, y)
+        return store.tilesOf(h).has(i) || store.wholeIn(h).has(i) // T587: a block's name tells only the depth down to which it has all
     }
 
     override fun metadata(): Map<String, Any?> {

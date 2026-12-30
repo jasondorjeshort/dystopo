@@ -227,7 +227,7 @@ class PackMigrationTest {
         val tiles = HashMap<Long, ByteArray>()
         fun at(v: Int, z: Int) = v shl deepest - 11 shr deepest - z
         fun last(v: Int, z: Int) = (v shl deepest - 11) - 1 shr deepest - z
-        for (z in 6..deepest) for (y in at(719, z)..last(721, z)) for (x in at(x0, z)..last(x0 + 2, z)) tiles[TileIds.fromZxy(z, x, y)] = r.nextBytes(100 + r.nextInt(1000))
+        for (z in 6..deepest) for (y in at(719, z)..last(721, z)) for (x in at(x0, z)..last(x0 + 2, z)) if (box == null || io.github.jasondorjeshort.dystopo.packs.PackPrecedence.tileBounds(z, x, y).let { it.minLon < box[2] && it.maxLon > box[0] && it.minLat < box[3] && it.maxLat > box[1] }) tiles[TileIds.fromZxy(z, x, y)] = r.nextBytes(100 + r.nextInt(1000))
         val w = PmtilesWriter(if (dem) TileType.PNG else TileType.MVT, if (dem) Compression.NONE else Compression.GZIP, Compression.GZIP, ::gzip, initialLeafSize = 64, maxHeadBytes = 600)
         for ((id, b) in tiles) w.addTile(id, if (dem) b else gzip(b))
         to.outputStream().use { out -> ByteSink { out.write(it) }.let { s -> if (box == null) w.finish(s, metadata) else w.finish(s, metadata, box[0], box[1], box[2], box[3]) } }
@@ -287,7 +287,8 @@ class PackMigrationTest {
 
     /**
      * What the maps hold of every block is the same before, with the first account and with the files gone: which tiles count as whole, how deep, and which are listed. A box
-     * that cuts tiles, and an elevation map with and without its edge tiles whole: a routing piece's key is made of just these.
+     * that cuts tiles, and an elevation map with and without its edge tiles whole: a routing piece's key is made of just these. The files have the tiles their box
+     * touches, as every writer of ours stores them.
      */
     @Test
     fun whatAMapHoldsOfABlockIsTheSameAsAnArea() {

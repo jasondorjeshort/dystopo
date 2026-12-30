@@ -309,6 +309,13 @@ class BlockStore internal constructor(
     /** T573a: as [tilesOf], those found damaged too; null when the file cannot be read. */
     fun listed(held: Held): BlockTiles? = known(held) ?: reading(held, asking = true) { it.block?.held }.orNull()?.also { held.write.holds = it }
 
+    /**
+     * T587: [tilesOf] and the whole tiles below the depth the name gives, of a block whose deeper zooms are there in part: an archive's edge. The file is
+     * opened for it once in the process.
+     */
+    fun wholeIn(held: Held): BlockTiles =
+        (held.write.holds ?: reading(held, asking = true) { it.block?.held }.orNull()?.also { held.write.holds = it } ?: BlockTiles()) - damagedTiles(held)
+
     /** T587: [tilesOf] and the tiles an archive's edge clipped, which its name does not tell: the file is opened. */
     fun thereIn(held: Held): BlockTiles = (reading(held, asking = true) { it.block?.there }.orNull() ?: BlockTiles()) - damagedTiles(held)
 
