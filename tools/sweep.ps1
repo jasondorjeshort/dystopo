@@ -456,6 +456,7 @@ $areasSteps = [ordered]@{
     'held-view' = @{ s = 207; from = 'T571; 117 to 149 since' }
     'clear-restart' = @{ s = 93; from = 'T568; 346 once in T593, which tries up to three times' }
     'blocks-area' = @{ s = 100; from = 'T572a' }
+    'refresh-difference' = @{ s = 300; from = 'est: T583b, one circle, four restarts and five refreshes' }
     'reconcile' = @{ s = 300; from = 'est: three circles and a restart' }
     'grant' = @{ s = 318; from = 'T573c, red runs that went to the end' }
     'unfinished' = @{ s = 263; from = 'T573a' }
