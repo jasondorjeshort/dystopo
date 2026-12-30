@@ -456,6 +456,14 @@ class ReconcilerDifferenceTest {
                 assertEquals(0, p.standing().newer, "the row promises nothing that this server has not got")
                 assertTrue(BlockLedger(File(p.at, "blocks.ledger")).isKept(p.key, "${p.fetcher.sourceList.first().key}/osm", BlockVersion("2")), "nor after a restart")
             }
+            // The next time it does not answer: that makes what it has no newer.
+            s.instead = { _, _ -> Reply(500) }
+            s.forget()
+            p.refresh()
+            p.assertAsked(emptyList(), 1, 0)
+            p.assertHolds("1", but = setOf(p.names()[3]))
+            assertEquals(0, p.standing().newer)
+            s.instead = { _, _ -> null }
             p.assertNoFailedRun()
             // Another version of the server: nobody knows yet.
             s.moves(p)

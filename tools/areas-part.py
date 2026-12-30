@@ -5694,7 +5694,7 @@ def step_import_area(ctx):
 
 # T583b
 DIFFERENCE_WEST = -118.0  # circle A's tiles lie west of this, those of the view at Lake McDonald east of it
-DIFFERENCE_VERSIONS = ("20990101_000000_pt.00000000", "20990102_000000_pt.00000000")  # the map's route-wide version, as the phone hears it, before each refresh
+DIFFERENCE_VERSIONS = ("20990101_000000_pt.00000000", "20990102_000000_pt.00000000", "20990103_000000_pt.00000000")  # the map's route-wide version, as the phone hears it, before each refresh
 DIFFERENCE_LAYER = b"\x1a\x09\x0a\x05T583b\x78\x02"  # a vector tile's layer without a feature
 
 
@@ -5710,6 +5710,13 @@ def listing_with(answer, block):
     block = block or next((b for g in answer["groups"] for b in sorted(g["hashes"]) if b.startswith("11/")), None)
     groups = [{**g, "hashes": {b: another_hash(h) if b == block else h for b, h in g["hashes"].items()}} for g in answer["groups"]]
     return {**answer, "groups": groups}, block
+
+
+def listing_past(answer):
+    """`POST /blocks`' [answer] with other tiles for every map block, all of an older date than any."""
+    if answer.get("layer") != "osm":
+        return answer
+    return {**answer, "groups": [{**g, "version": "past", "dataMs": 1, "hashes": {b: another_hash(h) for b, h in g["hashes"].items()}} for g in answer["groups"]]}
 
 
 def tiles_with(answer, tile):
@@ -5736,12 +5743,13 @@ def of_the_area(name):
 
 class OneChanged(Slow):
     """The pinned server behind a port of this PC, of whose map one tile is another once [renew] was called: in its listing of the blocks, in that of the
-    block's tiles, and in the tile. The server, its cache and its set of tiles are as they were. [older]: it has no listings. It counts what it is asked for:
+    block's tiles, and in the tile. The server, its cache and its set of tiles are as they were. [older]: it has no listings; [past]: they say
+    that all of its map is of an older date than the phone's. It counts what it is asked for:
     [tiles] and [dem] of the area's ground, [low] of the zooms under 8, whose tiles are everybody's, [pending] the listings that name a block still being worked out."""
 
     def __init__(self, ctx):
         super().__init__(ctx, 0)
-        self.version, self.older, self.block, self.tile, self.lock = None, False, None, None, threading.Lock()
+        self.version, self.older, self.past, self.block, self.tile, self.lock = None, False, False, None, None, threading.Lock()
         self.count()
         front = self
 
@@ -5769,7 +5777,11 @@ class OneChanged(Slow):
                     if path == "/version":
                         data = json.dumps({**json.loads(data), "osm": front.version}).encode()
                     elif path == "/blocks" and self.command == "POST":
-                        got, front.block = listing_with(json.loads(data), front.block)
+                        got = json.loads(data)
+                        if front.past:
+                            got = listing_past(got)
+                        else:
+                            got, front.block = listing_with(got, front.block)
                         data = json.dumps(got).encode()
                         front.pending += any(g.get("pending") for g in got["groups"])
                     elif front.block and path == f"/blocks/osm/{front.block}":
@@ -5793,7 +5805,7 @@ class OneChanged(Slow):
 
 def difference_problems(r):
     """What a refresh fetched beside what had changed, and what it lost."""
-    out, one, old = [], r["one"], r["older"]
+    out, one, past, old = [], r["one"], r["past"], r["older"]
     if one["listings"] != 1 + min(one["pending"], 3) or len(one["blocks"]) != 1:  # asked again only for what the server was still working out
         out.append(f"one tile changed: the listing was asked for {one['listings']} times ({one['pending']} answers with a block pending), the tiles of {len(one['blocks'])} blocks")
     if not one["changed"] or one["tiles"] != [one["changed"]]:
@@ -5804,6 +5816,15 @@ def difference_problems(r):
         out.append(f"the changed tile is read at {one['servedAt']}")
     if one["grown"] != len(DIFFERENCE_LAYER) or not one["marked"]:
         out.append(f"the phone has not got the changed tile's bytes: grown by {one['grown']}, what was added {'is' if one['marked'] else 'is not'} in what it gives the map")
+    for name, x in (("only older data at the server", past), ("asked again of older data", past["again"])):
+        if x["listings"] != 1 + min(x["pending"], 3) or x["blocks"]:
+            out.append(f"{name}: the listing was asked for {x['listings']} times ({x['pending']} answers with a block pending), the tiles of {len(x['blocks'])} blocks")
+        if x["tiles"] or x["low"] or x["dem"] or x["fetched"]:
+            out.append(f"{name}: {len(x['tiles'])} map tiles, {len(x['dem'])} of elevation and {len(x['low'])} under z8 were asked for, the app counts {x['fetched']} fetched")
+        if x["moved"] or x["newer"] != 0:
+            out.append(f"{name}: {x['moved']} tiles of the store are others, {x['newer']} blocks still older")
+        if x["row"]["state"] != "Saved" or "Download again" not in x["row"]["actions"] or "Update" in x["row"]["actions"]:
+            out.append(f"{name}: the row reads {x['row']['state']}, with {x['row']['actions']}")
     if old["listings"] != 1 or old["blocks"]:
         out.append(f"an older server: its listing was asked for {old['listings']} times, the tiles of {len(old['blocks'])} blocks")
     if not old["wants"] or old["asked"] != old["wants"]:
@@ -5826,17 +5847,35 @@ def stored_size(names, tile, version=""):
 
 
 def step_refresh_difference(ctx):
-    """An Update asks the server what changed (T583b): with one tile of the map changed it fetches that tile alone, and has its bytes; from a server without the listing, all of the map."""
+    """An Update asks the server what changed (T583b): with one tile of the map changed it fetches that tile alone, and has its bytes; where the server has only older data, nothing, and the row says "Saved"; from a server without the listing, all of the map."""
     bare = lambda names: {re.sub(r"@[^/]*", "", k) for k in names}
     r = {}
+
+    def seen(front, job, had, area):
+        """What the server was asked for since the last count, and what the phone has now."""
+        has = ctx.blocks()
+        with front.lock:
+            x = {"listings": front.listings, "pending": front.pending, "blocks": list(front.blocks), "tiles": sorted(front.tiles), "dem": sorted(front.dem), "low": sorted(front.low), "changed": front.tile}
+        x.update({"fetched": job.get("fetched"), "ms": job.get("elapsedMs"), "asked": len(set(x["tiles"])), "wants": sum(map(of_the_area, bare(had))), "lost": len(bare(had) - bare(has)),
+                  "newer": (ctx.stands(area) or {}).get("newer"), "moved": len(set(had.items()) ^ set(has.items()))})
+        return x, has
+
+    def row(area):
+        row_built(ctx, area)
+        ctx.stands(area)
+        try:
+            return ctx.until("the row's word", lambda: (lambda x: x["state"] == "Saved" and x)(row_of(ctx, area)), 60)
+        except RuntimeError:
+            return row_of(ctx, area)
+
     with OneChanged(ctx) as front:
         area = ctx.only("A")["A"]
-        for what, version in zip(("one", "older"), DIFFERENCE_VERSIONS):
+        for what, version in zip(("one", "past", "older"), DIFFERENCE_VERSIONS):
             ctx.look(14, "D")  # what the map on the screen asks for is not the area's
             time.sleep(2)  # before the new view asks for its tiles, still() is true of the old one
             ctx.still()
             had = ctx.blocks()
-            front.older = what == "older"
+            front.older, front.past = what == "older", what == "past"
             front.renew(version)
             ctx.dev.restart()
             ctx.ready()
@@ -5847,12 +5886,19 @@ def step_refresh_difference(ctx):
                 front.low = []  # the map's own since the restart
             ctx.ask(f"/areas/{area}/retry", "POST", 120)
             job = ctx.whole(area, f"circle A renewed ({what})")
-            with front.lock:
-                x = {"listings": front.listings, "pending": front.pending, "blocks": list(front.blocks), "tiles": sorted(front.tiles), "dem": sorted(front.dem), "low": sorted(front.low), "changed": front.tile}
-            has = ctx.blocks()
-            x.update({"fetched": job.get("fetched"), "ms": job.get("elapsedMs"), "asked": len(set(x["tiles"])), "wants": sum(map(of_the_area, bare(had))),
-                      "lost": len(bare(had) - bare(has)), "newer": (ctx.stands(area) or {}).get("newer")})
-            if x["changed"]:
+            x, has = seen(front, job, had, area)
+            if what == "past":
+                x["row"] = row(area)
+                ctx.ask("/packs/ui?show=true", "POST")
+                time.sleep(3)
+                x["frame"] = ctx.window("difference-older-data")
+                with front.lock:
+                    front.count()
+                ctx.ask(f"/areas/rows/action?id=area:{area}&action={urllib.parse.quote('Download again')}", "POST", 120)
+                x["again"] = seen(front, ctx.whole(area, "circle A asked for again"), had, area)[0]
+                x["again"]["row"] = row(area)
+                ctx.ask("/packs/ui?show=false", "POST")
+            elif x["changed"]:
                 x["servedAt"] = (ctx.ask(f"/areas/cells?id={area}&tile=osm/{x['changed']}", timeout=120).get("servedAt") or {}).get("version")
                 x["grown"] = (stored_size(has, x["changed"], version) or 0) - (stored_size(had, x["changed"]) or 0)
                 with urllib.request.urlopen(f"http://127.0.0.1:{ctx.dev.port}/osm/{x['changed']}.pbf?t={ctx.dev.token}", timeout=60) as a:

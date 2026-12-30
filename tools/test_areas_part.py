@@ -1849,17 +1849,26 @@ class RefreshDifference(unittest.TestCase):  # T583b
            "pending": 0, "dem": [], "low": [], "fetched": 1, "grown": 11, "marked": True}
     OLDER = {**ONE, "blocks": [], "tiles": ["8/41/90"] * 340, "asked": 340, "low": ["osm/7/20/45"] * 2, "fetched": 341}
 
+    NONE = {**ONE, "blocks": [], "tiles": [], "fetched": 0, "moved": 0, "row": {"state": "Saved", "actions": ["Download again", "Remove"]}}
+    PAST = {**NONE, "again": NONE}
+
     def test_what_is_wrong(self):
-        self.assertEqual(part.difference_problems({"one": self.ONE, "older": self.OLDER}), [])
+        self.assertEqual(part.difference_problems({"one": self.ONE, "past": self.PAST, "older": self.OLDER}), [])
+        for more, says in (({"tiles": ["8/41/90"]}, "1 map tiles"), ({"fetched": 3}, "counts 3"), ({"moved": 2}, "2 tiles of the store"), ({"newer": 4}, "4 blocks still older"), ({"blocks": ["a"]}, "of 1 blocks"),
+                           ({"row": {"state": "Update available", "actions": ["Update"]}}, "reads Update available")):
+            for past in ({**self.PAST, **more}, {**self.PAST, "again": {**self.NONE, **more}}):
+                bad = part.difference_problems({"one": self.ONE, "past": past, "older": self.OLDER})
+                self.assertEqual(len(bad), 1, bad)
+                self.assertIn(says, bad[0])
         for of, more, says in (("one", {"tiles": []}, "0 were asked for"), ("one", {"tiles": ["14/2648/5768", "14/2648/5769"]}, "2 were asked for"), ("one", {"listings": 2}, "2 times"), ("one", {"listings": 1, "pending": 1}, "1 answers with"), ("one", {"fetched": 2}, "counts 2 fetched"),
                                ("one", {"grown": 0}, "grown by 0"), ("one", {"marked": False}, "is not in what"), ("one", {"low": ["osm/7/20/45"]}, "1 tiles under z8"), ("one", {"dem": ["13/1/1"]}, "1 elevation"),
                                ("older", {"dem": ["13/1/1"]}, "1 elevation"), ("older", {"fetched": 340}, "340 and 1 under z8"), ("one", {"blocks": ["a", "b"]}, "of 2 blocks"), ("one", {"blocks": []}, "of 0 blocks"),
                                ("one", {"servedAt": "20261220"}, "is read at"), ("one", {"lost": 1}, "1 tiles lost"), ("older", {"newer": 2}, "2 blocks still older"),
                                ("older", {"asked": 339, "fetched": 340}, "339 map tiles"), ("older", {"listings": 0}, "0 times")):
-            bad = part.difference_problems({"one": self.ONE, "older": self.OLDER, of: {**(self.ONE if of == "one" else self.OLDER), **more}})
+            bad = part.difference_problems({"one": self.ONE, "past": self.PAST, "older": self.OLDER, of: {**(self.ONE if of == "one" else self.OLDER), **more}})
             self.assertEqual(len(bad), 1, bad)
             self.assertIn(says, bad[0])
-        self.assertEqual(part.difference_problems({"one": {**self.ONE, "listings": 3, "pending": 2}, "older": self.OLDER}), [], "what the server was working out is asked for again")
+        self.assertEqual(part.difference_problems({"one": {**self.ONE, "listings": 3, "pending": 2}, "past": self.PAST, "older": self.OLDER}), [], "what the server was working out is asked for again")
 
     def test_the_bytes_of_a_tile_in_the_store(self):
         names = {"no_backup/tiles/k/osm@a/14/2648/5768.pbf": (100, 0), "no_backup/tiles/k/osm@b/14/2648/5768.pbf": (111, 0), "no_backup/tiles/k/dem@b/14/2648/5768.png": (9, 0)}
@@ -1873,6 +1882,9 @@ class RefreshDifference(unittest.TestCase):  # T583b
         self.assertRegex(got["groups"][1]["hashes"][block], "^01[0-9a-f]{30}$")
         self.assertEqual(part.listing_with({"layer": "dem", "groups": groups}, None), ({"layer": "dem", "groups": groups}, None))
         self.assertEqual(part.listing_with({"layer": "osm", "groups": groups}, "11/332/721")[1], "11/332/721")
+        got = part.listing_past({"layer": "osm", "groups": groups})["groups"]
+        self.assertEqual({(g["version"], g["dataMs"]) for g in got}, {("past", 1)})
+        self.assertNotIn(self.HASH, [h for g in got for h in g["hashes"].values()])
         got, tile = part.tiles_with({"hash": None, "tiles": {"11/331/721": self.HASH, "14/2648/5768": self.HASH}}, None)
         self.assertEqual((tile, got["hash"], got["tiles"]["11/331/721"]), ("14/2648/5768", None, self.HASH))
         self.assertNotEqual(got["tiles"][tile], self.HASH)

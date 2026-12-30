@@ -1094,7 +1094,8 @@ internal class Reconciler(
         private fun compare(n: BlockNeed, offer: SourceOffer): Compared? {
             val key = n.key
             there -= key
-            val h = heard[key] ?: return Compared(null)
+            // No good answer: whole, as from an older server; but not one of which the source said at this very version that it has only older data.
+            val h = heard[key] ?: return if (isKept(key, offer)) null else Compared(null)
             val own = ownOf(n, offer) ?: return Compared(h.known()) // nothing to compare: all of the server's is fetched
             val stored = BlockGroup.of(own.meta)
             val whole = Compared(h.known(old = stored))
