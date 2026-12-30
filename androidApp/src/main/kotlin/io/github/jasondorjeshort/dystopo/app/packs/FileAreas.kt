@@ -434,12 +434,14 @@ class FileAreas(
         if (x.isShort) return stay(id, l, Stays.DAMAGED) // T587: what is not all there is left as it is
         at(Step.UNPACK, copy)
         val before = a.archives.takeWhile { it.layer != l }.sumOf { it.bytes }
+        val since = System.nanoTime()
         val account = try {
             unpacker.unpack(copy, id, rank = x.maxZoom, dataset = x.dataset) { done, of ->
                 onStep(id)
                 progress = id to ((before + (if (of == 0) 0.0 else x.bytes.toDouble() * done / of)) * 100 / a.bytes).toInt().coerceIn(0, 99)
             }.account
         } catch (e: NotEnoughSpaceException) {
+            host.told("${a.name}, ${l.route}: no room to unpack it: ${e.message}")
             return set(id, l) { it.copy(stays = Stays.SPACE, need = e.needBytes) }
         } catch (e: UnpackRefusedException) {
             host.told("${a.name}: ${e.message}")
@@ -458,7 +460,7 @@ class FileAreas(
             account.worthRetrying -> set(id, l) { it.copy(stays = Stays.FAILED, tries = it.tries + 1) }
             else -> set(id, l) { it.copy(stays = Stays.DAMAGED, unread = unread(account), tries = 0) }
         }
-        host.told("${a.name}, ${l.route}: ${account.stored} of ${account.addressed} tiles, ${account.missing}")
+        host.told("${a.name}, ${l.route}: ${account.stored} of ${account.addressed} tiles, ${account.missing}, unpacked in ${millis(since)} ms")
     }
 
     private fun unread(a: UnpackAccount) = a.missing.values.sum()
@@ -474,6 +476,7 @@ class FileAreas(
         if (!listed()) return true
         val was = stamp(copy)
         at(Step.SECOND, copy)
+        val since = System.nanoTime()
         // The bytes themselves, whatever the date says: this is the file about to be deleted.
         if (hash(id, copy) != x.dataset) { stay(id, l, Stays.CHANGED); return true }
         val account = unpacker.account(copy, id, x.dataset) { _, _ -> onStep(id) }
@@ -485,6 +488,7 @@ class FileAreas(
         }
         set(id, l) { it.copy(second = Account(x.dataset, start, now()), stays = null, pieces = pieces(id, it)) }
         if (!secured(id, x)) { host.told("$id, ${l.route}: a folder could not be synced, or the note not written; its copy stays"); return true }
+        host.told("$id, ${l.route}: the second account has ${account.stored} of ${account.addressed} tiles, its folders are synced, ${millis(since)} ms")
         if (stamp(copy) != was || !listed() || id in leaving) return true
         if (sharers(id, x).any { (other, y) -> !y.gone && (y.second?.start != start || !secured(other, y)) }) { host.told("$id, ${l.route}: another area needs the file still"); return true }
         at(Step.DELETE, copy)
@@ -508,6 +512,7 @@ class FileAreas(
 
     private fun hash(id: String, f: File) = unpacker.dataset(f) { _, _ -> onStep(id) }
     private fun stamp(f: File) = f.length() to f.lastModified()
+    private fun millis(since: Long) = (System.nanoTime() - since) / 1_000_000
     private fun stay(id: String, l: BlockLayer, why: Stays) = set(id, l) { it.copy(stays = why) }
 
     private fun pieces(id: String, x: Archive): Long = unpacker.pieces(x.layer, x.dataset, id)

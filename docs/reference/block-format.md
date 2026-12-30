@@ -197,6 +197,10 @@ and 8). The archive is only read, and nothing is deleted.
   ends in the same files.
 - The trunk file is written first, always, since it has the archive's header and metadata; then the blocks, along the curve of
   the PMTiles ids.
+- The phone keeps 64 MB free, as with a download: what is to come and those 64 MB are asked for before the first byte, and the
+  space is looked at again while the trunk file is written and before each block (T587). It is what the app may use
+  (`File.usableSpace`), not what `df` tells root. Where it runs short, what is whole stays and a later start goes on. A phone
+  without any space cannot even start the app: WorkManager's database fails to open and ends it.
 - A tile is clipped when the header's box does not contain it, one wholly outside the box too. A map whose provenance names
   `openfreemap` keeps whole tiles, so there only those outside the box are.
 - A tile the archive cannot give (cut off, not to be decompressed, over 16 MiB) is not written. Its block is complete only to above it.

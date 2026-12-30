@@ -2242,7 +2242,11 @@ for _rows in ([t for t in _after if t != "26 MB"], _after):
     _got = ui.moved_area_problems(930, _kept, _same, _rows, _sizes)
     assert len(_got) == 1 and "lost lines: ['56 MB']" in _got[0], _got
 assert ui.area_bytes({"h/dem@v/13/1/2.png": 5, "h/osm@v/7/1/2.pbf": 100, "h/osm@v/14/1/2.pbf": 7, "h/contours@v/9/1/2.pbf": 100},
-                     {"dem/k/13-1-2_15_15_1.dyb1": 11, "osm/k/7-1-2_7_0_1.dyb1": 100, "osm/k/11-1-2_14_0_1.dyb1": 13, "staging/dem/x/y.dyb1": 100}) == 36
+                     {"dem/k/13-1-2_15_15_1.dyb1": 11, "osm/k/7-1-2_7_0_1.dyb1": 100, "osm/k/11-1-2_14_0_1.dyb1": 13, "staging/dem/x/y.dyb1": 100},
+                     {("dem", 13): [(2, 0, 1)], ("osm", 14): [(2, 1, 1)]}) == 36
+# T587: of the loose tiles only the area's own count, by its manifest: a tile beside it, of another zoom or of another route is the map's.
+assert ui.area_bytes({"h/dem@v/8/40/90.png": 5, "h/dem@v/8/42/90.png": 100, "h/dem@v/8/41/91.png": 100, "h/dem@v/9/41/90.png": 100, "h/osm@v/8/41/90.pbf": 100}, {},
+                     {("dem", 8): [(90, 40, 41)]}) == 5
 _run = ui.Run()
 with contextlib.redirect_stderr(io.StringIO()) as _err:
     assert _run.step("survived", lambda: {"ok": True}) and _run.step("area-previous", lambda: {"ok": None, "skipped": "no --server"})
@@ -2395,6 +2399,22 @@ for _k in ({"url": _at + "/osm/12/1/2.mvt"}, {"url": _at + "/build", "data": b"x
 assert _front.take() == [("GET", "/packs"), ("GET", "/osm/12/1/2.mvt"), ("POST", "/build")] and _front.take() == []
 _front.server.shutdown()
 _front.server.server_close()
+# The switch "Use on this phone" may go from the rows of maps that are areas now, and from no other row.
+_list = ["Offline maps", "rainier", "\u25b8", "Full detail \u00b7", "104 MB", "Saved", *sorted(ui.SWITCH_WORDS, reverse=True), "hood", "Saved", "\u25b8", "Full detail \u00b7", "9 MB"]
+_lay = lambda copy, name="rainier": {"name": name, "archives": [{"copy": copy}]}
+assert ui.area_names([_lay("/x/packs/rainier-dem.pmtiles", "Rainier")]) == {"rainier", "Rainier"} and ui.area_names([_lay("rainier-dem.pmtiles")]) == set()
+assert ui.switches_gone(_list, {"rainier"}) == ui.SWITCH_WORDS and ui.switches_gone(_list, {"hood"}) == ui.switches_gone(_list, set()) == set()
+assert ui.switches_gone(_list + sorted(ui.SWITCH_WORDS), {"rainier"}) == set() and ui.switches_gone(_list + sorted(ui.SWITCH_WORDS), {"rainier", "hood"}) == ui.SWITCH_WORDS
+# A red step that others need leaves them named as not run; another red one hides nothing.
+for _needed, _stops, _want in (({"a"}, {}, [None, True, True]), (set(), {}, [None, None, None]), (set(), {"stops": True}, [None, True, True])):
+    _run = ui.Run()
+    with contextlib.redirect_stderr(io.StringIO()):
+        _run.group([("a", lambda: {"ok": False, "error": "x", **_stops}), ("b", dict), ("c", dict)], _needed)
+    assert [_s.get("notRun") for _s in _run.steps] == _want and [_s["step"] for _s in _run.steps] == ["a", "b", "c"] and not _run.report()["ok"], _run.steps
+_acct = {"start": "s", "at": 7}
+_row = lambda stored: ui.packs_table({"m-outdoors.pmtiles": _made}, {"m-outdoors.pmtiles": "f0"}, [_note("m-outdoors.pmtiles", bytes=9, dataset="f0", first=_acct, second=_acct, pieces=1, lost=0)],
+                                     {("a1", "osm"): stored}, {})["m-outdoors.pmtiles"]
+assert (_row(_made)["tiles"], _row(_made)["same"], _row(_made)["fileThere"], _row(_made)["secondAt"]) == (3, 3, False, 7) and _row({**_made, _one: "x"})["same"] == 2
 print("test_android_ui (T587): ok")
 # end T587
 # end T573b
