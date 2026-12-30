@@ -121,7 +121,7 @@ internal class OnlineSource(
         fetcher.askBlocks(own.key, body = BlockListing.ask(layer, depth, keys), pause = pause)?.let { BlockListing.read(layer, depth, keys, it) }
 
     override fun listing(key: BlockKey, depth: Int, pause: (Long) -> Boolean): TileListing? =
-        fetcher.askBlocks(own.key, "/${key.layer.route}/${BlockListing.name(key)}?depth=$depth", pause = pause)?.let { TileListing.read(key, depth, it) }
+        fetcher.askBlocks(own.key, "/${key.layer.route}/${BlockListing.name(key)}?depth=${BlockListing.depth(key, depth)}", pause = pause)?.let { TileListing.read(key, depth, it) }
 
     override fun <T> during(gather: () -> T): T {
         var out: Result<T>? = null

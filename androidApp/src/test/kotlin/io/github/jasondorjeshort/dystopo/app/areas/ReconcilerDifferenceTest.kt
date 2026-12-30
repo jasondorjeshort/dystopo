@@ -164,7 +164,9 @@ class ReconcilerDifferenceTest {
                         listings += body
                         named = (MiniJson.parseObject(body)["blocks"] as List<*>).map { it as String }
                     } else blocks += target
-                    instead(listings.size + blocks.size, method) ?: Reply(200, MiniJson.encode(if (method == "POST") listing(MiniJson.parseObject(body)) else block(target)).toByteArray())
+                    val depth = (if (method == "POST") MiniJson.parseObject(body)["depth"] as Number else target.substringAfter("depth=").toInt()).toInt()
+                    val layer = BlockLayer.entries.first { it.route == if (method == "POST") MiniJson.parseObject(body)["layer"] else path.split('/')[1] }
+                    if (depth !in layer.root..layer.deepest) Reply(400) else instead(listings.size + blocks.size, method) ?: Reply(200, MiniJson.encode(if (method == "POST") listing(MiniJson.parseObject(body)) else block(target)).toByteArray())
                 }
                 else -> {
                     val name = path.substringBefore('.')
@@ -374,6 +376,24 @@ class ReconcilerDifferenceTest {
         s.forget()
         p.refresh()
         p.assertAsked(emptyList(), 0, 0)
+    }
+
+    /** The shallower tiles are blocks of one, and are asked for first: an answer to them that is no good one would make the pass fetch all. */
+    @Test
+    fun aShallowerTileThatChangedIsFetchedBesideTheOne() {
+        for (known in listOf(true, false)) {
+            val s = server()
+            val p = Phone(s)
+            val above = p.wanted.walk().map { it.first }.filter { it.isTrunk }.flatMap(p::names).toList()
+            assertEquals(3, above.size)
+            s.moves(p, 40)
+            if (known) s.changed[above[2]] = "at 2" else s.unknown += above[2]
+            s.group = "g2"
+            s.dataMs = 2_000L
+            p.refresh()
+            p.assertAsked(listOf(above[2], p.names()[40]), 1, 2)
+            p.assertHolds("2")
+        }
     }
 
     @Test

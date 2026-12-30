@@ -51,6 +51,9 @@ internal class BlockListing(val blocks: Map<BlockKey, Of>, val retryAfterMs: Lon
 
         fun name(k: BlockKey) = "${k.z}/${k.x}/${k.y}"
 
+        /** The depth to ask for [k] with, held to [depth]: a shallower tile is a block of one whatever the depth, and its own zoom is none that a server takes. */
+        fun depth(k: BlockKey, depth: Int) = if (k.isTrunk) k.layer.deepest else depth
+
         /**
          * The answer [body] to an ask for [keys]; null where it is not that: no JSON, of another layer or depth, or with a hash of another
          * definition ([TileHash.VERSION]). A block in no place, or under a key this app does not know, is unknown.

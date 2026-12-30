@@ -1066,7 +1066,7 @@ internal class Reconciler(
             if (noListing || cause == Cause.SILENT || auto && day.reached()) return emptyMap()
             val waits = HashMap<BlockKey, Long>()
             val ask = todo.filter { n -> heard[n.key].let { it == null || it.of.pending && n.state == BlockState.STALE } && lacking(src.copyOf(n.key.layer), n.key, n.depth).isNotEmpty() }
-            for ((at, needs) in ask.groupBy { it.key.layer to if (it.key.isTrunk) it.key.layer.deepest else it.depth }) for (some in needs.chunked(BlockListing.MOST)) {
+            for ((at, needs) in ask.groupBy { it.key.layer to BlockListing.depth(it.key, it.depth) }) for (some in needs.chunked(BlockListing.MOST)) {
                 if (stopped.get() != null) return waits
                 val (layer, depth) = at
                 val copy = src.copyOf(layer) // before the ask: what it answers is of this version or a later one
