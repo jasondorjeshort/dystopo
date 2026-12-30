@@ -17,7 +17,7 @@ Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task
 3. T591, then T578e if there is room (it may be dropped if late). T591 also looks at the a11y screen `first-run`, which moves `files/packs` aside and may fail since T587.
 4. The closing sweep, whole, and v0.1.62-alpha. It adds: the update from v0.1.60, a graph rebuild on a device, a two-phone run (`tools/android-two-phones.py`, 21 GB free), nav-landscape, summit-log, the checks in the board's Later that were made weaker, and `edit-shape`. The areas steps need `out/areas-cache` (`python -I tools/areas-cache.py check`). `pieces-plan` was red in both whole `areas` runs (an idea of 2026-12-28); `startup` can be red by `tiles` alone. The release notes' lines are in the Status lines of T586, T587 and T587b.
 5. At the close: the update from the base (Hatchery `main` 8ff857e held both carry-backs) and T595's follow-ups carried back. T608 (another session's) stays off `main` until v0.1.62-alpha.
-6. Wave 63: shareable areas (a proposal first), the bugs (the ideas of 2026-12-26 to 2026-12-29, the route card's two gaps), the owner's two choices below, T604 and T623 (both in `SkyGround.kt`). Triage (the scan): predictions are due since 2026-12-01 (`docs/ideas/2026-12-11-adr-predictions-due-checklist.md`).
+6. Wave 63 is preplanned on the board (its section in `docs/TASKS.md`: T604 with T623, T624 to T634); before launch: the bugs of v0.1.62-alpha, each entry re-read, the surveys, the critic. Triage (the scan): predictions are due since 2026-12-01 (`docs/ideas/2026-12-11-adr-predictions-due-checklist.md`).
 
 ## For the owner
 
