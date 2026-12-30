@@ -118,6 +118,8 @@ oldest checked first). A tap on the public host grants at most 3,000 tiles and 5
 **10. What changed.** For tiles it already holds (never fetching or rendering to answer) a server lists one hash per wanted block, and per tile where a block differs, over decoded content in a
 stable order without the builder's ids; the phone fetches the differing tiles and rewrites the block. For
 the rest it answers "unknown, version V", and the block refreshes whole.
+*Amended 2026-12-29 (T583b):* a block unknown under another version is not fetched whole but by its tiles: those the server knows and that are equal stay, for
+an offline map's edge blocks are mostly this (10 of 12 for a park). Unknown under the version it was stored with, it is kept.
 
 **11. Routing and search.** One routing piece per map block, keyed by the content of the picked tiles (the hashes of its map
 tiles and z13 heights, not the dataset's name, so a phone and a server with equal tiles have one key) and the builder's version,

@@ -1,5 +1,7 @@
 package io.github.jasondorjeshort.dystopo.app.blocks
 
+import io.github.jasondorjeshort.dystopo.app.areas.blockHash
+import io.github.jasondorjeshort.dystopo.app.areas.hashed
 import io.github.jasondorjeshort.dystopo.app.online.BothStores
 import io.github.jasondorjeshort.dystopo.app.online.Fetch
 import io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher
@@ -136,6 +138,16 @@ internal class BlockGather(
 
     private val own = From(copyOf, fetch)
 
+    /**
+     * T583b: what the source's listing said of a block before it is gathered: of its copy [copy], under which it is then saved with [record] in its
+     * dataset record. [tiles] are those of the block held now that need not be fetched, [atMs] their date; [keeps]: it is the block's, whatever else the
+     * phone has of it. [hash] is what the listing gave for all its tiles to [depth], null where it did not; [old] the record of the block held now.
+     */
+    class Known(
+        val copy: String, val record: Map<String, Any?> = emptyMap(), val tiles: Map<Int, BlockTile> = emptyMap(), val atMs: Long = 0L,
+        val keeps: Boolean = false, val hash: ByteArray? = null, val depth: Int = 0, val old: Map<String, Any?> = emptyMap(),
+    )
+
     /** The area list as blocks, null when it cannot be read; [generation] is the list's. */
     class Wanted(val blocks: BlockSet?, val generation: Long = 0)
 
@@ -180,6 +192,21 @@ internal class BlockGather(
 
         /** When each part of it was fetched. */
         val dates = ArrayList<Long>()
+
+        /** T583b: what was known of it before, and whether a tile lay on the phone: nothing says then that the listing was made of that one. */
+        var known: Known? = null
+        var phone = false
+
+        /**
+         * For [BlockMeta.record], saved with [tiles]: a tile the source gave since, or none at all from elsewhere, shows that the listing was of this
+         * copy, and so does its hash. Else it keeps what the block before it had, whose date is no later than what this one holds.
+         */
+        fun record(tiles: Map<Int, BlockTile>): Map<String, Any?> {
+            val k = known ?: return emptyMap()
+            if (fetched > 0) return k.record
+            val listed = !phone || k.hash != null && BlockContent(key, metaOf(copy), 0L, tiles).hashed(k.depth)?.let(::blockHash).contentEquals(k.hash)
+            return if (listed && k.record.isNotEmpty()) k.record else k.old
+        }
         var fetched = 0
         var failed = 0
         var lacks = BlockTiles()
@@ -231,17 +258,19 @@ internal class BlockGather(
      *
      * T573a: [since] is for the refresh of a block from a source that names no version, where the new copy has the old one's name: only
      * what a stop kept aside since then is taken from the phone, and all else is asked of the source. 0: whatever the phone has.
+     *
+     * T583b: [known] counts only while the source still gives the copy it speaks of; else the block is fetched whole.
      */
-    fun gather(want: BlockWant, from: From = own, since: Long = 0L): End {
+    fun gather(want: BlockWant, from: From = own, since: Long = 0L, known: Known? = null): End {
         slots.acquireUninterruptibly()
         try {
-            return gathered(want, from, since)
+            return gathered(want, from, since, known)
         } finally {
             slots.release()
         }
     }
 
-    private fun gathered(want: BlockWant, from: From, since: Long): End {
+    private fun gathered(want: BlockWant, from: From, since: Long, known: Known?): End {
         val key = want.key
         var copy = from.copyOf(key.layer)
         var carried: Open? = null // what came of the next version already
@@ -265,6 +294,7 @@ internal class BlockGather(
             check(opens.putIfAbsent(copy to key, block) == null) { "$key is open already" }
             try {
                 fromPhone(block, ask)
+                if (carried == null && !anew && known?.copy == copy) take(block, known, ask)
                 val missing = ArrayList<Tile>()
                 BlockTiles.forEach(key, key.holds) { z, x, y -> Tile(key, copy, z, x, y, fresh = anew).let { if (want.tiles.has(it.index) && it.index !in block.tiles) missing += it } }
                 val asked = HashSet<Int>()
@@ -280,7 +310,7 @@ internal class BlockGather(
                                     if (f.copy != null && f.copy != of.copy) block.failed(t.index, "the source changed") else {
                                         of.tiles[t.index] = tile
                                         of.dates += now()
-                                        if (!f.cached) { of.fetched++; fetched++ }
+                                        if (!f.cached) { of.fetched++; fetched++ } else of.phone = true
                                     }
                                 }
                                 // Said of the version the source has now.
@@ -339,9 +369,19 @@ internal class BlockGather(
             val tile = held.tile(block.copy, z, x, y, block.key.layer.ext) ?: return@forEach
             if (!inFiles.has(t.index) && !takes(t, tile)) return@forEach
             block.tiles[t.index] = tile
+            block.phone = true
             val at = if (inFiles.has(t.index)) files.firstOrNull { store.tilesOf(it).has(t.index) }?.fetchedAtMs else dateOf(t)
             if (at != null) synchronized(block) { block.dates += at }
         }
+    }
+
+    /** T583b: the tiles of [known] that nothing newer of the copy is there for. */
+    private fun take(block: Open, known: Known, ask: BlockTiles) {
+        block.known = known
+        val tiles = known.tiles.filterKeys { ask.has(it) && it !in block.tiles }
+        block.tiles += tiles
+        if (known.keeps) block.dates.clear()
+        if (known.keeps || tiles.isNotEmpty()) block.dates += known.atMs
     }
 
     /** What of [ask] a stop kept aside of this refresh ([gather]): fetched at [Open.since] or later. */
@@ -353,9 +393,10 @@ internal class BlockGather(
         }
     }
 
-    private fun content(block: Open, tiles: Map<Int, BlockTile>): BlockContent {
+    /** [saved]: for its own file, with what the listing said; what is kept aside goes by its copy alone. */
+    private fun content(block: Open, tiles: Map<Int, BlockTile>, saved: Boolean = false): BlockContent {
         val key = block.key
-        val meta = metaOf(block.copy)
+        val meta = metaOf(block.copy).let { m -> (if (saved) block.record(tiles) else emptyMap()).takeIf { it.isNotEmpty() }?.let { BlockMeta.of(m.dataset, m.version, record = it) } ?: m }
         // Tiles moved from one store to another are no newer for it; without a version the oldest names the block (`HeldBlock.of`).
         val at = (if (meta.version.name == null) block.dates.minOrNull() else block.dates.maxOrNull()) ?: now()
         val c = BlockContent(key, meta, at, tiles)
@@ -415,9 +456,11 @@ internal class BlockGather(
             it.meta.dataset == meta.dataset && it.meta.origin == BlockOrigin.SOURCE && (store.tilesOf(it) - done).let { left -> if (it.meta.version == meta.version) left else left - apart }.count == 0
         }
         var after = After.NOT_ASKED
+        // T583b: a block that was compared keeps the hashes made for that, and those of what came, for the next time.
+        val whole = if (main.values.none { it.hash != null }) main else try { main.mapValues { (_, t) -> t.hashed(key.layer) } } catch (_: RuntimeException) { main }
         before(key)
         val new = try {
-            store.commit(content(block, main), older + staged.map { it.id }) { h -> checked(h, main).also { after = it } == After.GOOD }
+            store.commit(content(block, whole, saved = true), older + staged.map { it.id }) { h -> checked(h, main).also { after = it } == After.GOOD }
         } catch (e: IOException) {
             return stage(block, why = e.message)
         }

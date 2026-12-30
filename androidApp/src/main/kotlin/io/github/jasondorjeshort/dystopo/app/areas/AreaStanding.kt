@@ -65,8 +65,8 @@ class AreaStanding(
     )
 
     companion object {
-        /** Of the blocks [own] by [plan]; [size]: the bytes of a block's tiles in the store, 0 where a map has them, said to the count of the sizes too ([sizeOf]); [ground]: the tiles it reaches itself; [there]: how many of these tiles of a missing block are on the phone already; [known]: whether they show what is newer, asked last. */
-        fun of(own: BlockSet, plan: BlockPlan, there: (BlockNeed, BlockTiles) -> Int, heldBack: (BlockKey) -> Boolean, ground: (BlockNeed) -> BlockTiles, known: () -> Boolean, speaks: Boolean, size: (BlockNeed, TileSizes.Held) -> Long = { _, _ -> 0L }): AreaStanding {
+        /** Of the blocks [own] by [plan]; [size]: the bytes of a block's tiles in the store, 0 where a map has them, said to the count of the sizes too ([sizeOf]); [ground]: the tiles it reaches itself; [there]: how many of these tiles of a missing block are on the phone already; [known]: whether they show what is newer, asked last; [kept]: an older block for which the source has nothing newer after all (T583b), which counts as current. */
+        fun of(own: BlockSet, plan: BlockPlan, there: (BlockNeed, BlockTiles) -> Int, heldBack: (BlockKey) -> Boolean, ground: (BlockNeed) -> BlockTiles, known: () -> Boolean, speaks: Boolean, size: (BlockNeed, TileSizes.Held) -> Long = { _, _ -> 0L }, kept: (BlockKey) -> Boolean = { false }): AreaStanding {
             var blocks = 0
             var missing = 0
             var lacking = 0
@@ -84,7 +84,7 @@ class AreaStanding(
             var savedHere = 0L
             val newerIn = HashSet<BlockLayer>()
             for ((key, depth) in own.walk()) {
-                val need = plan.needTo(key, depth)
+                val need = plan.needTo(key, depth).let { if (it.state == BlockState.STALE && kept(key)) it.copy(state = BlockState.MET) else it }
                 val all = BlockTiles.whole(key, need.depth)
                 val n = all.count
                 val some = if (need.state == BlockState.MISSING) there(need, all) else n

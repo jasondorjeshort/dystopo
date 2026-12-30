@@ -55,6 +55,51 @@ class UrlConnectionGet(private val connectTimeoutMs: Int = 3_000, private val re
     }
 }
 
+/** T583b: asks a server what changed (`/blocks`): a POST of [ask]'s body, a GET without one. Throws an [IOException] when no answer comes. */
+fun interface BlocksAsk {
+    fun ask(url: String, body: ByteArray?): HttpReply
+}
+
+/** T583b: [BlocksAsk] over [HttpURLConnection]. The server answers within some 2.5 s whatever it has to work out. */
+class UrlConnectionBlocksAsk(private val connectTimeoutMs: Int = 3_000, private val readTimeoutMs: Int = 10_000) : BlocksAsk {
+    override fun ask(url: String, body: ByteArray?): HttpReply {
+        val conn = io.github.jasondorjeshort.dystopo.app.firstrun.CleartextPolicy.open(url) // it follows no redirect: a sign-in page is no listing
+        try {
+            conn.connectTimeout = connectTimeoutMs
+            conn.readTimeout = readTimeoutMs
+            conn.useCaches = false
+            if (body != null) {
+                conn.requestMethod = "POST"
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json")
+                conn.setFixedLengthStreamingMode(body.size)
+                conn.outputStream.use { it.write(body) }
+            }
+            val status = conn.responseCode
+            val headers = conn.getHeaderField(UrlConnectionPieceGet.RETRY_AFTER)?.let { mapOf(UrlConnectionPieceGet.RETRY_AFTER to it) }.orEmpty()
+            if (status != 200) return HttpReply(status, ByteArray(0), headers)
+            val out = java.io.ByteArrayOutputStream()
+            conn.inputStream.use { from ->
+                val some = ByteArray(16_384)
+                while (true) {
+                    val n = from.read(some)
+                    if (n < 0) break
+                    out.write(some, 0, n)
+                    if (out.size() > MOST_BYTES) throw IOException("over $MOST_BYTES bytes")
+                }
+            }
+            return HttpReply(status, out.toByteArray(), headers)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private companion object {
+        /** 4,096 blocks are a quarter of this. */
+        const val MOST_BYTES = 1 shl 20
+    }
+}
+
 /**
  * T583a: one request for a server's routing piece on its way. [reply] ends with the answer, whatever its status, or with an
  * [IOException]; [heard]: the server has begun to answer; [close] gives the request up, from any thread and without waiting for it.
@@ -453,6 +498,26 @@ class OnlineFetcher(
             return Fetch.Hit(it, cached = true, source = s.key, copy = copy, schema = held.schema(copy, path))
         }
         return getFrom(s, route, path, { b -> if (route == "osm") gunzipIfNeeded(b) else b }, store = false)
+    }
+
+    /** T583b: how a server is asked what changed. */
+    @Volatile internal var blocksAsk: BlocksAsk = UrlConnectionBlocksAsk()
+
+    /**
+     * T583b: what the server [source] (its key) says at `/blocks[path]`, to the ask [body], or to none; null for whatever is no good answer: the
+     * caller goes on as with a server that has no such thing. Nothing here counts as a failure of the source or of a tile. A 429 with a short
+     * `Retry-After` is asked once more, after [pause], which waits so many ms and says whether to go on. The public vector source and a phone nearby have no listing and are not asked.
+     */
+    internal fun askBlocks(source: String, path: String = "", body: ByteArray? = null, pause: (Long) -> Boolean): ByteArray? {
+        val s = sourceList.firstOrNull { it.key == source }?.takeIf { !it.peer && it.url != DirectSources.SERVER } ?: return null
+        for (again in listOf(true, false)) {
+            if (clock() < s.downUntil) return null
+            val reply = try { blocksAsk.ask("${s.base()}/blocks$path", body) } catch (_: Exception) { return null }
+            if (reply.status == 200) return reply.body
+            val after = reply.headers[UrlConnectionPieceGet.RETRY_AFTER]?.trim()?.toLongOrNull()?.takeIf { again && reply.status == 429 && it in 0..MOST_BLOCKS_WAIT_S } ?: return null
+            if (!pause(after * 1_000)) return null
+        }
+        return null
     }
 
     /** [store] false: the bytes are only given back. A view that shares the flight of such a request stores nothing either. */
@@ -928,6 +993,9 @@ class OnlineFetcher(
 
         /** T74: the response header with a tile route's content version (the server's `LiveTiles.VERSION_HEADER`). */
         const val VERSION_HEADER = "X-Dystopo-Version"
+
+        /** T583b: the longest `Retry-After` that is waited out when a server is asked what changed. */
+        private const val MOST_BLOCKS_WAIT_S = 10L
 
         /** T564: the response header with a map tile's schema (the server's `LiveTiles.SCHEMA_HEADER`). */
         const val SCHEMA_HEADER = "X-Dystopo-Schema"
