@@ -150,6 +150,8 @@ internal class AreaStandings(
     private val loop: ((Areas.Record) -> AreaStanding?)? = null,
     /** Another one once the loop may say something else though no block and no record changed: what it holds back. */
     private val round: () -> Any? = { null },
+    /** What a count is timed by, for its rest ([due]): a test's own beside its own [now]. */
+    private val nanos: () -> Long = System::nanoTime,
 ) {
     interface Maps {
         /** Another one after any change of the maps. */
@@ -177,12 +179,12 @@ internal class AreaStandings(
         val from = from(r) ?: return null
         val changes = store.changes
         synchronized(kept) { kept[r.id] }?.takeIf { due(it, from, changes) == CountMemo.Due.NO }?.let { return it.standing }
-        val t0 = System.nanoTime()
+        val t0 = nanos()
         var standing: AreaStanding? = null
         try {
             standing = if (loop != null) loop.invoke(r) else made(r, from.commits, from.generation, from.offers, from.mounted, from.at)
         } finally {
-            val took = (System.nanoTime() - t0) / 1_000_000
+            val took = (nanos() - t0) / 1_000_000
             synchronized(kept) {
                 if (kept.size > MOST) kept.clear()
                 kept[r.id] = Kept(from.its, from.near, changes, from.at, took, standing)

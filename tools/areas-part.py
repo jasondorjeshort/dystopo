@@ -4125,6 +4125,33 @@ class Slow:
             self.server.server_close()
 
 
+class Gave(Slow):
+    """The pinned server behind a port of this PC that keeps the names of the tiles it handed out since [begin]."""
+
+    def __init__(self, ctx):
+        super().__init__(ctx, 0)
+        self.given, self.lock = [], threading.Lock()
+        front = self
+
+        class Handler(self.server.RequestHandlerClass):
+            def answer(self, body):
+                status, data, headers = super().answer(body)
+                t = re.match(r"/((?:osm|dem)/\d+/\d+/\d+)", self.path)
+                if t and status == 200:
+                    with front.lock:
+                        front.given.append(t[1])
+                return status, data, headers
+        self.server.RequestHandlerClass = Handler
+
+    def begin(self):
+        with self.lock:
+            self.given = []
+
+    def tiles(self):
+        with self.lock:
+            return list(self.given)
+
+
 def built_early(log, name):
     """How often a build of circle [name]'s own routes began between its last tap and its download's end, by the app's log."""
     rest = log.rpartition(f"area T571 {name}: asked for by the user")[2]
@@ -4940,7 +4967,25 @@ def counted_together(figure, count, tries=10, pause=1.0):
     raise RuntimeError(f"the tiles on the phone did not rest over {tries} counts")
 
 
+def went(before, after, server, given):
+    """T636: what a removal freed between two counts of step_list_states' on_disk. The map view fetches a loose tile that it draws anew as soon as it is
+    deleted: one that [server] has [given] since the removal began (`Gave`) was not on the phone then, so its bytes, back by now, were freed.
+    One that is still there and was not given was never deleted, and is not; nor is a copy from another server, which lies in a folder of its own."""
+    given, folder = set(given), server.split("//")[1].replace(":", "_")
+
+    def name(k):
+        m = re.search(rf"/{re.escape(folder)}/(osm|dem)(?:@[^/]*)?/(\d+/\d+/\d+)\.\w+$", k)
+        return m and f"{m[1]}/{m[2]}"
+    again = [n for k, n in after["loose"].items() if name(k) in given]
+    return {**{to: before[k] - (after[k] - sum(again)) for to, k in (("freed", "files"), ("storage", "storage"))}, "again": len(again)}
+
+
 def step_list_states(ctx):
+    with Gave(ctx) as front:
+        return list_states(ctx, front)
+
+
+def list_states(ctx, front):
     """T576: what Offline maps and Storage say, against the phone: the closed row's line for each way a download ends, planted; a new area in
     blocks alone whatever a view left loose beside it; blocks that could not be fetched, on the row and on the map; the figure of Remove against what went, beside another area and alone; maps no saved area uses."""
     r = {"frames": [], "states": {}, "downloading": [], "removed": {}}
@@ -4972,7 +5017,8 @@ def step_list_states(ctx):
         """The bytes of every tile and block file, as the phone's own count of its files has them, and Storage's."""
         b = ctx.ask("/blocks", timeout=120)
         s = ctx.ask("/storage", timeout=120)
-        return {"files": sum(b[k]["bytes"] for k in ("osm", "dem", "staged")) + sum(v[0] for v in ctx.store().values()), "storage": sum(s["stores"][k]["bytes"] for k in ("pinned", "online"))}
+        loose = {k: v[0] for k, v in ctx.store().items()}
+        return {"files": sum(b[k]["bytes"] for k in ("osm", "dem", "staged")) + sum(loose.values()), "loose": loose, "storage": sum(s["stores"][k]["bytes"] for k in ("pinned", "online"))}
 
     def removed(area, stays, name):
         """The question on the row, a frame of it, the Remove, and what went; [stays]: the tiles in blocks that another area keeps."""
@@ -4982,11 +5028,11 @@ def step_list_states(ctx):
         time.sleep(2.0)
         r["frames"].append(ctx.window(name))
         f, before = counted_together(lambda: ctx.ask(f"/areas/{area}/remove", timeout=120), on_disk)
+        front.begin()
         ctx.ask(f"/areas/{area}", "DELETE", 300)
         lost = less(stays, ctx.blocks())  # by the tiles and at once: a count of them is made good by a tile that the map view fetches anew
-        after = on_disk()
-        return {**{k: f.get(k) for k in ("frees", "shared", "beside", "ofFile", "unreadable", "line")}, "freed": before["files"] - after["files"],
-                "storage": before["storage"] - after["storage"], "neighbourLost": len(lost)}
+        after = counted_together(lambda: None, on_disk)[1]
+        return {**{k: f.get(k) for k in ("frees", "shared", "beside", "ofFile", "unreadable", "line")}, **went(before, after, ctx.server, front.tiles()), "neighbourLost": len(lost)}
 
     b = put("T576 east", 0.45, 0.85)  # its margin stays in this square, so that all of the far one is its own
     own = ctx.blocks()  # it alone is there: the tiles that it asks for
@@ -5038,9 +5084,10 @@ def step_list_states(ctx):
     time.sleep(2.0)
     r["frames"].append(ctx.window("storage-unused"))
     before, line = on_disk(), (ctx.ask("/storage", timeout=120).get("unusedMaps") or {}).get("line")
+    front.begin()
     x = ctx.ask("/storage/clear?store=unused", "POST", 300)
     lost = less(own, ctx.blocks())
-    r["unused"] = {"line": line, "said": x.get("line"), "counted": x["counted"], "freed": before["files"] - on_disk()["files"],
+    r["unused"] = {"line": line, "said": x.get("line"), "counted": x["counted"], "freed": went(before, counted_together(lambda: None, on_disk)[1], ctx.server, front.tiles())["freed"],
                    "left": ctx.ask("/storage", timeout=120).get("unusedMaps"), "neighbourLost": len(lost)}
     time.sleep(1.0)
     r["frames"].append(ctx.window("storage-unused-removed"))
@@ -5858,6 +5905,22 @@ def difference_problems(r):
     return out
 
 
+DEM_DEEPEST = 15  # PointRule.MAX_ZOOM
+
+
+def under_the_phone(dem, at, had):
+    """T636: the elevation tiles [dem] asked for, without those that the readout asks for by itself, and these: the ground where the phone is ([at], its last
+    fix) at the deepest zoom, which PointRead (TerrainRead.kt) fetches behind once after a start. Once, and only a tile that the area ([had]) does not hold: that one nobody has to fetch."""
+    left, own = list(dem), []
+    if at:
+        n, side = math.radians(at["lat"]), 1 << DEM_DEEPEST
+        t = f"{DEM_DEEPEST}/{int((at['lon'] + 180) / 360 * side)}/{int((1 - math.asinh(math.tan(n)) / math.pi) / 2 * side)}"
+        if t in left and not any("/dem" in k and k.endswith(f"/{t}.png") for k in had):
+            left.remove(t)
+            own.append(t)
+    return left, own
+
+
 def stored_size(names, tile, version=""):
     """The bytes of map tile [tile] among [names] (`Ctx.blocks`), of [version] where that is given; None: it is not there."""
     return next((n for k, (n, _) in names.items() if k.endswith(f"/{tile}.pbf") and "/osm" in k and (not version or f"@{version}/" in k)), None)
@@ -5873,6 +5936,7 @@ def step_refresh_difference(ctx):
         has = ctx.blocks()
         with front.lock:
             x = {"listings": front.listings, "pending": front.pending, "blocks": list(front.blocks), "tiles": sorted(front.tiles), "dem": sorted(front.dem), "low": sorted(front.low), "changed": front.tile}
+        x["dem"], x["underThePhone"] = under_the_phone(x["dem"], ctx.ask("/location").get("last"), had)
         x.update({"fetched": job.get("fetched"), "ms": job.get("elapsedMs"), "asked": len(set(x["tiles"])), "wants": sum(map(of_the_area, bare(had))), "lost": len(bare(had) - bare(has)),
                   "newer": (ctx.stands(area) or {}).get("newer"), "moved": len(set(had.items()) ^ set(has.items()))})
         return x, has

@@ -2012,6 +2012,15 @@ class RefreshDifference(unittest.TestCase):  # T583b
         names = ["no_backup/tiles/k/osm/14/2648/5768.pbf", "no_backup/tiles/k/osm/7/20/45.pbf", "no_backup/tiles/k/osm/14/3008/5662.pbf", "no_backup/tiles/k/dem/14/2648/5768.png"]
         self.assertEqual([n for n in names if part.of_the_area(n)], names[:1])
 
+    def test_the_ground_under_the_phone_is_not_the_refreshs(self):
+        """T636: the readout reads the height where the phone is; the emulator's place, Paradise, lies south of circle A."""
+        at, had = {"lat": 46.7864, "lon": -121.7366}, {"no_backup/tiles/k/dem@d/15/5302/11544.png": (9, 0)}
+        self.assertEqual(part.under_the_phone(["11/331/722", "14/2651/5776", "15/5303/11553"], at, had), (["11/331/722", "14/2651/5776"], ["15/5303/11553"]), "at the deepest zoom alone")
+        self.assertEqual(part.under_the_phone(["15/5302/11553", "15/5303/11552"], at, had), (["15/5302/11553", "15/5303/11552"], []), "the tiles beside it are nobody's")
+        self.assertEqual(part.under_the_phone(["15/5303/11553"], at, {"no_backup/tiles/k/dem@d/15/5303/11553.png": (9, 0)}), (["15/5303/11553"], []), "the area's own")
+        self.assertEqual(part.under_the_phone(["15/5303/11553"] * 2, at, had), (["15/5303/11553"], ["15/5303/11553"]), "asked for once more than by the readout")
+        self.assertEqual(part.under_the_phone(["15/5303/11553"], None, had), (["15/5303/11553"], []))
+
     def test_a_tile_with_a_layer_more(self):
         self.assertEqual(part.tile_with(b"\x1a\x02\x08\x01", False)[:4], b"\x1a\x02\x08\x01")
         more = gzip.decompress(part.tile_with(gzip.compress(b""), True))
@@ -2059,6 +2068,31 @@ class CountedTogether(unittest.TestCase):
         figures = iter([100, 180])
         with mock.patch.object(part.time, "sleep"):
             self.assertEqual(part.counted_together(lambda: next(figures), lambda: next(disk)), (180, 180))
+
+    def test_a_tile_that_the_map_fetched_again_was_freed(self):
+        """T636: wave 62's sweep: Remove deleted two loose tiles, the map fetched both again before the store was listed, one of them before Storage was asked."""
+        k = "no_backup/tiles/10.0.2.2_1/dem@d/10/"
+        loose = {k + "164/359.png": 153883, k + "165/361.png": 170716}
+        before = {"files": 4637453, "storage": 4637453, "loose": loose}
+        after = {"files": 324599, "storage": 324599, "loose": loose}
+        self.assertEqual(part.went(before, after, "http://10.0.2.2:1", ["dem/10/164/359", "dem/10/165/361", "dem/10/9/9"]), {"freed": 4637453, "storage": 4637453, "again": 2})
+        self.assertEqual(part.went(before, after, "http://10.0.2.2:1", ["dem/10/165/361"]), {"freed": 4637453 - 153883, "storage": 4637453 - 153883, "again": 1}, "left behind, and nobody fetched it")
+        self.assertEqual(part.went(before, after, "http://10.0.2.2:1", ["osm/10/164/359", "dem/10/165/36"]), {"freed": 4312854, "storage": 4312854, "again": 0})
+        other = {**after, "files": 495315, "storage": 495315, "loose": {**loose, k.replace("_1/", "_12/") + "165/361.png": 170716}}
+        self.assertEqual(part.went({**before, "loose": other["loose"]}, other, "http://10.0.2.2:1", ["dem/10/164/359", "dem/10/165/361"])["freed"], 4637453 - 170716, "another server's copy of it stayed")
+
+    def test_the_stand_in_names_the_tiles_it_gave(self):
+        said = lambda front, method, path, body, headers: (404 if "/9/" in path else 200, b"x", {})
+        with mock.patch.object(part, "attach"), mock.patch.object(part.standin, "passed_on", side_effect=said), part.Gave(mock.Mock(server="http://10.0.2.2:1")) as at:
+            base = f"http://127.0.0.1:{at.server.server_address[1]}"
+            for path in ("/version", "/dem/10/164/359.png?v=1", "/osm/10/9/1.pbf", "/osm/10/165/360.pbf"):
+                try:
+                    urllib.request.build_opener(urllib.request.ProxyHandler({})).open(base + path, timeout=20).close()
+                except urllib.error.HTTPError as e:
+                    e.close()
+            self.assertEqual(at.tiles(), ["dem/10/164/359", "osm/10/165/360"])
+            at.begin()
+            self.assertEqual(at.tiles(), [])
 
     def test_a_store_that_never_rests_is_said(self):
         n = iter(range(100))

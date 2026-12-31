@@ -66,9 +66,12 @@ class AreaStandingTest {
     private var pending = emptySet<String>()
     private var maps: AreaStandings.Maps? = null
     private var clock = BlockClock.WRITTEN_MS + 1_000_000L * 1000
+    /** T636: how long a count takes, by the test's own clock: by the PC's, a count of over half a second on a busy one rested past the next look, 10 s on. */
+    private var tookMs = 0L
+    private var ns = 0L
     private val wanted = WantedBlocks { list }
     private val standings = AreaStandings(
-        store, held, wanted, { offered }, { maps }, { _, layer -> listOf("s/${layer.route}@${if (layer == BlockLayer.MAP) "v1" else "d1"}") }, { it in pending }, now = { clock += 10_000; clock },
+        store, held, wanted, { offered }, { maps }, { _, layer -> listOf("s/${layer.route}@${if (layer == BlockLayer.MAP) "v1" else "d1"}") }, { it in pending }, now = { clock += 10_000; clock }, nanos = { ns += tookMs * 1_000_000; ns },
     ).also { store.warm() }
 
     private fun tiles(key: BlockKey, depth: Int) = (0 until BlockTiles.whole(key, depth).count).associateWith { BlockTile(byteArrayOf(1, 2, it.toByte()), if (key.layer == BlockLayer.MAP) MapSchema.OUTDOORS else MapSchema.UNKNOWN) }
@@ -147,6 +150,25 @@ class AreaStandingTest {
         offered = offered + (BlockLayer.MAP to "s/osm@v2")
         assertEquals(listOf<Any?>(false, null, CountMemo.Due.NOW), known())
         assertEquals(listOf<Any?>(true, null, CountMemo.Due.NO), known(r.copy(blocksOnly = false)), "its record says it")
+    }
+
+    /** T636: a count that took long is shown for twenty times as long though blocks come, and is due and made anew after that; at once where the area is another. */
+    @Test
+    fun aSlowCountRestsAndIsMadeAnew() {
+        val r = list.single()
+        fill(r)
+        tookMs = 1_100 // it rests for 22 s, and each look is 10 s on
+        assertEquals(0, standings.of(r)!!.missing)
+        store.delete(store.all().first { !it.key.isTrunk && ground(r).tiles(it.key, 12).count > 0 }.id)
+        assertEquals(listOf<Any?>(0, CountMemo.Due.NO), standings.known(r).let { listOf(it.standing?.missing, it.due) }, "10 s on")
+        assertEquals(1, standings.of(r.copy(state = "partial"))!!.missing, "its download ended: counted at once")
+        tookMs = 0
+        assertEquals(1, standings.of(r)!!.missing)
+        store.delete(store.all().first { !it.key.isTrunk && ground(r).tiles(it.key, 12).count > 0 }.id)
+        tookMs = 1_100
+        assertEquals(2, standings.of(r)!!.missing, "a quick one does not rest")
+        store.delete(store.all().first { !it.key.isTrunk && ground(r).tiles(it.key, 12).count > 0 }.id)
+        assertEquals(listOf(2, 2, 3), List(3) { standings.of(r)!!.missing }, "10, 20 and 30 s on")
     }
 
     /** T573b: the public host counts map tiles and their bytes: what is left of them is what the row's taps are made of. */
