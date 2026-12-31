@@ -86,6 +86,13 @@ Every task is done only when: (1) `./gradlew check` passes (existing tests plus 
 **Owns:** `app/areas/OfflineMapList.kt`, `app/packs/ShippedGraphs.kt`, `RoutePlanner.kt`, `app/search/PlaceSearch.kt`, `app/storage/Storage.kt`, `StorageScreen.kt`, `app/Packs.kt`, `shared/.../packs/` (what has no caller left), their tests. After T589.
 **Interacts with:** T578a, T580; T587 (the shim).
 **Done when:** the shim's callers are listed in the report and nothing else names a pack to a user; Storage's total is the disk's within 1%; `features`, `features-routes`, `upgrade` green; `check` green. **Checks:** none beyond `check`.
+**Status:** merged 2026-12-30 (4c2462d43), judge MERGE WITH NOTES. Storage is within 1 % for map data, not for the whole app folder (fonts and databases are not counted). Follow-ups: T590b (below); a ready-made map rebuilt on the server is announced nowhere; once both files of two maps of one name are gone, removing the older area also removes the newer one's route and search index; a map with a cut elevation file reads "Full detail"; a damaged map's row says 10 MB and Remove "Frees 12 MB"; the debug log once had "the start record failed" (`StartupTrace.kt`).
+
+### T590b. The first-start card stays after a failed download [from T590's device run, 2026-12-30]
+**Goal:** the owner approved that the card's title and button come back after a failure; in ordinary use the card vanishes, since tiles from merely looking count as saved. After its own download stopped with an error the card stays, with the reason, until one area or map is whole; "Not now" hides it. A download that waits for the server says so. From the judge: a second map of the same name is not refused with "remove it first" while the first one's file is still there.
+**Owns:** `app/firstrun/`, `app/packs/PackDownloader.kt`, `PackManager.kt`, `PackCatalogClient.kt`, `FileAreas.kt` (`ofPack`), their tests. After T590.
+**Interacts with:** none.
+**Done when:** tests red first; `first-run` green; frames of the card failed with a little saved, and waiting; `check` green. **Checks:** none beyond `check`.
 
 ### T591. The tools and docs follow
 **Goal:** the `two-maps` part tests two overlapping areas; the pack parts of the sweep, a11y fixtures and docs are rewritten or removed; the board's replaced entries go.
