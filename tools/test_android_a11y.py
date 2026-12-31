@@ -1369,6 +1369,30 @@ try:
         assert "does not go by its blocks" in str(e), e
     else:
         raise AssertionError("area-refreshing passed without a count")
+    # T591: a row that is busy (2026-12-30: "Building", "Routes: building 50 %") is waited for; one that is not, or stays so, fails with what it reads
+    class BusySrv(ListSrv):
+        looks = 0
+
+        def ok(self, method, path, **kw):
+            got = super().ok(method, path, **kw)
+            if path == "/areas/rows" and self.planted:
+                self.looks += 1
+                if self.looks <= self.busy:
+                    got["rows"][-1].update(state="Building", tone="busy", detail=["Routes: building 50 %"])
+            return got
+    for name in ("area-refreshing", "area-refresh-waiting"):
+        s = next(s for s in a11y.SCREENS if s[0] == name)
+        for busy, passes in ((7, True), (10 ** 9, False)):
+            BusySrv.busy, ls = busy, BusySrv()
+            _now, ticks = a11y.time.time, iter(range(0, 10 ** 9, 2))
+            a11y.time.time = lambda: next(ticks)
+            try:
+                s[1](type("C", (), {"srv": ls})())
+                assert passes, name
+            except RuntimeError as e:
+                assert not passes and "building 50 %" in str(e), (name, e)
+            finally:
+                a11y.time.time = _now
     # T589: a map over the place of the download fails by its name; the app's own rows (a country's roads) do not count
     assert a11y.over_ring([{"name": "Alps", "bounds": [6.0, 45.0, 7.0, 46.0]}, {"name": "Rainier", "bounds": [-121.9, 46.7, -121.5, 46.95]},
                            {"name": "Roads", "section": "app", "bounds": [-5.0, 41.0, 10.0, 51.0]}, {"name": "no box"}]) == ["Alps"]
@@ -1387,6 +1411,59 @@ try:
 finally:
     a11y.time.sleep = _sleep
 # end T576
+
+
+# T591: first-run: the maps are areas, so all the phone holds of them goes aside (no longer the files of files/packs) and comes back, also after a killed run.
+class FirstRunCtx:
+    def __init__(self, aside=False, ever=True):
+        self.did, self.aside, self.ever, self.srv, self.maps_aside = [], aside, ever, self, False
+        self.dev, self.args = type("D", (), {"exe": "adb"})(), type("A", (), {"serial": "emulator-1"})()
+
+    def adb(self, _exe, _serial, *a, timeout=60):
+        text = " ".join(a)
+        for word, script in (("taken", device_maps.take_script()), ("back", device_maps.back_script())):
+            if script in text:
+                self.did.append(word)
+                self.aside = word == "taken"
+                return 0, word
+        return 0, device_maps.ASIDE if self.aside and "ls -d" in text else ""
+
+    def call(self, method, path, **kw):
+        return 200, self.ok(method, path)
+
+    def ok(self, method, path, **kw):
+        self.did.append(path)
+        return {"/firstrun": {"cardVisible": self.aside and self.ever, "mapMessage": "none"}, "/areas/files": {"areas": []}, "/areas/rows": {"rows": []}}.get(path, {})
+
+
+device_maps, _real = a11y.device_maps, (a11y.debug.adb, a11y.restart_app, a11y.time.sleep, a11y.time.time)
+try:
+    a11y.time.sleep, a11y.restart_app = lambda s: None, lambda c: c.did.append("restart")
+    first = next(s for s in a11y.SCREENS if s[0] == "first-run")
+    fc = FirstRunCtx()
+    a11y.debug.adb = fc.adb
+    first[1](fc)
+    assert fc.did == ["back", "taken", "restart", "/firstrun/dismiss?undo=1", "/firstrun"] and fc.maps_aside, fc.did
+    fc.did.clear()
+    first[2](fc)
+    first[2](fc)
+    assert fc.did.count("back") == 1 and fc.did.index("restart") < fc.did.index("/areas/files") and fc.did[-1].startswith("/camera") and not fc.maps_aside, fc.did
+    assert a11y.mend(fc) is False
+    fc = FirstRunCtx(aside=True)
+    a11y.debug.adb = fc.adb
+    assert a11y.mend(fc) is True and fc.did[:2] == ["back", "restart"] and not fc.aside, fc.did
+    ticks = iter(range(0, 10 ** 6, 5))
+    a11y.time.time = lambda: next(ticks)
+    fc = FirstRunCtx(ever=False)
+    a11y.debug.adb = fc.adb
+    try:
+        first[1](fc)
+        raise AssertionError("no card passed")
+    except RuntimeError as e:
+        assert "did not show in 30 s with no map on the phone" in str(e) and '"mapMessage": "none"' in str(e), e
+finally:
+    a11y.debug.adb, a11y.restart_app, a11y.time.sleep, a11y.time.time = _real
+# end T591
 
 
 # T383: the long-press screen fails on a point layer GET /map/marks lists as unnamed, before it presses.

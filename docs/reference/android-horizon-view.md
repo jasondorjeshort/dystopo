@@ -118,8 +118,7 @@ zoom is the deepest map's whose box holds the point (capped at z14), else the on
 the phone holds at the point (`Holdings.pointDepth`, the one rule, which the readout reads at): so z13 inside a z11 map where a z13 tile was viewed (not one viewed at z15 alone: the views go to z14, the readout to z15). The terrain line names what
 answered: "Terrain: highest 31° toward NE, 3.2 km away; from the 2 offline maps and the online source." ("offline map",
 "2 offline maps", "online source", or a map and the online source; T396: a downloaded area's cells read "downloaded
-area", "offline map and the downloaded area", "downloaded area and the online source" (`TerrainText.from`); before T340 it
-read one map, the primary first, and said "from the online."). A horizon kept from before a map opened or closed is swept again, T569: one from before a downloaded area was finished, changed or removed, or had a tile stored again in place, too (wherever it lies; not while a download runs; a new name changes nothing), and so is one lacking cells
+area", "offline map and the downloaded area", "downloaded area and the online source" (`TerrainText.from`)). A horizon kept from before a map opened or closed is swept again, T569: one from before a downloaded area was finished, changed or removed, or had a tile stored again in place, too (wherever it lies; not while a download runs; a new name changes nothing), and so is one lacking cells
 (or none at all) once the network comes back (`TerrainRead.Epoch`). `GET /horizon` `horizon.terrain`: `text`, `maps`,
 `online`, `complete`, `cells` (by source), `missing`, `tiles`, `bytes`, `asked` (T569: what the pick cost the read: `tiles` asked about and their `ms`, and `picks` worked out for blocks not yet known with `picksMs`, whoever asked meanwhile). From a summit the highest angle is negative: at
 Mount Rainier's summit it reads -1° from the maps and from the online source alike, which is the ground falling away

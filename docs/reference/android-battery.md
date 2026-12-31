@@ -13,7 +13,7 @@ for its options.
 ## Running it on a phone
 
 1. Install the debug build (`./gradlew :androidApp:assembleDebug`, then `adb -s <serial> install -r
-   androidApp/build/outputs/apk/debug/androidApp-debug.apk`) and push the Rainier pack as a named pack:
+   androidApp/build/outputs/apk/debug/androidApp-debug.apk`) and push the Rainier map files by name:
    `powershell -ExecutionPolicy Bypass -File tools\android-push-pack.ps1 -Name rainier -Serial <serial>` (the nav
    and idle scenarios use it; the drive is Paradise to Sunrise). Start the app once and grant location.
 2. Connect over Wi-Fi so the cable does not charge the phone during the run: with USB attached,

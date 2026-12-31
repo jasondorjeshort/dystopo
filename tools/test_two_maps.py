@@ -99,7 +99,7 @@ reads = {
     "firstrun": {"noPack": False, "mapMessage": "none", "viewInside": True, "textShown": None, "cardVisible": False},
     "online": {"state": "online", "offerDownload": True, "chip": {"text": "On this phone", "source": "pack", "dot": "green"}},
     "areasRows": {"rows": [{"id": "pack:rainier-wide", "state": "Saved", "detail": ["Zooms z8-13", "Elevation: " + "x" * 80]}], "count": 1},
-    "maps": {"packs": ["rainier-wide", "rainier-fine"], "inUse": ["rainier-fine"], "active": "rainier-fine", "startupPacks": 2},
+    "maps": {"packs": ["rainier-wide", "rainier-fine"], "inUse": ["rainier-fine"], "startupPacks": 2},
     "horizon": {"horizon": {"source": "pack", "zoom": 12, "highestDeg": 3.2, "bearingsWithoutData": 0}, "horizonReason": None, "placeLine": {"text": "Here"}},
     "horizonFirst": None,
     "panorama": {"showing": "panorama", "work": {"reason": None, "terrain": {"demPacks": ["rainier-fine"], "tiles": 9, "network": False}, "sweeps": [{}, {}]}, "names": {"shown": [{}]}, "stepDrawn": 0.5},
@@ -124,6 +124,62 @@ assert [f["what"] for f in part.verdict(bad)] == ["unread"] and part.verdict(bad
 assert [f["what"] for f in part.verdict(dict(full, restore={"ok": False}))] == ["restore"]
 assert part.assertions(full) == [], "rows without a summary assert nothing"
 
+# T591: a phone whose answers come late, on a clock of its own: the camera's view is the chip's after 1 s, a start leaves the maps "tidying"
+# for 5 s, and [late] (path before "?") -> a function of (seconds since the last camera move or start, the usual answer) changes an answer.
+class LatePhone:
+    def __init__(self, late=None):
+        self.calls, self.late, self.now, self.moved, self.view, self.net = [], late or {}, 1000.0, 0.0, [0, 0, 0], True
+
+    def __enter__(self):
+        self.real = part.fx.network, part.time.sleep, part.time.time
+        part.fx.network, part.time.time = self.network, lambda: self.now
+        part.time.sleep = lambda s: setattr(self, "now", self.now + s)
+        return self
+
+    def __exit__(self, *_):
+        part.fx.network, part.time.sleep, part.time.time = self.real
+
+    def network(self, dev, on):
+        self.net = on
+        return {"on": on}
+
+    def adb(self, *a, **k):
+        return 0, ""
+
+    def runas(self, *a, **k):
+        return 0, ""
+
+    def restart(self):
+        self.calls.append("restart")
+        self.moved = self.started = self.now
+
+    started = 0.0
+
+    def usual(self, path, q):
+        lat, lon, zoom = self.view if self.now - self.moved >= 1 else [0, 0, 0]
+        chip = {"text": "Online · on this phone", "network": self.net, "source": "on this phone"}
+        tidying = self.now - self.started < 5
+        return {"/health": {"map": {"idle": self.now - self.moved >= 2, "pendingTiles": 0}},
+                "/online": {"view": {"lat": lat, "lon": lon, "zoom": zoom}, "chip": chip, "behind": {"dem": {}}},
+                "/areas/files": {"progress": {"id": "a1", "percent": 65} if tidying else None, "working": tidying, "packs": {"hashing": None}, "areas": [
+                    {"id": "a1", "name": F, "archives": [{"layer": "dem", "first": {"at": 1}}]}]},
+                "/areas/rows": {"rows": []}, "/camera": {"lat": lat, "lon": lon, "zoom": zoom},
+                "/why": {"cause": "none", "online": {"vector": {"serves": "map"}}},
+                }.get(path, {"chip": {}, "shape": "polygon", "fetchLine": "Downloads about 1 MB (9 tiles)"})
+
+    def call(self, path, method="GET", **kw):
+        self.calls.append(path)
+        p, _, query = path.partition("?")
+        q = dict(x.split("=", 1) for x in query.split("&") if "=" in x)
+        if p == "/camera" and method == "POST":
+            self.view, self.moved = [float(q[k]) for k in ("lat", "lon", "zoom")], self.now
+        got = self.usual(p, q)
+        if p in self.late:
+            got = self.late[p](self.now - self.moved, got)
+        return 200, got, None
+
+
+W, F = fx.MAPS[0]["name"], fx.MAPS[1]["name"]
 # T340's block: the same source and sentence in both views, no empty lens, Peaks finished, a skyline online outside.
 def srow(net, place, hs, ps, hr=None, pr=None, sweeps=2, peaks="3 peaks"):
     return {"network": net, "place": place, "ok": True, "summary": {
@@ -135,6 +191,48 @@ bad = [srow("on", "outside", "online source", None, pr="No elevation data here",
        srow("off", "outside", None, None, "No data.", None, 0)]
 assert sorted(f["what"] for f in part.assertions({"rows": bad})) == sorted([
     "T340:same-source", "T340:outside-online", "T340:peaks-unfinished", "T340:same-sentence", "T340:panorama-empty"]), part.assertions({"rows": bad})
+
+PANORAMA = {"work": {"reason": None, "terrain": {"text": "2 offline maps", "demPacks": [F]}, "sweeps": [{}]}, "candidates": 4, "peaksLine": "4 peaks"}
+HORIZON = {"horizon": {"source": "2 offline maps"}, "peaks": {"candidates": 5}}
+
+
+# T591: a row read while the maps are opened again (2026-12-30: "Tidying this map: 65%" in the row, the Panorama's answer empty): the first
+# answers of the two views are of a place that is not read yet; each is asked for again, and what never comes stays red.
+def view_row(empties):
+    left = {"/horizon": empties, "/panorama": empties}
+
+    def late(path, whole):
+        def answer(_since, _usual):
+            left[path] -= 1
+            return whole if left[path] < 0 else {"work": {"sweeps": []}, "peaksLine": part.PEAKS_WORKING, "horizonReason": part.HORIZON_WORKING}
+        return answer
+    with LatePhone({"/horizon": late("/horizon", HORIZON), "/panorama": late("/panorama", PANORAMA)}) as phone:
+        row = part.read_row(phone, fx.PLACES[0], "on", 1000, None)
+    return {"rows": [row], "waits": phone.waits}
+
+
+for empties in (0, 3):  # one of them goes to the read at once
+    assert part.assertions(view_row(empties)) == [], (empties, part.assertions(view_row(empties)))
+never = view_row(99)
+assert {"T340:same-sentence", "T340:panorama-empty", "T340:peaks-unfinished", "T352:horizon-peaks", "T352:panorama-peaks"} == {f["what"] for f in part.assertions(never)}, part.assertions(never)
+assert [w["what"] for w in never["waits"] if not w["ok"]] == ["/horizon of on/inside-both", "/panorama of on/inside-both"], never["waits"]
+assert [f["what"] for f in part.verdict(never)][-2:] == ["wait", "wait"], "a red run names what did not come"
+
+# The waits themselves: a view that is another place's, a map that is not idle, a needed one that fails a run by itself.
+with LatePhone({"/health": lambda since, _h: {"map": {"idle": False, "pendingTiles": 0 if since > 4 else 3, "notIdleBecause": ["notFullyLoaded"]}}}) as phone:
+    phone.call("/camera?lat=46&lon=-121&zoom=12", "POST")
+    assert part.view_ready(phone, "a hole", (46, -121, 12), True) and phone.waits[-1]["seconds"] >= 4, phone.waits
+    assert not part.view_ready(phone, "elsewhere", (47, -121, 12), True) and "the chip is of the view 46.0" in phone.waits[-1]["reason"], phone.waits
+    assert not part.view_ready(phone, "offline", (46, -121, 12), False) and "network test is True" in phone.waits[-1]["reason"], phone.waits
+    assert part.verdict(dict(full, waits=phone.waits)) == [], "a view not at rest alone fails nothing"
+for answers_at, passes in ((30, True), (99, False)):  # the fetcher of the server set before, then the new one not asked yet, then its answer
+    with LatePhone({"/online": lambda since, o: dict(o, server="http://new", fetcher={"server": "http://new" if phone.now > 1002 else "http://old",
+                                                                                        "state": "online" if not 1002 < phone.now < 1000 + answers_at else "unknown"})}) as phone:
+        assert part.source_ready(phone, "http://new", "x") is passes, phone.waits
+        assert phone.waits[0]["seconds"] == (30 if passes else 45) and passes or "http://new, unknown" in phone.waits[0]["reason"] and phone.waits[0]["needed"], phone.waits
+with LatePhone({"/areas/files": lambda _s, f: dict(f, areas=[{"id": "a1", "name": F, "archives": [{"layer": "dem", "stays": "space"}]}])}) as phone:
+    assert not part.maps_ready(phone, "x")
+assert part.verdict(dict(full, waits=phone.waits)) == [{"what": "wait", "for": "the maps settled after x", "reason": f"the dem file of {F} is not in the blocks: space", "seconds": phone.waits[0]["seconds"]}]
 
 # T352's block: peaks and a skyline in every row inside a map; its row (a map removed and opened
 # again with the Panorama open) read, with peaks and no ClosedChannelException.
@@ -168,7 +266,6 @@ assert [f["what"] for f in part.assertions({"rows": [], "t352": {"rows": []}})] 
 
 # T342's block: with the fine map removed every reader is on the wide one, opened again (no restart) it is read again, both gone the
 # first-run card.
-W, F = fx.MAPS[0]["name"], fx.MAPS[1]["name"]
 def t342_row(case, in_use, hm, pm, pid=4242, message="none", card=False):
     return {"case": case, "ok": True, "pid": pid, "horizonMaps": hm, "panoramaMaps": pm,
             "summary": {"maps": {"inUse": in_use}, "map": {"mapMessage": message, "actionShown": None, "noPack": card, "cardVisible": card}}}
@@ -214,26 +311,11 @@ with tempfile.TemporaryDirectory() as raw:
     rows = [{"network": "on", "place": "inside-both", "summary": {"chip": {"source": "from public sources", "text": "Online · from public sources"}}}]
     whats = sorted(f["what"] for f in part.t343_assertions({"rows": rows, "t343": {"cards": t343_good["cards"], "rawDir": raw}}))
     assert whats == ["T343:already-not-on-phone", "T343:off-phone-not-offered"], whats
-# T574: the cards are opened as the map's button does, the polygon editor on the view, and closed after.
-class T343Dev:
-    def __init__(self):
-        self.calls = []
-
-    def restart(self):
-        self.calls.append("restart")
-
-    def call(self, path, method="GET", **kw):
-        self.calls.append(path)
-        return 200, {"chip": {}, "shape": "polygon", "fetchLine": "Downloads about 1 MB (9 tiles)"}, None
-
-
-_net, _wait = part.fx.network, part.time.sleep
-part.fx.network, part.time.sleep = (lambda dev, on: {"on": on}), (lambda s: None)
-try:
-    t343_dev = T343Dev()
+with LatePhone() as t343_dev:
     t343_out = part.t343_collect(t343_dev, None)
-finally:
-    part.fx.network, part.time.sleep = _net, _wait
+assert t343_dev.waits and all(w["ok"] for w in t343_dev.waits), t343_dev.waits
+assert t343_dev.calls.index("/areas/files") < min(i for i, c in enumerate(t343_dev.calls) if c.startswith("/camera")), "the maps are settled before the first view"
+# T574: the cards are opened as the map's button does, the polygon editor on the view, and closed after.
 assert "error" not in t343_out and [c.get("fetchLine") for c in t343_out["cards"]] == ["Downloads about 1 MB (9 tiles)"] * 3, t343_out
 assert t343_dev.calls.count("/areas/draw?map=1&wait=60000") == 3 and not [p for p in t343_dev.calls if "/areas/region" in p], t343_dev.calls
 assert t343_dev.calls[-1] == "/areas/picker/close", t343_dev.calls
@@ -251,12 +333,9 @@ assert [f["what"] for f in part.t574_assertions({"t574": {"entrances": [dict(t57
 assert [f["what"] for f in part.t574_assertions({"t574": {"entrances": [dict(t574_view, zooms=[12, 10.9, 10.9])] + t574_good["entrances"][1:]}})] == ["T574:cancel"], "Cancel left the camera out"
 t574_bad = {"entrances": [dict(t574_view, shape="circle"), dict(t574_around, dragged=dict(t574_around, circle={"radiusM": 4000}), stepped=t574_row(None, "circle", 4000)), t574_row("search", "circle", 5000)]}
 assert [f["what"] for f in part.t574_assertions({"t574": t574_bad})] == ["T574:entrance", "T574:entrance", "T574:missing", "T574:drag", "T574:step"], part.t574_assertions({"t574": t574_bad})
-part.fx.network, part.time.sleep = (lambda dev, on: {"on": on}), (lambda s: None)
-try:
-    t574_dev = T343Dev()
+with LatePhone() as t574_dev:
     t574_out = part.t574_collect(t574_dev, None)
-finally:
-    part.fx.network, part.time.sleep = _net, _wait
+assert all(w["ok"] for w in t574_dev.waits), t574_dev.waits
 assert "error" not in t574_out and [r["entrance"] for r in t574_out["entrances"]] == [e for e, _s in part.T574_ENTRANCES], t574_out
 assert [p for p in t574_dev.calls if p.startswith("/areas/draw/touch?op=drag&to=46.0,-121.66")] and t574_dev.calls[-1] == "/areas/picker/close" and "/areas/picker/cancel?wait=5000" in t574_dev.calls, t574_dev.calls
 # end T574
@@ -277,6 +356,34 @@ t341_bad = {"reads": [
     t341_read("on", 12, "below-maps-floor", "network", "no_data"), t341_read("on", 13, None, None, None, errors=["HTTP 500"])]}
 whats = sorted(f["what"] for f in part.t341_assertions({"t341": t341_bad}))
 assert whats == ["T341:chip-no-data", "T341:cut-from-overview", "T341:map-cause", "T341:overview-offline", "T341:overview-online", "T341:unread"], whats
+
+
+# T591: no tile of the view at z6.5 is asked for until 9 s after the move (2026-12-30: read at 5 s, "below-maps-floor", red): waited for.
+# One that never comes is red as before, with what it lacked.
+def t341_why(at):
+    def why(phone):
+        def answer(since, _usual):
+            z = phone.view[2]
+            serves = "map" if z >= 8 else "network" if z > 6 else "cache" if phone.net else "overview"
+            last = "wider" if serves == "network" and since >= at else None
+            return {"cause": "none" if serves == "map" else "above-overview-top" if last else "below-maps-floor",
+                    "online": {"vector": {"serves": serves}, "lastVector": last}}
+        return answer
+    return why
+
+
+def t341_run(at):
+    phone = LatePhone()
+    phone.late["/why"] = t341_why(at)(phone)
+    phone.late["/online"] = lambda since, o: dict(o, chip=dict(o["chip"], column="world" if phone.view[2] < 6 and not phone.net else "pack"))
+    with phone:
+        return {"t341": part.t341_collect(phone, None), "waits": phone.waits}
+
+
+assert part.t341_assertions(t341_run(9)) == [], part.t341_assertions(t341_run(9))
+t341_never = t341_run(1e9)
+assert [f["what"] for f in part.t341_assertions(t341_never)] == ["T341:cut-from-overview"], part.t341_assertions(t341_never)
+assert [w["reason"] for w in t341_never["waits"] if not w["ok"]] == ["no vector tile of the view was asked for yet"] * 2, t341_never["waits"]
 # end T341
 
 # T354's block: GET /holdings against /why and the sky views, at the four places.
@@ -403,78 +510,74 @@ assert sorted(f["what"] for f in part.t600_assertions({"edgeTrails": t600_bad}))
 # T454: the restore the sweep runs around the part, after a part that failed (exit 1) and one killed at its ceiling
 # (timeout): idempotent, ok only when the phone holds no fixture file and nothing aside, its JSON written with --out.
 class FakePhone:
-    """A phone's packs folder and aside folders in memory; runas/shell understand the restore's few commands."""
+    """A phone's packs folder and what is aside of it, in memory; it understands the restore's few commands."""
     def __init__(self, packs, aside, gone=False):
-        self.serial, self.packs, self.aside, self.gone, self.restarts = "emulator-5999", set(packs), set(aside), gone, 0
+        self.serial, self.packs, self.aside, self.gone, self.restarts = "emulator-5999", set(packs), aside and set(aside), gone, 0
 
     def adb(self, *args, timeout=120):
         if self.gone:
             return 1, "error: device 'emulator-5999' not found"
         if args[:2] == ("shell", "settings"):
             return 0, "0"
+        if fx.device_maps.back_script() in args[-1]:
+            if self.aside is not None:
+                self.packs, self.aside = self.aside, None
+            return 0, "back"
         return 0, ""
 
     def shell(self, cmd, timeout=120):
-        if self.gone:
-            return 1, "error: device 'emulator-5999' not found"
-        if cmd.startswith("ip route"):
-            return 0, "up"
-        if cmd.startswith("ls "):
-            return 0, ""
-        return 0, ""
+        return self.adb("shell", cmd) if self.gone or not cmd.startswith("ip route") else (0, "up")
 
     def runas(self, script, timeout=120):
         if self.gone:
             return 1, "error: device not found"
-        names = {n for mp in fx.MAPS for n in fx.files_of(mp).values()}
         if script.startswith("cd files/packs && rm -f"):
-            self.packs -= names
-        elif script.startswith(f"cd files/{fx.ASIDE}"):
-            self.aside -= names
-        elif script.startswith(f"[ -d files/{fx.ASIDE} ] && mv"):
-            self.packs |= self.aside
-            self.aside = set()
+            self.packs -= {n for mp in fx.MAPS for n in fx.files_of(mp).values()}
         elif script.startswith("ls files/packs"):
             return 0, "\n".join(sorted(self.packs))
-        elif script.startswith(f"ls files/{fx.ASIDE}"):
-            return 0, "\n".join(sorted(self.aside))
+        elif script.startswith(f"ls {fx.device_maps.ASIDE}"):
+            return 0, "" if self.aside is None else "files\nlist\nno_backup"
         return 0, ""
 
     def restart(self, timeout=90.0):
         self.restarts += 1
 
     def call(self, path, method="GET", timeout=60, body=None):
-        if path == "/packs":
-            return 200, {"packs": [{"name": n[:-len("-dem.pmtiles")]} for n in sorted(self.packs) if n.endswith("-dem.pmtiles")]}, None
-        return 200, {"head": {"packs": str(len([n for n in self.packs if n.endswith("-dem.pmtiles")]))}}, None
+        names = [n[:-len("-dem.pmtiles")] for n in sorted(self.packs) if n.endswith("-dem.pmtiles")]
+        return 200, {"packs": [{"name": n} for n in names]} if path == "/packs" else {"head": {"packs": str(len(names))}}, None
 
 
+_sleep, fx.device_maps.time.sleep = fx.device_maps.time.sleep, lambda s: None
 fixture_files = [n for mp in fx.MAPS for n in fx.files_of(mp).values()]
+own = {"rainier-dem.pmtiles", "rainier-outdoors.pmtiles"}
 for code in ("1", "timeout"):
-    ph = FakePhone(fixture_files, ["rainier-dem.pmtiles", "rainier-outdoors.pmtiles"])
+    ph = FakePhone(fixture_files, own)
     r = fx.restore_report(ph, "after", code)
     assert r["ok"] and r["when"] == "after" and r["partExit"] == code and r["fixtureLeft"] == [] and r["asideLeft"] == [], r
-    assert ph.packs == {"rainier-dem.pmtiles", "rainier-outdoors.pmtiles"} and r["packs"] == ["rainier"], (ph.packs, r)
+    assert ph.packs == own and r["packs"] == ["rainier"], (ph.packs, r)
     again = fx.restore_report(ph, "before")
-    assert again["ok"] and ph.packs == {"rainier-dem.pmtiles", "rainier-outdoors.pmtiles"}, "idempotent: a second restore changes nothing"
-# A fixture file the restore could not remove, or the emulator gone (a guard stop): not ok, one JSON object still.
+    assert again["ok"] and ph.packs == own, "idempotent: a second restore changes nothing"
+# A fixture file the restore could not remove, a map of the pair still listed, or the emulator gone (a guard stop): not ok, one JSON object still.
 class StuckPhone(FakePhone):
     def runas(self, script, timeout=120):
-        if script.startswith("cd files/packs && rm -f"):
-            return 0, ""
-        return super().runas(script, timeout)
-stuck = fx.restore_report(StuckPhone(fixture_files, []), "after", "guard-stop")
+        return (0, "") if script.startswith("cd files/packs && rm -f") else super().runas(script, timeout)
+stuck = fx.restore_report(StuckPhone(fixture_files, None), "after", "guard-stop")
 assert not stuck["ok"] and sorted(stuck["fixtureLeft"]) == sorted(fixture_files), stuck
-gone = fx.restore_report(FakePhone([], [], gone=True), "after", "guard-stop")
+class AreaPhone(FakePhone):
+    def call(self, path, **kw):
+        return 200, {"packs": [{"name": f"{W} (file)"}]}, None
+assert not fx.restore_report(AreaPhone([], None), "after")["ok"], "an area made of the pair is the pair"
+gone = fx.restore_report(FakePhone([], None, gone=True), "after", "guard-stop")
 assert not gone["ok"] and gone["partExit"] == "guard-stop", gone
+fx.device_maps.time.sleep = _sleep
 
 # T454: the memory trace: one line per collector, never an error out of it (a phone that answers nothing reads None).
-pt = part.memory_point(FakePhone([], [], gone=True), "t352", 0.0)
+pt = part.memory_point(FakePhone([], None, gone=True), "t352", 0.0)
 assert pt["after"] == "t352" and pt["privateGb"] is None and pt["appPssMb"] is None and "seconds" in pt, pt
 class PssPhone(FakePhone):
     def adb(self, *args, timeout=120):
         return 0, "** MEMINFO in pid 1 [x] **\n  TOTAL PSS:   204800            TOTAL RSS:   300000\n"
-assert part.memory_point(PssPhone([], []), "rows-off", 0.0)["appPssMb"] == 200.0
+assert part.memory_point(PssPhone([], None), "rows-off", 0.0)["appPssMb"] == 200.0
 assert part.emu_lock("not-an-emulator") is None
 run_src = open(os.path.join(here, "two-maps-part.py"), encoding="utf-8").read()
 for c in ("rows-", "t352", "t342", "t343", "t341", "t354", "t356", "t368", "t359"):

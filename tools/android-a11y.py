@@ -661,7 +661,7 @@ class Ctx:
         self.dev, self.srv, self.args = dev, srv, args
         self.track_id = None
         self.recorded = None
-        self.packs_aside = False
+        self.maps_aside = False
         self.best_start = None
 
 
@@ -1004,25 +1004,48 @@ def restart_app(c):
     time.sleep(3.0)
 
 
+def own_maps(c):
+    return device_maps.Aside(lambda *a, timeout=60: debug.adb(c.dev.exe, c.args.serial, *a, timeout=timeout)[1], PACKAGE)
+
+
+def maps_back(c):
+    """The phone's own maps and areas back, the app restarted, and nothing of them read or tidied any more (the start after an import does that)."""
+    own_maps(c).back()
+    c.maps_aside = False
+    restart_app(c)
+    w = device_maps.wait_settled(c.srv.call)
+    if not w["ok"]:
+        log(f"the maps are not settled after {w['seconds']} s: {w['reason']}")
+
+
+def mend(c):
+    """The maps a run that was killed at the first-run card left aside."""
+    left = debug.adb(c.dev.exe, c.args.serial, "shell", f"run-as {PACKAGE} sh -c 'ls -d {device_maps.ASIDE} 2>/dev/null; true'", timeout=60)[1]
+    if device_maps.ASIDE in left.split():
+        maps_back(c)
+        return True
+    return False
+
+
 def scr_first_run(c):
-    """The packs moved aside in files/packs (run-as), the app restarted: the card shows; put back by end_first_run."""
-    c.dev.shell(f"run-as {PACKAGE} sh -c 'mkdir -p files/a11y-aside && mv files/packs/*.pmtiles files/a11y-aside/'", timeout=120)
-    c.packs_aside = True
+    """All the phone holds of maps and areas taken aside (a map file is an area too since T587), the app restarted: the card shows; put back by end_first_run."""
+    c.maps_aside = True
+    own_maps(c).take()
     restart_app(c)
     c.srv.call("POST", "/firstrun/dismiss?undo=1")
     deadline = time.time() + 30
-    while time.time() < deadline:
-        if (c.srv.ok("GET", "/firstrun") or {}).get("cardVisible"):
+    while True:
+        fr = c.srv.ok("GET", "/firstrun") or {}
+        if fr.get("cardVisible"):
             return
+        if time.time() > deadline:
+            raise RuntimeError(f"the first-run card did not show in 30 s with no map on the phone: {json.dumps({k: fr.get(k) for k in ('noPack', 'mapMessage', 'cardYieldedTo')})}")
         time.sleep(1.0)
-    raise RuntimeError("the first-run card did not show with no pack")
 
 
 def end_first_run(c):
-    if c.packs_aside:
-        c.dev.shell(f"run-as {PACKAGE} sh -c 'mv files/a11y-aside/*.pmtiles files/packs/ && rmdir files/a11y-aside'", timeout=120)
-        c.packs_aside = False
-        restart_app(c)
+    if c.maps_aside:
+        maps_back(c)
         c.srv.call("POST", f"/camera?lat={RAINIER_VIEW[0]}&lon={RAINIER_VIEW[1]}&zoom={RAINIER_VIEW[2]}")
 
 
@@ -2220,6 +2243,20 @@ def standing_blocks(c, area):
     return n
 
 
+def row_that(c, good, words, timeout=180.0):
+    """The seeded area's row once [good] (row): its routes are built meanwhile ("Building", a busy row), which hides what it says of its age. A row
+    that is not busy in four looks a second apart, or still is after [timeout], is what it is: it fails with what it reads."""
+    end, still = time.time() + timeout, 0
+    while True:
+        r = listed_row(c)
+        if good(r):
+            return r
+        still = 0 if r.get("tone") == "busy" else still + 1
+        if still == 4 or time.time() > end:
+            raise RuntimeError(f"the row does not read {words}: {json.dumps(r)[:400]}")
+        time.sleep(1.0)
+
+
 # T443c, T573a, T576: the Offline maps row of an area held at two versions, as an Update cut short at half leaves it: an area
 # downloaded into its blocks where no map lies (in_blocks_area: an area seeded from the pack does not go by its blocks while a tile of a view
 # lies loose there), then half its blocks marked older (`POST /areas/fixture/older?blocks=`), opened, so it reads Update available with the
@@ -2234,10 +2271,8 @@ def scr_area_refreshing(c):
     c.srv.ok("POST", "/packs/ui?show=true")
     if not listed_row(c).get("detailOpen"):  # `detail=` toggles: the row stays open from the screen's run at the other font scale
         c.srv.ok("POST", "/areas/ui?detail=" + urllib.parse.quote("area:" + aid))
-    time.sleep(2.0)
-    r = listed_row(c)
-    if line not in (r.get("detail") or []) or r.get("state") != "Update available" or not r.get("detailOpen"):
-        raise RuntimeError(f"the row does not read Update available with '{line}': {json.dumps(r)[:400]}")
+    row_that(c, lambda r: line in (r.get("detail") or []) and r.get("state") == "Update available" and r.get("detailOpen"), f"Update available with '{line}'")
+    time.sleep(2.0)  # the list draws it
 
 
 SCREENS = SCREENS + [("area-refreshing", scr_area_refreshing, end_listed_area, "screen")]
@@ -2277,16 +2312,11 @@ def scr_area_refresh_waiting(c):
     c.srv.ok("POST", "/areas/refresh?limitBytes=1", timeout=60.0)  # the days are recorded; else the app's own refresh begins under the third
     row_id = "area:" + aid
     c.srv.ok("POST", "/packs/ui?show=true")
-
-    def row():
-        rows = (c.srv.ok("GET", "/areas/rows", timeout=60.0) or {}).get("rows") or []
-        return next((r for r in rows if r.get("id") == row_id), None) or {}
-    if not row().get("detailOpen"):
+    if not listed_row(c).get("detailOpen"):
         c.srv.ok("POST", "/areas/ui?detail=" + urllib.parse.quote(row_id))
-    time.sleep(2.0)
-    r = row()
-    if not any(str(t).startswith("Updating over about") for t in r.get("detail") or []) or "Update now" not in (r.get("actions") or []):
-        raise RuntimeError(f"the row does not read Updating over about N days with Update now: {json.dumps(r)[:400]} {json.dumps(planned.get('days'))[:200]}")
+    row_that(c, lambda r: any(str(t).startswith("Updating over about") for t in r.get("detail") or []) and "Update now" in (r.get("actions") or []),
+             f"Updating over about N days with Update now ({json.dumps(planned.get('days'))[:200]})")
+    time.sleep(2.0)  # the list draws it
 
 
 def end_area_refresh_waiting(c):
@@ -2630,11 +2660,13 @@ def run(args):
     report = {"part": "a11y", "ok": False, "serial": args.serial, "fontScales": [], "screens": [], "errors": []}
     seed = {"opened": None}
     srv.ok("GET", "/health")
+    seed["mended"] = mend(c)
     if args.dem or args.osm:
         adb = lambda *a, timeout=60: debug.adb(dev.exe, args.serial, *a, timeout=timeout)[1]  # noqa: E731
         files = device_maps.push_fixture(adb, PACKAGE, args.dem, args.osm)  # want-remove-confirm copies its tiles
         if not device_maps.maps_over(srv.call, *PARADISE):
             seed["opened"] = device_maps.import_map(srv.call, files)["map"]
+            seed["settled"] = device_maps.wait_settled(srv.call)  # its tiles go on into the blocks after the answer
     tid, gpx = startup.seed_gpx(0, 400)
     have = {t.get("id") for t in (srv.ok("GET", "/tracks").get("tracks") or [])}
     if tid not in have:
@@ -2721,7 +2753,7 @@ def run(args):
         try:
             end_first_run(c)
         except Exception as e:
-            report["errors"].append(f"packs back: {e}")
+            report["errors"].append(f"maps back: {e}")
         close_all(srv)
         # T594: 1.0 on an emulator, never a size a run that died left behind.
         dev.shell("settings", "put", "system", "font_scale", debug.screen_restore(args.serial, "font_scale", before), check_ok=False)

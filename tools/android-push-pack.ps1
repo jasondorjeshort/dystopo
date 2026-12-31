@@ -1,6 +1,7 @@
-# Copies a region pack onto the device or emulator for the debug app: the DEM PMTiles and the OSM vector
+# Copies a pair of map files onto the device or emulator for the debug app, which makes an area of them at its
+# next start (T587) and deletes them at a later one: the DEM PMTiles and the OSM vector
 # PMTiles go to the app's files dir as files/packs/dem.pmtiles and files/packs/osm.pmtiles (with -Name rainier:
-# files/packs/rainier-dem.pmtiles and rainier-outdoors.pmtiles, a named pack), and the label
+# files/packs/rainier-dem.pmtiles and rainier-outdoors.pmtiles; the name is the area's), and the label
 # glyphs (Noto Sans PBF ranges for MapLibre, SIL OFL 1.1 fonts, fetched once into the cache) to
 # files/glyphs/, and the marker sprite sheet (`devtool sprite`, remade on every push in a folder of the
 # run's own, then copied into out/; T147: two runs at once no longer collide) to files/sprites/. Uses `run-as`, so it needs the debug build installed. Restart the app (or POST /reload
@@ -8,7 +9,7 @@
 #
 #   powershell -ExecutionPolicy Bypass -File tools\android-push-pack.ps1 -Dem out\rainier-dem.pmtiles -Osm out\rainier-outdoors.pmtiles
 #
-# A DEM-only pack: -NoOsm (or -Osm none). Not -Osm '': Windows PowerShell drops an empty argument on its way
+# A DEM alone: -NoOsm (or -Osm none). Not -Osm '': Windows PowerShell drops an empty argument on its way
 # to `powershell -File`, so the script would see -Osm without a value and refuse to start.
 param(
     [string]$Dem = 'out\rainier-dem.pmtiles',
@@ -70,8 +71,8 @@ $staging = '/data/local/tmp/dystopo'
 Adb shell "rm -rf $staging && mkdir -p $staging/packs" | Out-Null
 Adb shell "run-as $Package mkdir -p files/packs" | Out-Null
 
-# -Name pushes a named pack (T29): files/packs/<name>-dem.pmtiles and <name>-outdoors.pmtiles. Without it the
-# unnamed pair dem.pmtiles / osm.pmtiles is written (the app treats it as pack `default`).
+# -Name gives the pair a name (T29): files/packs/<name>-dem.pmtiles and <name>-outdoors.pmtiles. Without it the
+# unnamed pair dem.pmtiles / osm.pmtiles is written (the app names it `default`).
 if ($Name -and $Name -notmatch '^[A-Za-z0-9][A-Za-z0-9_.-]*$') { throw "-Name must be letters, digits, '.', '_' or '-' (got '$Name')" }
 $demName = if ($Name) { "$Name-dem.pmtiles" } else { 'dem.pmtiles' }
 $osmName = if ($Name) { "$Name-outdoors.pmtiles" } else { 'osm.pmtiles' }

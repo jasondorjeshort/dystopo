@@ -143,7 +143,7 @@ the blocks' failures; so a kill needs no repair, and no job keeps a list of tile
   does one still pending after three more asks. The first two do not count as newer for the area's row while the source stays at that version (`BlockLedger.Facts.kept`): it reads "Saved", not "Update available". Only a block the server's tiles could replace is asked for. No good answer (404, a 5xx, a 429 twice, a timeout, no JSON, a hash of
   another definition): nothing more is asked in the pass; the blocks that a good answer named go by it, the rest, and those of which single tiles would have to be asked for, are fetched whole, and no block counts as failed. A block of which this server said at the same version that it has only older data stays also then. A stop ends every wait. A listed tile the server then does not give is a failed tile. A server that moves to another version in the middle of a pass: the blocks still to come are fetched whole.
 - **An offline map** answers a block for the areas on its ground when it has every tile they need of it, to its depth; a map that ends higher saves
-  nothing of the block. A map that is only switched off is not a removed one.
+  nothing of the block.
 - **Failures**: 48 tiles in a row that did not come end a run ("the network stopped answering"); then the back-off (30 s, 2, 10 and 30 min, then every
   2 h) or a tap begins the next. A block that the source itself refused in three runs is held back until its version changes or the user taps.
 - **A cancel** is in the area's record and stays, over a new day and a restart, until a tap; a cancelled Update stays out of the automatic refresh

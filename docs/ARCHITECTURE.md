@@ -25,15 +25,16 @@ decisions in [design/decisions/](design/decisions/README.md); one line per merge
    blocks where only a coverage service exists), cached under `DYSTOPO_CACHE` (T269: each file's blocks are checked
    against the file's ETag and dropped whole when it is republished). Every source converts to **EGM2008**
    through geoid grids from the PROJ CDN, then `best` composites them (Copernicus under the national sources under
-   the US sources) with 300 m feathering. Output is Terrarium PNG tiles, in region packs (PMTiles) or live.
+   the US sources) with 300 m feathering. Output is Terrarium PNG tiles, in map files (PMTiles) or live.
 2. **Map data.** OpenStreetMap through three paths: a Planetiler build with the outdoors profile (from a Geofabrik
    extract or an Overpass box), OpenFreeMap tiles as the world-wide base, or an existing pack. Vector packs are
    PMTiles with the OpenMapTiles schema plus the outdoors layers; `dystopo:profile` in the metadata says which.
-3. **Packs.** A region pack is `<name>-dem.pmtiles` plus `<name>-outdoors.pmtiles`. Beside them live derived files
-   the app builds on first use: `<name>-outdoors-graph.idx`, the contour cache (place search has shards of its own
-   over all maps and areas, `files/search/shards`; T580); a server-built
-   pack ships its graph as a `derived` catalog entry the phone fetches and verifies instead of building (T189). The
-   server's `/catalog` lists packs with content hashes; the phone verifies every download.
+3. **Areas and packs.** On the phone a map is an area (ADR 0089): its tiles lie in blocks shared by every area over the
+   same ground (`no_backup/blocks/`, `docs/reference/block-format.md`), with routing pieces and search shards made from
+   them. An area comes tile by tile from the sources or a server, from another phone, or out of a file. A pack is such a
+   file pair, `<name>-dem.pmtiles` plus `<name>-outdoors.pmtiles`: what the build tools write, what the server's
+   `/catalog` lists ready-made with content hashes (and a trail graph as a `derived` entry, T189), and what a user
+   opens. The phone checks every download, unpacks the file into blocks and deletes its copy (T585, T587).
 4. **Rendering.** The one declarative style (`shared/.../style/DefaultOsmStyle`) drives the desktop PNG renderer,
    the MapLibre style for the phone and browser, the sprite sheet and the marker table test. Contours, hillshade,
    slope bands and cliff ticks are generated from the DEM on whichever side renders.
@@ -54,7 +55,7 @@ decisions in [design/decisions/](design/decisions/README.md); one line per merge
 | The kept folder: one GPX file per track and route in a folder the user picks | `androidApp/.../tracks/KeptFolder.kt` | one way, a private ledger, a file removed only by a recorded delete (ADR 0072; layout in `docs/reference/android-tracks-and-sync.md`) |
 | Search index `*-search.idx` | `shared/.../search/` | `DYSI` v2 (an entry's box for a line or a polygon with the zoom it is from, so a search across shards lists a cut line once; reads v1), checksummed, pack fingerprint; the shards over the picked tiles of maps and areas (`SearchShards`, T460, T580: z8 shards split down to z10 by tile bytes, one overview shard for z6 and z7), each with a summary `-search.sum` (`DYSS` v1, `ShardSummary`), and `blocks.sizes` (`DYSZ`, `LookSizes`: the stored bytes of each map block's tiles, derived) |
 | Routing graph `*-graph.idx` | `shared/.../routing/` | `DYSG` v9 (T524: built with the border join; T525: trunk roads open to bikes and walkers outside the closed countries; T596: no road ends at a z11 border): tile directory, then one body per z11 graph tile (nodes, edges, trail names), both pack fingerprints; tiles load on demand. Built on the phone, or shipped by a server-built pack as derived data: a `derived` entry on the catalog outside `files` (ADR 0049, T189), fetched with the archives and verified by fingerprint, never part of the pack's hash. T578a: on the phone these are taken over into the pieces below and deleted |
-| Routing pieces `files/routing/pieces/<x>-<y>-<key>.idx` | `androidApp/.../routing/RoutePieces.kt`, `shared/.../routing/PieceKey.kt` | One `DYSG` file of one z11 tile a map block, its fingerprint the hash of the tiles it was built from (ADR 0089 item 11); shared by every area and pack over the block, the same key as the server's (`docs/SERVER.md`, Ready routing pieces). `stamps.txt` beside them (`<x> <y> <stamp> <key>` a line) saves hashing; derived data, both regenerable |
+| Routing pieces `files/routing/pieces/<x>-<y>-<key>.idx` | `androidApp/.../routing/RoutePieces.kt`, `shared/.../routing/PieceKey.kt` | One `DYSG` file of one z11 tile a map block, its fingerprint the hash of the tiles it was built from (ADR 0089 item 11); shared by every area over the block, the same key as the server's (`docs/SERVER.md`, Ready routing pieces). `stamps.txt` beside them (`<x> <y> <stamp> <key>` a line) saves hashing; derived data, both regenerable |
 | Sync bundle `DSYNC` | `shared/.../sync/` | v1 whole, v2 paged; gzip; one exception type on bad input |
 | Encrypted frame `DSEAL`, relay reply `DRLY` | `shared/.../sync/EncryptedBundle.kt`, `sync/crypto/` | ChaCha20-Poly1305 under HKDF(share code, per-frame salt); LAN link and server relay (T72) |
 | Track database | `shared/src/commonMain/sqldelight/` | schema versions frozen under `databases/`, migrations verified by a JVM test |
