@@ -2456,6 +2456,29 @@ assert ui.kill_moment(False, False, 0, ["a, osm: its copy went"]) == "a second a
 assert ui.kill_moment(True, True, 0, ["waits at the step delete, as files-pause says"]) == "held at the delete"
 assert ui.kills_problems([{"afterS": 1, "in": "held at the delete"}, {"afterS": 2, "in": "unpacking"}]) == []
 assert "no kill fell" in ui.kills_problems([{"afterS": 1, "in": "after the unpacking"}, {"afterS": 2, "in": "held at the delete"}])[0] and ui.kills_problems([])
+
+
+def filled(clears, room=80 << 10, start=4_000_000, limit=600):
+    """T635: fill_steady over a phone on which Android clears caches: {second: kB it frees then}. (its answer, what is free after it, the fills)."""
+    now, free, fills, due = [0.0], [start], [], dict(clears)
+
+    def nap(s):
+        now[0] += s
+        for t in [t for t in due if t <= now[0]]:
+            free[0] += due.pop(t)
+
+    def fill(kb):
+        fills.append(kb)
+        free[0] -= kb
+    return ui.fill_steady(lambda: free[0], fill, room, limit=limit, clock=lambda: now[0], nap=nap), free[0], fills
+
+
+r, free, fills = filled({})
+assert r["steady"] and free == 80 << 10 and len(fills) == 1 and r["seconds"] >= 60, r
+r, free, fills = filled({55: 40_000, 62: 151_100, 121: 90_000})  # wave 62's sweep: 151 MB came free after the last of six looks in a minute
+assert r["steady"] and r["leftKb"] == free == 80 << 10 and len(fills) == 4, (r, free, fills)
+r, free, fills = filled({t: 50_000 for t in range(5, 900, 30)})
+assert not r["steady"], "a phone that never comes to rest is said to be so"
 assert set(ui.PACK_REBOOTS) < set(_packs) and _packs.index("packs-rebuilt") == _packs.index("packs-gone") + 1, _packs
 _acc = {"a": (5, None), "b": (6, 7), "c": (None, None)}
 assert ui.held_problems(["a", "b"], _acc, {"a": 1, "b": 1}, {"a": 1, "b": 1}) == []
