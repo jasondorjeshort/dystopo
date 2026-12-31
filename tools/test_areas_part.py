@@ -2075,9 +2075,11 @@ class CountedTogether(unittest.TestCase):
         loose = {k + "164/359.png": 153883, k + "165/361.png": 170716}
         before = {"files": 4637453, "storage": 4637453, "loose": loose}
         after = {"files": 324599, "storage": 324599, "loose": loose}
-        self.assertEqual(part.went(before, after, ["dem/10/164/359", "dem/10/165/361", "dem/10/9/9"]), {"freed": 4637453, "storage": 4637453, "again": 2})
-        self.assertEqual(part.went(before, after, ["dem/10/165/361"]), {"freed": 4637453 - 153883, "storage": 4637453 - 153883, "again": 1}, "left behind, and nobody fetched it")
-        self.assertEqual(part.went(before, after, ["osm/10/164/359", "dem/10/165/36"]), {"freed": 4312854, "storage": 4312854, "again": 0})
+        self.assertEqual(part.went(before, after, "http://10.0.2.2:1", ["dem/10/164/359", "dem/10/165/361", "dem/10/9/9"]), {"freed": 4637453, "storage": 4637453, "again": 2})
+        self.assertEqual(part.went(before, after, "http://10.0.2.2:1", ["dem/10/165/361"]), {"freed": 4637453 - 153883, "storage": 4637453 - 153883, "again": 1}, "left behind, and nobody fetched it")
+        self.assertEqual(part.went(before, after, "http://10.0.2.2:1", ["osm/10/164/359", "dem/10/165/36"]), {"freed": 4312854, "storage": 4312854, "again": 0})
+        other = {**after, "files": 495315, "storage": 495315, "loose": {**loose, k.replace("_1/", "_12/") + "165/361.png": 170716}}
+        self.assertEqual(part.went({**before, "loose": other["loose"]}, other, "http://10.0.2.2:1", ["dem/10/164/359", "dem/10/165/361"])["freed"], 4637453 - 170716, "another server's copy of it stayed")
 
     def test_the_stand_in_names_the_tiles_it_gave(self):
         said = lambda front, method, path, body, headers: (404 if "/9/" in path else 200, b"x", {})

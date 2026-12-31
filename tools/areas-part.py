@@ -4967,14 +4967,14 @@ def counted_together(figure, count, tries=10, pause=1.0):
     raise RuntimeError(f"the tiles on the phone did not rest over {tries} counts")
 
 
-def went(before, after, given):
+def went(before, after, server, given):
     """T636: what a removal freed between two counts of step_list_states' on_disk. The map view fetches a loose tile that it draws anew as soon as it is
-    deleted: one that the server has [given] since the removal began (`Gave`) was not on the phone then, so its bytes, back by now, were freed.
-    One that is still there and was not given was never deleted, and is not."""
-    given = set(given)
+    deleted: one that [server] has [given] since the removal began (`Gave`) was not on the phone then, so its bytes, back by now, were freed.
+    One that is still there and was not given was never deleted, and is not; nor is a copy from another server, which lies in a folder of its own."""
+    given, folder = set(given), server.split("//")[1].replace(":", "_")
 
     def name(k):
-        m = re.search(r"/(osm|dem)(?:@[^/]*)?/(\d+/\d+/\d+)\.\w+$", k)
+        m = re.search(rf"/{re.escape(folder)}/(osm|dem)(?:@[^/]*)?/(\d+/\d+/\d+)\.\w+$", k)
         return m and f"{m[1]}/{m[2]}"
     again = [n for k, n in after["loose"].items() if name(k) in given]
     return {**{to: before[k] - (after[k] - sum(again)) for to, k in (("freed", "files"), ("storage", "storage"))}, "again": len(again)}
@@ -5032,7 +5032,7 @@ def list_states(ctx, front):
         ctx.ask(f"/areas/{area}", "DELETE", 300)
         lost = less(stays, ctx.blocks())  # by the tiles and at once: a count of them is made good by a tile that the map view fetches anew
         after = counted_together(lambda: None, on_disk)[1]
-        return {**{k: f.get(k) for k in ("frees", "shared", "beside", "ofFile", "unreadable", "line")}, **went(before, after, front.tiles()), "neighbourLost": len(lost)}
+        return {**{k: f.get(k) for k in ("frees", "shared", "beside", "ofFile", "unreadable", "line")}, **went(before, after, ctx.server, front.tiles()), "neighbourLost": len(lost)}
 
     b = put("T576 east", 0.45, 0.85)  # its margin stays in this square, so that all of the far one is its own
     own = ctx.blocks()  # it alone is there: the tiles that it asks for
@@ -5087,7 +5087,7 @@ def list_states(ctx, front):
     front.begin()
     x = ctx.ask("/storage/clear?store=unused", "POST", 300)
     lost = less(own, ctx.blocks())
-    r["unused"] = {"line": line, "said": x.get("line"), "counted": x["counted"], "freed": went(before, counted_together(lambda: None, on_disk)[1], front.tiles())["freed"],
+    r["unused"] = {"line": line, "said": x.get("line"), "counted": x["counted"], "freed": went(before, counted_together(lambda: None, on_disk)[1], ctx.server, front.tiles())["freed"],
                    "left": ctx.ask("/storage", timeout=120).get("unusedMaps"), "neighbourLost": len(lost)}
     time.sleep(1.0)
     r["frames"].append(ctx.window("storage-unused-removed"))
