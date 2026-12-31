@@ -1922,6 +1922,18 @@ def plan_problems(r):
     return out
 
 
+def built_under(count, running, stop, pause=0.1):
+    """T578e: the last [count] of pieces built while the download was [running], looked at until it has ended or [stop] is set; None: it had ended before."""
+    last = None
+    while not stop.is_set():
+        n = count()  # before the state: one read after it can have a build in it that began once the download was over
+        if not running():
+            break
+        last = n
+        stop.wait(pause)
+    return last
+
+
 def step_pieces_plan(ctx):
     """One plan of several steps (its ends' pieces, then its way's) is one notification whose count goes on; a Cancel between two
     steps holds, for the areas' own builds too; a route planned while a download the user started goes on over its ground keeps its
@@ -1965,17 +1977,25 @@ def step_pieces_plan(ctx):
         running = lambda: (lambda d: d.get("id") == area and d.get("state") not in ENDED)(ctx.ask("/areas/download"))
         ctx.until("half of circle W", lambda: (lambda d: d.get("id") == area and (d.get("done") or 0) * 2 > (d.get("planned") or 1e9))(ctx.ask("/areas/download")), 300, 0.1)
         ran, was, routes = running(), u.pieces()["built"], []
-        first = u.hike(ends=USE_IN_W)
-        built = u.pieces()["built"]
+        import concurrent.futures
+        import threading
+        stop, look = threading.Event(), concurrent.futures.ThreadPoolExecutor(1)
+        try:  # T578e: counted from the start on, beside the hike, which may outlast the download
+            under = look.submit(built_under, lambda: u.pieces()["built"], running, stop)
+            first = u.hike(ends=USE_IN_W)
 
-        def route():
-            i = ((ctx.ask("/route?wait=0") or {}).get("route") or {}).get("id")
-            if i and i not in routes:
-                routes.append(i)
-        while running():
-            route()
-            built = u.pieces()["built"]
-            time.sleep(0.2)
+            def route():
+                i = ((ctx.ask("/route?wait=0") or {}).get("route") or {}).get("id")
+                if i and i not in routes:
+                    routes.append(i)
+            while running():
+                route()
+                time.sleep(0.2)
+            built = under.result(120)
+        finally:
+            stop.set()
+            look.shutdown()
+        built = was if built is None else built
         end = time.time() + 60
         while time.time() < end:
             route()
@@ -2491,7 +2511,7 @@ def step_search_other_server(ctx):
     """An area fetched from one server, and another one set (--other-server): the same place, walk and peak names. Without the
     option it is passed over."""
     if not ctx.other:
-        return {"skipped": "no --other-server", "error": None, "ok": True}
+        return {"skipped": "no --other-server", "error": None, "ok": None}
     ctx.only("W")
     find = Search(ctx)
     lat, lon = CIRCLES["W"]
@@ -6554,7 +6574,7 @@ def run_steps(ctx, names):
             continue
         try:
             why = ground()
-            no = {"skipped": why, "error": None, "ok": True}  # the sweep's summary names a skipped step with its reason
+            no = {"skipped": why, "error": None, "ok": None}  # the sweep's summary names a skipped step with its reason
         except Exception as e:
             why = f"{type(e).__name__}: {e}"[:300]
             no = {"ok": False, "error": f"setup, not the app: {why}; the step was not run"}

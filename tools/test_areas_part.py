@@ -995,7 +995,7 @@ class RoutePieces(unittest.TestCase):
         own = {"place": "Longmire", "walkM": 900, "peaks": ["Mount Ararat"]}
         self.reds(part.other_problems, {"own": own, "other": own}, (({"other": {**own, "walkM": None}}, "walkM is None, not 900"), ({"other": {**own, "peaks": []}}, "peaks is []")))
         self.assertIn("with its own server: no walkM", part.other_problems({"own": {**own, "walkM": None}, "other": own}))
-        self.assertTrue(part.step_search_other_server(type("C", (), {"other": ""}))["ok"])
+        self.assertIsNone(part.step_search_other_server(type("C", (), {"other": ""}))["ok"])
 
     def test_a_place_listed_twice(self):
         a = {"name": "Longmire", "kind": "village", "lat": 46.75, "lon": -121.81}
@@ -1255,7 +1255,7 @@ class ServerPieces(unittest.TestCase):  # T583a
         try:
             part.pieces_ground, part.server_pieces_ground = lambda ctx: None, lambda ctx: "no map there"
             rep = part.run(FakeCtx(), ["server-pieces"])
-            self.assertEqual(rep["steps"], [{"step": "server-pieces", "skipped": "no map there", "error": None, "ok": True, "seconds": 0}])
+            self.assertEqual(rep["steps"], [{"step": "server-pieces", "skipped": "no map there", "error": None, "ok": None, "seconds": 0}])
         finally:
             part.pieces_ground, part.server_pieces_ground = kept
 
@@ -1364,7 +1364,7 @@ class Joined(unittest.TestCase):  # T578e
         try:
             part.joined_ground = lambda ctx: "no second circle"
             rep = part.run(FakeCtx(), ["joined"])
-            self.assertEqual(rep["steps"], [{"step": "joined", "skipped": "no second circle", "error": None, "ok": True, "seconds": 0}])
+            self.assertEqual(rep["steps"], [{"step": "joined", "skipped": "no second circle", "error": None, "ok": None, "seconds": 0}])
         finally:
             part.joined_ground = kept
             part.STEPS.update(steps)
@@ -1492,6 +1492,17 @@ class PiecesOnUse(unittest.TestCase):  # T578b
         u.no_worker()
         self.assertEqual(asked, ["/areas/resume"] * 3)
 
+    def test_a_build_that_starts_as_the_download_ends_is_not_one_under_it(self):  # T578e
+        import threading
+        for ends_at, builds_at, says in ((5, 6, 0), (5, 5, 0), (9, 3, 1), (0, 1, None)):
+            now = [0]  # each look at the app is a moment later than the one before
+
+            def look(f):
+                now[0] += 1
+                return f(now[0])
+            got = part.built_under(lambda: look(lambda at: int(at > builds_at)), lambda: look(lambda at: at <= ends_at), threading.Event(), 0)
+            self.assertEqual(got, says, (ends_at, builds_at))
+
     def test_plan_problems(self):
         good = {"steps": {"distanceM": 14000.0, "asks": 2, "starts": 1, "lines": ["Preparing routes: 0 of 2 pieces", "Preparing routes: 1 of 2 pieces", "Preparing routes: 2 of 3 pieces"]},
                 "cancel": {"cancelled": True, "builtSince": 0}, "during": {"ran": True, "builtWhile": 0, "routes": ["r1", "r2"], "messageAfter": None}}
@@ -1579,9 +1590,9 @@ class Run(unittest.TestCase):
         try:
             part.pieces_ground = lambda ctx: "the server has no osm tile"
             rep = part.run(FakeCtx(), ["route-pieces"])
-            self.assertEqual((seen, rep["restoreProblems"], rep["steps"]), ([], [], [{"step": "route-pieces", "skipped": "the server has no osm tile", "error": None, "ok": True, "seconds": 0}]))
+            self.assertEqual((seen, rep["restoreProblems"], rep["steps"]), ([], [], [{"step": "route-pieces", "skipped": "the server has no osm tile", "error": None, "ok": None, "seconds": 0}]))
             rep = part.run(FakeCtx(), ["route-pieces", "held-view"])
-            self.assertEqual((seen, [(s["step"], s["ok"]) for s in rep["steps"]]), (["setup"], [("route-pieces", True), ("held-view", True)]))
+            self.assertEqual((seen, [(s["step"], s["ok"]) for s in rep["steps"]]), (["setup"], [("route-pieces", None), ("held-view", True)]))
             part.pieces_ground = lambda ctx: {}["rows"]
             rep = part.run(FakeCtx(), ["route-pieces"])
             self.assertEqual([s["ok"] for s in rep["steps"]], [False], "a phone that does not answer is no reason to skip")
