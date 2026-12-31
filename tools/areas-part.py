@@ -5858,6 +5858,21 @@ def difference_problems(r):
     return out
 
 
+def under_the_phone(dem, at, had):
+    """T636: the elevation tiles [dem] asked for, without those that the readout asks for by itself, and these: the ground where the phone is ([at], its last
+    fix), which PointRead.kt fetches behind once after a start. Each once, and only a tile that the area ([had]) does not hold: that one nobody has to fetch."""
+    left, own = list(dem), []
+    if at:
+        n = math.radians(at["lat"])
+        x, y = (at["lon"] + 180) / 360, (1 - math.asinh(math.tan(n)) / math.pi) / 2
+        for t in sorted(set(dem)):
+            z = int(t.split("/")[0])
+            if t == f"{z}/{int(x * (1 << z))}/{int(y * (1 << z))}" and not any("/dem" in k and k.endswith(f"/{t}.png") for k in had):
+                left.remove(t)
+                own.append(t)
+    return left, own
+
+
 def stored_size(names, tile, version=""):
     """The bytes of map tile [tile] among [names] (`Ctx.blocks`), of [version] where that is given; None: it is not there."""
     return next((n for k, (n, _) in names.items() if k.endswith(f"/{tile}.pbf") and "/osm" in k and (not version or f"@{version}/" in k)), None)
@@ -5873,6 +5888,7 @@ def step_refresh_difference(ctx):
         has = ctx.blocks()
         with front.lock:
             x = {"listings": front.listings, "pending": front.pending, "blocks": list(front.blocks), "tiles": sorted(front.tiles), "dem": sorted(front.dem), "low": sorted(front.low), "changed": front.tile}
+        x["dem"], x["underThePhone"] = under_the_phone(x["dem"], ctx.ask("/location").get("last"), had)
         x.update({"fetched": job.get("fetched"), "ms": job.get("elapsedMs"), "asked": len(set(x["tiles"])), "wants": sum(map(of_the_area, bare(had))), "lost": len(bare(had) - bare(has)),
                   "newer": (ctx.stands(area) or {}).get("newer"), "moved": len(set(had.items()) ^ set(has.items()))})
         return x, has
