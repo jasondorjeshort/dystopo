@@ -445,7 +445,9 @@ if ($machineLabel -and $a11yCeilingByMachine.ContainsKey($machineLabel)) { $ceil
 # T339: two-maps took 86 to 154 s in six runs on the implementer's emulator with the fixture already built (each view
 # waits up to 30 s; the online horizon outside both maps took 15 to 47 s), and a build of the four archives adds about
 # 140 s; 1500 s leaves room for a first build in a fresh checkout and a loaded emulator.
-$ceilings['two-maps'] = 1500
+# T591: the part has grown by many tasks' rows since, and waits for the maps to be read: 874 s, green, with six reboots (1200 s, not
+# counted) and the fixture built before: twice that, up to a whole 100 s.
+$ceilings['two-maps'] = 1800
 # end T339
 # T571, T610: the ceiling of areas is the sum of its steps' times, times 1.5 (T528's factor for a record), up to a whole 100 s:
 # a sum that nobody has to keep in step by hand, and -DryRun prints it. A step that tools/areas-part.py gains needs its line
