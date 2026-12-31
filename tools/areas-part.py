@@ -5905,18 +5905,19 @@ def difference_problems(r):
     return out
 
 
+DEM_DEEPEST = 15  # PointRule.MAX_ZOOM
+
+
 def under_the_phone(dem, at, had):
     """T636: the elevation tiles [dem] asked for, without those that the readout asks for by itself, and these: the ground where the phone is ([at], its last
-    fix), which PointRead.kt fetches behind once after a start. Each once, and only a tile that the area ([had]) does not hold: that one nobody has to fetch."""
+    fix) at the deepest zoom, which PointRead (TerrainRead.kt) fetches behind once after a start. Once, and only a tile that the area ([had]) does not hold: that one nobody has to fetch."""
     left, own = list(dem), []
     if at:
-        n = math.radians(at["lat"])
-        x, y = (at["lon"] + 180) / 360, (1 - math.asinh(math.tan(n)) / math.pi) / 2
-        for t in sorted(set(dem)):
-            z = int(t.split("/")[0])
-            if t == f"{z}/{int(x * (1 << z))}/{int(y * (1 << z))}" and not any("/dem" in k and k.endswith(f"/{t}.png") for k in had):
-                left.remove(t)
-                own.append(t)
+        n, side = math.radians(at["lat"]), 1 << DEM_DEEPEST
+        t = f"{DEM_DEEPEST}/{int((at['lon'] + 180) / 360 * side)}/{int((1 - math.asinh(math.tan(n)) / math.pi) / 2 * side)}"
+        if t in left and not any("/dem" in k and k.endswith(f"/{t}.png") for k in had):
+            left.remove(t)
+            own.append(t)
     return left, own
 
 

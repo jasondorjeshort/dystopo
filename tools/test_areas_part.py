@@ -2015,7 +2015,7 @@ class RefreshDifference(unittest.TestCase):  # T583b
     def test_the_ground_under_the_phone_is_not_the_refreshs(self):
         """T636: the readout reads the height where the phone is; the emulator's place, Paradise, lies south of circle A."""
         at, had = {"lat": 46.7864, "lon": -121.7366}, {"no_backup/tiles/k/dem@d/15/5302/11544.png": (9, 0)}
-        self.assertEqual(part.under_the_phone(["14/2651/5776", "15/5303/11553"], at, had), ([], ["14/2651/5776", "15/5303/11553"]))
+        self.assertEqual(part.under_the_phone(["11/331/722", "14/2651/5776", "15/5303/11553"], at, had), (["11/331/722", "14/2651/5776"], ["15/5303/11553"]), "at the deepest zoom alone")
         self.assertEqual(part.under_the_phone(["15/5302/11553", "15/5303/11552"], at, had), (["15/5302/11553", "15/5303/11552"], []), "the tiles beside it are nobody's")
         self.assertEqual(part.under_the_phone(["15/5303/11553"], at, {"no_backup/tiles/k/dem@d/15/5303/11553.png": (9, 0)}), (["15/5303/11553"], []), "the area's own")
         self.assertEqual(part.under_the_phone(["15/5303/11553"] * 2, at, had), (["15/5303/11553"], ["15/5303/11553"]), "asked for once more than by the readout")
