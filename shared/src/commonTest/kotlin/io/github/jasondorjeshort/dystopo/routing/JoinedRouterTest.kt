@@ -291,15 +291,19 @@ class JoinedRouterTest {
         }
         val built = files.keys.toMutableSet()
         val met = MetGaps()
-        private fun map(name: String, columns: IntRange, at: Long): DetailLayer = DetailLayer(name, TiledGraph(
-            emptyList(), find = { x, y -> files[x to y]?.takeIf { x in columns && (x to y) in built } }, lacking = { x, y -> (x to y) in files && (x to y) !in built },
-        ), 10, listOf(at))
-        fun route(toLon: Double = 1.3, met: MetGaps? = this.met, fits: (Long) -> Boolean = { true }) =
-            JoinedRouter(listOf(map("start", 1024..1025, tile(0.1, 0.1)), map("end", 1030..1031, tile(0.1, 1.2))), b, met = met, fits = fits).route(0.1, 0.1, 0.1, toLon, TravelMode.DRIVE)
+
+        /** Built, but answered by nobody yet: it does not hang together with the pieces at its end. */
+        val apart = HashSet<Pair<Int, Int>>()
+        private fun map(name: String, columns: IntRange): DetailLayer = DetailLayer(name, TiledGraph(
+            emptyList(), find = { x, y -> files[x to y]?.takeIf { x in columns && (x to y) in built - apart } }, lacking = { x, y -> (x to y) in files && ((x to y) !in built || (x to y) in apart) },
+        ), 11, (built - apart).filter { it.first in columns }.map { TileIds.fromZxy(11, it.first, it.second) }) // the ground of the pieces that answer, as on the phone
+        fun route(toLon: Double = 1.3, met: MetGaps? = this.met, fits: (Long) -> Boolean = { true }, hoping: (RouteResult) -> Boolean = { true }, back: Boolean = false) =
+            JoinedRouter(listOf(map("start", 1024..1025), map("end", 1030..1031)), b, met = met, fits = fits, hoping = hoping).route(0.1, if (back) toLon else 0.1, 0.1, if (back) 0.1 else toLon, TravelMode.DRIVE)
 
         /** The bytes of the pieces of the end's map, as their files' headers have them. */
         fun endBytes(): Long = built.filter { it.first >= 1030 }.sumOf { files.getValue(it).archive!!.entries.sumOf { e -> e.length.toLong() } }
         fun gaps() = met.gaps.map { it.x to it.y }
+        fun hoped() = met.hope?.tiles
 
         /** Planned, what it met built, planned again, until it meets none: the pieces of each round and the last route. */
         fun rounds(toLon: Double = 1.3): Pair<List<List<Pair<Int, Int>>>, PlannedRoute> {
@@ -372,9 +376,9 @@ class JoinedRouterTest {
         }
     }
 
-    /** Known: no search goes back from the end, so a piece that no way from the start came to is not asked for, also where a better way in runs through it. */
+    /** T578e: no way from the start came to the piece, so the search did not meet it; the way there could be runs over it. */
     @Test
-    fun aPieceOfTheEndsMapThatTheSearchDidNotMeetIsNotAskedFor() {
+    fun aPieceOfTheEndsMapThatTheSearchDidNotMeetIsAskedForWhereABetterWayRunsOverIt() {
         val b = graph(
             WayLine.of(bMotorway, 0.2 to 0.0, 0.2 to 1.0), WayLine.of(bMotorway, 0.2 to 1.0, 0.2 to 1.06),
             WayLine.of(bMotorway, 0.2 to 1.0, 0.36 to 1.0, 0.36 to 1.24), WayLine.of(bMotorway, 0.36 to 1.24, 0.34 to 1.24),
@@ -393,9 +397,98 @@ class JoinedRouterTest {
         val exit = near.join!!.handovers.single { it.side == "in" }
         assertTrue(TrackStats.distanceM(exit.aLat, exit.aLon, 0.1, 1.1) < MetGaps.toTile(0.1, 1.1, hole.first, hole.second), "the hole lies beyond the exit taken")
         assertEquals(emptyList(), w.gaps())
+        assertEquals(listOf(hole), w.hoped())
+        assertTrue(w.met.hope!!.cost!! < near.cost)
+        assertEquals(near.expanded, found(w.route(1.1, met = null)).expanded, "the answer is that of the search without it")
+        w.built += hole
+        assertEquals(whole.cost, found(w.route(1.1)).cost, 1e-6)
+        assertNull(w.hoped(), "every piece is there: nothing is looked for")
     }
 
-    /** Wherever the memory ends, the drive is a failed one and asks for no pieces; what is asked for the end's map, which is held whole, is all of it. */
+    /** T578e: the pieces of the way there could be, and no others; none where the route is as good as any over them. */
+    @Test
+    fun onlyThePiecesOfABetterWayAreHopedFor() {
+        val w = Blocks(starts, ends)
+        val whole = found(w.route())
+        w.built -= setOf(1025 to 1023, 1030 to 1023)
+        val round = found(w.route())
+        assertTrue(round.cost > whole.cost)
+        assertEquals(setOf(1025 to 1023, 1030 to 1023), w.hoped()!!.toSet())
+        w.built += w.hoped()!!
+        w.built -= 1031 to 1022
+        assertEquals(whole.cost, found(w.route()).cost, 1e-6)
+        assertEquals(emptyList(), w.hoped(), "the ways round are dearer: ${w.gaps()}")
+        assertNull(w.met.hope!!.cost)
+    }
+
+    /** T578e: nothing that could be built leads there: then no piece is worth asking for, though the search met one. */
+    @Test
+    fun aDriveThatNoPieceCanJoinHopesForNone() {
+        val w = Blocks(starts, listOf(WayLine.of(minor, 0.1 to 1.3, 0.1 to 1.35)), graph(WayLine.of(bMotorway, 0.2 to 0.36, 0.2 to 0.9), source = GraphSource("roads-z7-graph.idx", "b", "", 7, 0, drive = true)))
+        w.built -= 1025 to 1023
+        assertIs<RouteResult.Failed>(w.route())
+        assertEquals(listOf(1025 to 1023), w.gaps())
+        assertEquals(emptyList(), w.hoped())
+    }
+
+    /** T578e: a piece that is built and does not hang together with an end's yet is no wall: the way there could be runs over it to the one still to be built. */
+    @Test
+    fun aPieceThatStandsApartIsNoWall() {
+        val w = Blocks(listOf(WayLine.of(minor, 0.1 to 0.1, 0.1 to 0.2, 0.2 to 0.2), WayLine.of(bMotorway, 0.2 to 0.2, 0.2 to 0.3514)), ends)
+        w.built -= 1025 to 1023
+        w.apart += 1025 to 1022
+        assertTrue(found(w.route()).join!!.straight, "no road out of the one block that is there")
+        assertTrue((1025 to 1023) in w.hoped()!!, "${w.hoped()}")
+    }
+
+    /** T578e: no way hoped for, and still a piece helps: [r] is no answer to leave the asking at, and with [built] the drive is there. */
+    private fun assertNotRuledOut(r: RouteResult, met: MetGaps, piece: Pair<Int, Int>, built: () -> RouteResult) {
+        assertTrue(r is RouteResult.Failed || (r as RouteResult.Found).plan.join!!.straight, "$r")
+        assertEquals(emptyList(), met.hope!!.tiles)
+        assertTrue(piece in met.gaps.map { it.x to it.y }, "${met.gaps}")
+        assertFalse(met.hope!!.none(r), "a piece that was met may still help")
+        val then = built()
+        assertIs<RouteResult.Found>(then, "$then")
+    }
+
+    /** T578e, T613: an end no major road reaches takes a straight line, which the second search does not draw: the piece missing at the other end is met all the same. Both ways round. */
+    @Test
+    fun aPieceIsNotRuledOutWhereTheOtherEndNeedsAStraightLine() {
+        val hole = setOf(1025 to 1022, 1025 to 1023)
+        for (back in listOf(false, true)) {
+            val w = Blocks(listOf(WayLine.of(minor, 0.1 to 0.1, 0.1 to 0.2, 0.2 to 0.2), WayLine.of(bMotorway, 0.2 to 0.2, 0.2 to 0.3514)), listOf(WayLine.of(minor, 0.1 to 1.0549, 0.1 to 1.35)))
+            w.built -= hole
+            assertNotRuledOut(w.route(back = back), w.met, 1025 to 1023) { w.built += hole; w.route(back = back, met = null) }
+            assertEquals(listOf(if (back) "out" else "in"), straightSides(found(w.route(back = back, met = null))), "the end's own line stays, the other end's goes")
+        }
+    }
+
+    /** T578e: the missing block's road meets the major roads beyond its border, within 150 m of it or 2 km on: no major road runs over the block, and the second search finds no way out of it. */
+    @Test
+    fun aPieceIsNotRuledOutWhoseRoadMeetsTheMajorRoadsOutsideIt() {
+        for (west in listOf(0.3525, 0.37)) {
+            val w = Blocks(listOf(WayLine.of(minor, 0.1 to 0.1, 0.1 to 0.2, 0.2 to 0.2), WayLine.of(bMotorway, 0.2 to 0.2, 0.2 to eastEdge - 1e-6)), ends, graph(WayLine.of(bMotorway, 0.2 to west, 0.2 to 0.7), WayLine.of(bMotorway, 0.2 to 0.7, 0.2 to 1.5), source = GraphSource("roads-z7-graph.idx", "b", "", 7, 0, drive = true)))
+            w.built -= setOf(1025 to 1022, 1025 to 1023)
+            assertNotRuledOut(w.route(), w.met, 1025 to 1023) { w.built += setOf(1025 to 1022, 1025 to 1023); w.route(met = null) }
+            assertFalse(found(w.route(met = null)).join!!.straight, "from $west")
+        }
+    }
+
+    /** T578e: who plans may know that no piece helps this answer: then the second search is not made. */
+    @Test
+    fun noWayIsLookedForWhereNoneIsWanted() {
+        val w = Blocks(starts, ends)
+        w.built -= 1025 to 1023
+        var asked = 0
+        val all = found(w.route(fits = { asked++; true }))
+        val with = asked
+        asked = 0
+        assertEquals(all.cost, found(w.route(fits = { asked++; true }, hoping = { false })).cost)
+        assertTrue(asked < with, "$asked of $with")
+        assertEquals(emptyList(), w.hoped())
+    }
+
+    /** Wherever the memory ends, the drive is a failed one and asks for no pieces; each piece of the end's map is asked for before it is read, one by one (T578e). */
     @Test
     fun aDriveThatDoesNotFitTheMemoryIsAFailedOneAndTheNextIsPlanned() {
         val w = Blocks(starts, ends)
@@ -405,11 +498,18 @@ class JoinedRouterTest {
         assertTrue(asked.size >= 4, "a piece at each end, the end's map and the arrays: $asked")
         assertTrue(asked.all { it > 0 })
         val end = (w.endBytes() * JoinedRouter.HEAP_PER_FILE_BYTE).toLong()
-        assertTrue(asked.any { a -> asked.any { b -> a + b in end - 4..end } }, "the end's map: $end in $asked")
+        val parts = asked.filter { it < end - 4 } // the arrays are larger here
+        assertTrue(parts.size >= 4 && parts.sum() >= end - 4, "the end's map: $end in $asked")
         w.built -= 1025 to 1023
         asked.clear()
-        found(w.route(fits = { asked += it; true }))
+        val round = found(w.route(fits = { asked += it; true }, hoping = { false }))
         assertEquals(listOf(1025 to 1023), w.gaps())
+        // T578e: the search for the way there could be asks too, and a no ends that one alone.
+        var k = 0
+        assertEquals(round.cost, found(w.route(fits = { k++ < asked.size })).cost)
+        assertTrue(k > asked.size, "it asks for its arrays: $k")
+        assertNull(w.hoped())
+        assertEquals(listOf(1025 to 1023), w.gaps(), "what the first one met is still known")
         for (n in asked.indices) {
             var k = 0
             val r = assertIs<RouteResult.Failed>(w.route(fits = { k++ < n }), "question $n")
@@ -466,10 +566,10 @@ class JoinedRouterTest {
 
         private fun blocks(a: Area) = a.tiles.map { TileIds.toZxy(it) }.map { (it.x shr 3) to (it.y shr 3) }.toSet()
 
-        fun route(from: Pair<Double, Double>, to: Pair<Double, Double>, apart: Boolean = false, maxSettled: Int = Router.DEFAULT_MAX_SETTLED, fits: (Long) -> Boolean = { true }): RouteResult {
+        fun route(from: Pair<Double, Double>, to: Pair<Double, Double>, apart: Boolean = false, maxSettled: Int = Router.DEFAULT_MAX_SETTLED, met: MetGaps? = null, fits: (Long) -> Boolean = { true }): RouteResult {
             val maps = if (apart) areas.mapIndexed { i, a -> DetailLayer("area $i", pieces(blocks(a)), 14, a.tiles) }
             else listOf(DetailLayer("area 0", pieces(files.keys), 14, areas.flatMap { it.tiles }))
-            return JoinedRouter(maps, b, maxSettled = maxSettled, fits = fits).route(from.first, from.second, to.first, to.second, TravelMode.DRIVE)
+            return JoinedRouter(maps, b, maxSettled = maxSettled, met = met, fits = fits).route(from.first, from.second, to.first, to.second, TravelMode.DRIVE)
         }
     }
 
@@ -552,9 +652,11 @@ class JoinedRouterTest {
         val w = Phone(northRoads(), startArea, branchArea, island, beside, held)
         assertEquals(listOf("in"), straightSides(found(w.route(start, end))))
         w.built -= 1025 to 1023
-        val r = assertIs<RouteResult.Failed>(w.route(start, end))
+        val met = MetGaps()
+        val r = assertIs<RouteResult.Failed>(w.route(start, end, met = met))
         assertEquals(RouteFailure.NOT_CONNECTED, r.reason)
         assertEquals("missing", r.details["endRoads"])
+        assertTrue((1025 to 1023) in met.gaps.map { it.x to it.y }, "T578e: the walk from the end met it, so it is asked for: ${met.gaps}")
         assertEquals("no route across the major roads joins the two ends", r.message, "one map is not named twice")
     }
 

@@ -1086,6 +1086,20 @@ class RoutePiecesTest {
         assertEquals(3, work.built.size)
     }
 
+    /** T578e: a built piece behind a missing one hangs with no end yet: the map has nothing of it, and a drive takes it for ground still to be joined, not for the edge of the map. */
+    @Test
+    fun aPieceThatStandsApartIsStillToBeJoined() {
+        val far = Square(east.x + 1, east.y)
+        val phone = Phone(Copy("src", map = false).fill(west, east, far))
+        val cache = GraphTileCache()
+        val store = PieceStore(pieces, cache::forget)
+        fun map() = LongRoutes.pieceMap("Area", doubleArrayOf(0.0, 0.0, 1.0, 1.0), PieceFinder(store, phone.picked, setOf(west, east, far), broken = cache::isCorrupt), listOf(west), { cache }).layer()!!.pieces
+        for (s in listOf(west, far)) run(store, phone, Work()).bring(s)
+        map().let { assertTrue(it.lacks(far.x, far.y) && it.pieces(far.x, far.y).isEmpty()) }
+        run(store, phone, Work()).bring(east)
+        map().let { assertTrue(!it.lacks(far.x, far.y) && it.pieces(far.x, far.y).size == 1) }
+    }
+
     /** T578d: the map at an end of a drive knows the blocks beside its pieces that are to be built, a damaged piece's among them. */
     @Test
     fun theMapAtAnEndKnowsWhatIsStillToBeBuilt() {
