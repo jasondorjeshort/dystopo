@@ -156,6 +156,7 @@ Every task is done only when: (1) `./gradlew check` passes (existing tests plus 
 **Interacts with:** none.
 **Done when:** the parts `features-routes` and `upgrade` are green, whole, on the branch's head; `check` green.
 **Checks:** none beyond `check` and the parts.
+**Status:** merged 2026-12-31 (1a3cd9e88), judge MERGE WITH NOTES. Follow-ups: a sync before the kill in `tools/android-emu.ps1 -Stop` would protect every step from the same loss; `docs/reference/android-emulator.md` and `take_script` in `tools/device_maps.py` say `emu kill` loses the list's text, which was shown only with a sysrq cut; `route-fit` found the Mont Blanc pair "pushed but not usable" and walked on Rainier.
 
 ### T636. The areas steps and AreaStandingTest read true [the closing sweep's reds, 2026-12-31]
 
