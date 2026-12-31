@@ -106,7 +106,7 @@ object PlaceSearch {
         val busy: Boolean get() = status in BUSY
 
         fun json(): Map<String, Any?> = linkedMapOf(
-            "pack" to pack, "kind" to if (viewed) "cache" else if (area != null) "area" else "pack", "status" to status,
+            "pack" to pack, "kind" to if (viewed) "cache" else if (area != null) "area" else "map", "status" to status,
             "progress" to if (busy && total > 0) linkedMapOf("tiles" to done, "of" to total, "percent" to done * 100L / total) else null,
             "entries" to entries, "answers" to answers, "error" to error,
         ) + more()
@@ -559,7 +559,7 @@ object PlaceSearch {
         val app = DystopoApp.instance
         if (lat != null && lon != null) near = lat to lon
         val all = ensure(app)
-        val holdings = app.tiles.picks.holdings.filter { !it.off && it.vector != null }
+        val holdings = app.tiles.picks.holdings.filter { it.vector != null }
         val look = seen?.look
         var none = false
         val found = finder.find(query, lat, lon, limit, kinds, stop) {
@@ -876,7 +876,7 @@ object PlaceSearch {
      * "no-map", online "tiles-only" only through the network's own word.
      */
     fun coverage(app: DystopoApp, lat: Double, lon: Double, zoom: Double, source: String? = null): MapCoverage {
-        val maps = app.tiles.packs.holdings().filter { it.kind == io.github.jasondorjeshort.dystopo.packs.Holdings.Kind.MAP && !it.off }
+        val maps = app.tiles.packs.holdings().filter { it.kind == io.github.jasondorjeshort.dystopo.packs.Holdings.Kind.MAP }
         if (MapCoverage.inside(maps.mapNotNull { it.vector?.bounds }, lat, lon)) return MapCoverage.VECTOR
         // T264: the world overview draws but holds nothing to search or route on: read as if it were not there.
         val s = (source ?: runCatching { OnlineView.sourceAt(app, lat, lon, zoom) }.getOrNull())?.takeUnless { it == OnlineTiles.WORLD }

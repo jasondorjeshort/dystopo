@@ -76,14 +76,6 @@ import java.util.concurrent.TimeUnit
  * server ([RemoteRouter] behind a [FallbackRouter]): the phone keeps the answer as geometry, and the trip's
  * corridor download (T75) makes it work offline. Ends inside the packs never go to the server.
  *
- * T189 (ADR 0049's B), the shipped graph: before it builds (after the file on disk was found missing, stale or
- * unreadable, and again after a refusal), the worker asks [RouteSession.shippedGraphs] for a graph shipped with the pack:
- * one downloading with it, or, when a server is set, the one its catalog offers for these archives, fetched alone.
- * While that download progresses the state is `downloading` (the card's [GRAPH_DOWNLOADING]); a graph in place is opened
- * like one found on disk, and anything else (none offered, a mismatch, a wrong hash, a stall past [RouteSession.WAIT_MS])
- * falls back to the build. Each pack's status says `source` (`shipped` with the server's `builtAtMs`, or `built` with the
- * reason, `sourceDetail`).
- *
  * T559 (issue #39; ADR 0071 rules 1 and 3): a graph file that is there but not current (another format after an upgrade, or the
  * pack changed) is owed ([owed]) and built at the opening by the notified stage of [io.github.jasondorjeshort.dystopo.app.areas.DownloadWorker]
  * ("Building routes: N of M pieces"), as an area's is; a use that finds one to build asks the same stage. The build reads its
@@ -111,9 +103,7 @@ object RoutePlanner {
         @Volatile var cancelled = false
         /** T559: the pack left the phone, was switched off or changed: the build stops the same way, writes nothing and leaves no state. */
         @Volatile var stopped = false
-        @Volatile override var status = "queued" // queued, loading, downloading (T189: a shipped graph), waiting (T149: for the heap guard), building, paused (T559), ready, refused (T149), cancelled (T559), error, shallow ([SHALLOW])
-        /** T189: the shipped graph's download while the state is `downloading` (bytes, status, time waited). */
-        @Volatile var download: Map<String, Any?>? = null
+        @Volatile override var status = "queued" // queued, loading, waiting (T149: for the heap guard), building, paused (T559), ready, refused (T149), cancelled (T559), error, shallow ([SHALLOW])
         /** T149: the build's size and estimate ([RoutingGraphBuilder.measure]), its admission, and the heap through it. */
         @Volatile var size: GraphBuildSize? = null
         @Volatile var guard: HeapGuard.Admission? = null
@@ -180,9 +170,8 @@ object RoutePlanner {
             "pieces" to linkedMapOf("built" to piecesBuilt.get(), "adopted" to piecesAdopted.get(), "fetched" to piecesFetched.get(), "peakPieceBytes" to sizes?.densestEstimateBytes), // T578a
             "heapStartBytes" to heapStartBytes, "peakHeapBytes" to peakHeapBytes, // T149: the build's heap
             "guard" to (guard?.json().orEmpty() + mapOf("size" to size?.json())).takeIf { size != null || guard != null },
-            "message" to when (status) { "refused" -> GRAPH_TOO_LARGE; "downloading" -> GRAPH_DOWNLOADING; SHALLOW -> ROUTE_TILES_ONLY.takeIf { net == null }; else -> null },
-            "download" to download, // T189
-        ) + sourceJson(pack, file)
+            "message" to when (status) { "refused" -> GRAPH_TOO_LARGE; SHALLOW -> ROUTE_TILES_ONLY.takeIf { net == null }; else -> null },
+        )
 
         override val busy: Boolean get() = status in BUSY
     }
@@ -227,13 +216,7 @@ object RoutePlanner {
     private fun zoomOf(r: PackSet.Region): Int = minOf(r.osm!!.header.maxZoom, RoutingGraphBuilder.MAX_ZOOM)
 
     /** States still on their way to ready, refused, cancelled or error. */
-    private val BUSY = listOf("queued", "loading", "downloading", "waiting", "building", "paused") // T559: paused
-
-    /** T189: `source` (`shipped` or `built`, null without a graph file) and its detail, for a pack's status. */
-    private fun sourceJson(pack: String, file: File): Map<String, Any?> {
-        val d = runCatching { RouteSession.shippedGraphs.source(pack, file) }.getOrNull()
-        return linkedMapOf("source" to d?.get("source"), "sourceLine" to if (d?.get("source") == "shipped") GRAPH_SHIPPED else null, "sourceDetail" to d)
-    }
+    private val BUSY = listOf("queued", "loading", "waiting", "building", "paused") // T559: paused
 
     /** T149: a refused build is asked again by the next use after this long (not sooner: the heap rarely frees faster). */
     const val REFUSED_RETRY_MS = 30_000L
@@ -581,7 +564,7 @@ object RoutePlanner {
         if (rebuild) squares.forEach { RoutePieces.store.remove(it) }
         val mark = readMark(s.file)
         val built = !rebuild && wasBuilt(s)
-        var old = looked.old
+        val old = looked.old
         s.first = !rebuild && mark == null && !s.file.isFile // T578b: no build of it ever ended, nor is there a graph of it from before
         if (old == null && s.file.isFile) s.file.delete() // of other archives, or older than version 8: nothing to take over
         fun look() = look(app, s, squares, old)
@@ -610,16 +593,7 @@ object RoutePlanner {
             if (!rebuild && mark?.let { it.word == AreaRouting.BuildMark.CANCELLED && it.stamp == s.stamp } == true) throw Cancelled()
             GraphBuilds.last = s
             GraphBuilds.askUnlessWatched(s.buildId, "routes of ${s.buildName} not current at their load")
-            // What there is answers while the rest is brought up to date.
-            fun answer() { look().takeIf { it.files.isNotEmpty() && old != null }?.let { s.net = it; s.answers.countDown() } }
             checkpoint(s)
-            // T189: a graph shipped with the pack (downloading with it, or offered by the server for these archives) is waited for
-            // and taken over instead of a build; none, a mismatch or a stall falls back to building (ADR 0049).
-            if (!rebuild && old == null && !built && !FileAreas.isMount(s.pack) && RouteSession.shippedGraphs.awaitShipped(s.pack, s.vector, s.dem) { p -> stopPoint(s); s.status = "downloading"; s.download = p }) {
-                old = oldGraph(app, regionOf(app, s))
-                if (old == null) s.rebuildReason = "the shipped graph did not match the archives"
-                answer()
-            }
             s.status = "building"
             HeapGuard.watch("graph").use { w ->
                 s.heapStartBytes = w.startBytes
@@ -794,7 +768,6 @@ object RoutePlanner {
         fun ended(): GraphBuilds.End? = if (plan == null || !route || ask?.busy == true) null else missing().takeIf { it.isNotEmpty() }?.let { m -> endedWithout(plan.cancelled, ask?.status, m.any { it in plan.refused }) }
         fun anything() = (if (points.isEmpty()) states.values.any { it.net != null } else points.size > 2 && RouteBlocks.along(points).any(finder::has) || points.size <= 2 && around.flatten().any(finder::has))
         if (route) {
-            if (missing().isNotEmpty() && awaitShipped(wanted, points, deadline)) finder = RoutePieces.finder(app, exact)
             missing().takeIf { it.isNotEmpty() }?.let { m ->
                 ask = RouteAsk.ask(m, plan!!)?.also { RouteAsk.await(it, left()) }
                 finder = RoutePieces.finder(app, exact)
@@ -862,16 +835,6 @@ object RoutePlanner {
     }
 
     private fun State.holds(p: Pair<Double, Double>): Boolean = p.second in bounds[0]..bounds[2] && p.first in bounds[1]..bounds[3]
-
-    /** T578b: with a server set, a pack an end lies in may get its graph from there (T189): its answer is waited for, before pieces are built. True when it was waited for. */
-    private fun awaitShipped(wanted: List<State>, ends: List<Pair<Double, Double>>, deadline: Long): Boolean {
-        if (remote() == null) return false
-        val at = wanted.filter { s -> ends.any { s.holds(it) } }
-        fun comes(s: State) = s.net == null && s.status in listOf("queued", "loading", "downloading")
-        if (at.none(::comes)) return false
-        while (at.any(::comes) && SystemClock.elapsedRealtime() < deadline) Thread.sleep(100)
-        return true
-    }
 
     /**
      * The packs' own router. T102: descriptions and messages in the units preference. T282: Plan drives for (least time on
@@ -1106,7 +1069,7 @@ object RoutePlanner {
         val each = regions.map { r ->
             states[r.osm!!.file.path]?.takeIf { it.matches(r) }?.json() ?: run {
                 val f = File(r.osm.file.absoluteFile.parentFile, RoutingGraph.fileNameFor(r.osm.file.name))
-                linkedMapOf("pack" to r.name, "status" to "idle", "file" to f.path, "bytes" to f.takeIf { it.isFile }?.length(), "decoder" to TileService.decoderName) + sourceJson(r.name, f) // T57; T189
+                linkedMapOf("pack" to r.name, "status" to "idle", "file" to f.path, "bytes" to f.takeIf { it.isFile }?.length(), "decoder" to TileService.decoderName) // T57
             }
         }
         return LinkedHashMap(each.first()) + linkedMapOf(
@@ -1150,7 +1113,7 @@ object RoutePlanner {
 
     /**
      * T49: the graph files of a vector archive, for deleting a pack: the current name and the pre-T49 one
-     * (`<pack>-graph.idx`), whichever exist; T559: also its mark; T189: also a shipped graph's download part (`.part`) and a build's `.tmp`.
+     * (`<pack>-graph.idx`), whichever exist; T559: also its mark; T189: also the part (`.part`) of a graph's download and a build's `.tmp`.
      */
     fun graphFiles(vector: File): List<File> {
         val dir = vector.absoluteFile.parentFile
@@ -1160,8 +1123,7 @@ object RoutePlanner {
 
     /**
      * T49: drops the loaded graph of pack [name] (being deleted, or its graph file replaced by an imported or downloaded one). T559:
-     * a build of it stops ([stop]), and with its archive gone no graph file, part or mark is left; one still waiting for the
-     * shipped graph goes on and opens the file that came.
+     * a build of it stops ([stop]), and with its archive gone no graph file, part or mark is left.
      */
     @Synchronized
     fun forget(name: String) {

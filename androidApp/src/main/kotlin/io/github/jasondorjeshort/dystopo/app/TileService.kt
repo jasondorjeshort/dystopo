@@ -276,7 +276,7 @@ class HeldTiles(
         val key = HeldBlock.keyOver(role.layer, z, x, y)
         val cut = if (z !in EDGE_ZOOMS) emptyList() else onlyMaps.filter { m ->
             val c = m.coverage(role)
-            !m.off && c != null && PackPrecedence.overlaps(c, z, x, y, role.zooms) && !PackPrecedence.contains(c, key.z, key.x, key.y, role.zooms)
+            c != null && PackPrecedence.overlaps(c, z, x, y, role.zooms) && !PackPrecedence.contains(c, key.z, key.x, key.y, role.zooms)
         }
         if (cut.isEmpty()) return at(role, z, x, y).firstOrNull { !bytes || it.bytes != null }?.let(::Drawn)
         val all = at(role, z, x, y).toList()

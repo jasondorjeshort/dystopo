@@ -27,7 +27,6 @@ import io.github.jasondorjeshort.dystopo.app.Foreground
 import io.github.jasondorjeshort.dystopo.app.MainActivity
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
 import io.github.jasondorjeshort.dystopo.app.routing.AreaRouting
-import io.github.jasondorjeshort.dystopo.app.routing.GRAPH_DOWNLOADING
 import io.github.jasondorjeshort.dystopo.app.routing.GraphBuild
 import io.github.jasondorjeshort.dystopo.app.routing.GraphBuilds
 import kotlinx.coroutines.CancellationException
@@ -490,9 +489,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         }
 
         /** T473: the build's notification: the area's name, "Building routes: N of M pieces" with a progress bar, Cancel. */
-        private fun notificationBuild(context: Context, b: GraphBuild): Notification = notificationBuild(context, b.buildId, b.buildName, b.done, b.total, b.status)
+        private fun notificationBuild(context: Context, b: GraphBuild): Notification = notificationBuild(context, b.buildId, b.buildName, b.done, b.total)
 
-        private fun notificationBuild(context: Context, id: String, name: String, done: Int, total: Int, status: String? = null): Notification {
+        private fun notificationBuild(context: Context, id: String, name: String, done: Int, total: Int): Notification {
             val nm = context.getSystemService(NotificationManager::class.java)
             if (nm.getNotificationChannel(CHANNEL) == null) nm.createNotificationChannel(NotificationChannel(CHANNEL, CHANNEL_NAME, NotificationManager.IMPORTANCE_LOW))
             val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
@@ -503,7 +502,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             val b = Notification.Builder(context, CHANNEL)
                 .setSmallIcon(android.R.drawable.stat_notify_sync)
                 .setContentTitle(name)
-                .setContentText(if (status == "downloading") GRAPH_DOWNLOADING else buildText(done, total)) // T559: a pack's graph from the server (T189)
+                .setContentText(buildText(done, total))
                 .setProgress(total.coerceAtLeast(0), done.coerceIn(0, total.coerceAtLeast(0)), total <= 0)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
@@ -663,7 +662,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         /** T473: the notification for the build of [r] (the build's notification) through [host]; false when refused. */
         private suspend fun tryForegroundBuild(ctx: Context, host: Host, r: GraphBuilds.Owing, run: Run): Boolean {
             val st = r.now()
-            return host.show(notificationBuild(ctx, r.id, r.name, st?.done ?: 0, st?.total ?: 0, st?.status), run.notificationId, run, "the routes of ${r.name}")
+            return host.show(notificationBuild(ctx, r.id, r.name, st?.done ?: 0, st?.total ?: 0), run.notificationId, run, "the routes of ${r.name}")
         }
 
         /**

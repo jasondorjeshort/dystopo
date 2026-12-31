@@ -100,10 +100,6 @@ object ShippedGraph {
         else -> null
     }
 
-    /** The first graph entry of [derived] usable with these fingerprints, or null. */
-    fun pick(derived: List<DerivedFile>, fingerprint: String, demFingerprint: String): DerivedFile? =
-        derived.firstOrNull { mismatch(it, fingerprint, demFingerprint) == null }
-
     /** The first graph entry of [derived] this build can read at all (format, version, tile zoom), whatever its fingerprints. */
     fun readable(derived: List<DerivedFile>): DerivedFile? = derived.firstOrNull { d ->
         d.kind == DerivedFile.KIND_GRAPH && d.format == DerivedFile.FORMAT_GRAPH && d.version == GraphTileFile.VERSION && d.tileZoom == GraphTiler.ZOOM

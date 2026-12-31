@@ -41,7 +41,7 @@ class PickedPlaces(
     private val held: HeldTiles, private val pick: (BlockKey) -> HeldBlock, holdings: List<Holdings.Holding>, private val wholeTo: (Holdings.Holding) -> Int = { it.vector!!.maxZoom },
     private val sizes: LookSizes = LookSizes(null), private val size: (HeldTile) -> Long?,
 ) {
-    private val holdings = holdings.filter { it.vector != null && !it.off && (it.kind == Holdings.Kind.MAP || it.kind == Holdings.Kind.AREA) }
+    private val holdings = holdings.filter { it.vector != null && (it.kind == Holdings.Kind.MAP || it.kind == Holdings.Kind.AREA) }
     private val ends = this.holdings.associate { it.id to wholeTo(it) }
 
     /**

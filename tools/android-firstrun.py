@@ -309,6 +309,15 @@ CARD_CHOICES = [
 ]
 
 
+# The card's title, and its titles while the first map downloads or is imported ("Download the map around me" is hidden meanwhile).
+CARD_TITLES = ("No map on this phone yet", "Downloading your first map", "Importing your first map")
+
+
+def card_up(texts):
+    """Whether the first-run card is among the texts on screen."""
+    return any(t in texts for t in CARD_TITLES)
+
+
 def scroll_card(dev, nodes, up=True):
     """One swipe inside what scrolls: up shows what is below. On the first-run card that is above its pinned links (a swipe
     below them lands on the map, or on an update card); on a sheet, the screen's middle."""
@@ -594,7 +603,7 @@ def run(args):
         t0 = time.time()
         while time.time() - t0 < args.timeout:
             nodes = dev.nodes()
-            if dev.find("^Delete$", nodes) and not dev.find("^Downloading", nodes):
+            if dev.find("^(Delete$|On this phone as )", nodes) and not dev.find("^Downloading", nodes):
                 break
             failed = next((t for t in dev.texts(nodes) if "failed" in t.lower()), None)
             if failed:
@@ -607,7 +616,7 @@ def run(args):
         dev.tap_text("^Close$")
         time.sleep(2)
         texts = dev.texts()
-        if "No map on this phone yet" in texts:
+        if card_up(texts):
             return {"ok": False, "error": "the card is still up after the pack was installed", "png": dev.screencap("choose-card")[0], "listPng": list_png}
         return {"pack": args.choose_pack, "waitS": wait, "listPng": list_png, "png": done_png}
 
@@ -625,7 +634,7 @@ def run(args):
             fail = next((t for t in texts if t.startswith("Download failed") or "permission is off" in t or t.startswith("No location yet")), None)
             if fail:
                 return {"ok": False, "error": fail, "progress": seen[-12:], "png": dev.screencap("download-failed")[0]}
-            if "No map on this phone yet" not in texts and not prog:
+            if not card_up(texts) and not prog:
                 return {"progress": seen[-12:], "waitS": round(time.time() - t0, 1), "png": dev.screencap("downloaded")[0]}
             time.sleep(2)
         return {"ok": False, "error": f"the card was still up after {args.timeout} s", "progress": seen[-12:], "png": dev.screencap("download-timeout")[0]}
@@ -689,7 +698,7 @@ def run(args):
                 msg = next((t for t in texts if t.startswith(("Added ", "This file is on the phone already", "Import failed"))), None)
                 if msg and msg.startswith("Import failed"):
                     return {"ok": False, "error": msg, "png": dev.screencap("import-failed")[0]}
-                if "No map on this phone yet" not in texts and "Importing" not in " ".join(texts):
+                if not card_up(texts) and "Importing" not in " ".join(texts):
                     return {"message": msg, "pickerPng": picker_png, "png": dev.screencap("imported")[0], "waitS": round(time.time() - t0, 1)}
                 time.sleep(2)
             return {"ok": False, "error": "the card was still up after the import", "png": dev.screencap("import-timeout")[0]}
@@ -839,7 +848,7 @@ def run_direct(args):
             fail = next((t for t in texts if t.startswith("Download failed") or "permission is off" in t or t.startswith("No location yet")), None)
             if fail:
                 return {"ok": False, "error": fail, "progress": seen[-12:], "png": dev.screencap("download-failed")[0]}
-            if "No map on this phone yet" not in texts and not prog:
+            if not card_up(texts) and not prog:
                 return {"progress": seen[-12:], "waitS": round(time.time() - t0, 1), "png": dev.screencap("downloaded")[0]}
             time.sleep(2)
         return {"ok": False, "error": f"the card was still up after {args.timeout} s", "progress": seen[-12:], "png": dev.screencap("download-timeout")[0]}

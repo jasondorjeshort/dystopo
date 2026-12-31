@@ -93,14 +93,12 @@ class ShippedGraphTest {
     @Test
     fun matchRule() {
         assertNull(ShippedGraph.mismatch(graph, fp, demFp))
-        assertEquals(graph, ShippedGraph.pick(listOf(graph), fp, demFp))
         assertTrue(ShippedGraph.mismatch(graph, "v1:other", demFp)!!.startsWith("fingerprint mismatch"))
         assertTrue(ShippedGraph.mismatch(graph, fp, "")!!.startsWith("elevation fingerprint mismatch"), "a phone with no DEM does not take a graph built with one")
         val next = GraphTileFile.VERSION + 1
         assertEquals("routing graph version $next, expected ${GraphTileFile.VERSION}", ShippedGraph.mismatch(graph.copy(version = next), fp, demFp))
         assertTrue(ShippedGraph.mismatch(graph.copy(key = graph.key + ("tileZoom" to 12)), fp, demFp)!!.startsWith("graph tile zoom 12"))
         assertTrue(ShippedGraph.mismatch(graph.copy(format = "OTHER"), fp, demFp)!!.startsWith("format"))
-        assertNull(ShippedGraph.pick(listOf(graph.copy(version = next)), fp, demFp))
         assertNull(ShippedGraph.readable(listOf(graph.copy(version = next))), "a version this build does not read is never fetched")
         // A graph built without a DEM matches a pack without one.
         val noDem = DerivedFile.graph("v-outdoors-graph.idx", "/out/v-outdoors-graph.idx", 9, graphSha, fp, "")

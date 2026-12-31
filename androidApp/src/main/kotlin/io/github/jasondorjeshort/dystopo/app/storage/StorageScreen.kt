@@ -139,7 +139,7 @@ fun StorageScreen() {
                 val choices = (i["budgetChoicesMb"] as List<Long>)
                 val totalBytes = ((budget?.get("totalMb") as? Number)?.toLong() ?: 0L) * BudgetPlan.MB
                 val free = (i["freeBytes"] as? Number)?.toLong() ?: 0L
-                for ((key, s) in stores) if (key != Storage.PACKS) StoreRow(key, s, choices, totalBytes, free, OfflineMapsLine.of(stores), ::act) // T576: the maps are one row
+                for ((key, s) in stores) if (key != Storage.MAP_FILES) StoreRow(key, s, choices, totalBytes, free, OfflineMapsLine.of(stores), ::act) // T576: the maps are one row
                 @Suppress("UNCHECKED_CAST")
                 (i["refresh"] as? Map<String, Any?>)?.let { RefreshSection(it, ::act) } // T443d
             }
@@ -526,12 +526,12 @@ internal class OfflineMapsLine(val bytes: Long, val files: Long) {
     private fun sizeText(b: Long) = io.github.jasondorjeshort.dystopo.app.areas.OfflineMapList.sizeText(b)
 
     companion object {
-        /** The routes and places made from the maps are counted in `packs` but lie in no map file: they go with the offline maps. */
+        /** The routes and places made from the maps are counted in `mapFiles` but lie in no map file: they go with the offline maps. */
         fun of(stores: Map<String, Map<String, Any?>>): OfflineMapsLine {
             fun bytes(m: Any?) = ((m as? Map<*, *>)?.get("bytes") as? Number)?.toLong() ?: 0L
-            val packs = stores[Storage.PACKS]
-            val made = bytes(packs?.get("routingPieces")) + ((packs?.get("searchShardsBytes") as? Number)?.toLong() ?: 0L)
-            return OfflineMapsLine(bytes(stores[Storage.PINNED]) + made, bytes(packs) - made)
+            val files = stores[Storage.MAP_FILES]
+            val made = bytes(files?.get("routingPieces")) + ((files?.get("searchShardsBytes") as? Number)?.toLong() ?: 0L)
+            return OfflineMapsLine(bytes(stores[Storage.PINNED]) + made, bytes(files) - made)
         }
     }
 }

@@ -14,7 +14,8 @@ import io.github.jasondorjeshort.dystopo.app.packs.PackManager
  *   card's message, the "around me" step (`aroundMe`, `fix`, `box`), the region download, the last import
  *   and the last server test. T220: what the card draws: `body` (the state's sentence), `choices` in order (`id`
  *   `download|look|server|import`, `label`, `sentence`, `weight` `filled|outlined|text`, `primary`), `primary` (the filled
- *   choice's id), `notNowLine`, `estimateBytes` (null: no fix or no source yet, and the card names no size).
+ *   choice's id; null while the first map downloads, when `download` is not among the choices), `title`, `downloading` and `line` (what the card
+ *   says of a map on its way, the same after a restart), `notNowLine`, `estimateBytes` (null: no fix or no source yet, and the card names no size).
  *   T332: `noPack` is "the phone holds no map" ([MapMessage]: no open region and no downloaded area, once the area records
  *   are read); `mapHolds` the rule's inputs (`opened`, `regions`, `areas`, `online`), `mapMessage` what the map chose last
  *   (`opening`, `nothingHeld`, `nothingHeldOnline`, `outside`, `none`), `viewInside` (the last visible box shares a part

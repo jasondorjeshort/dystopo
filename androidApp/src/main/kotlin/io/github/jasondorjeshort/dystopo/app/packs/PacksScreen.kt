@@ -318,7 +318,7 @@ private fun OfflineMapsScreen(manager: PackManager, close: () -> Unit) {
     LaunchedEffect(rows.size) { PacksUi.localRows = rows.size }
     LaunchedEffect(Areas.rowWanted, yours.size, byApp.size) { // T576: a tap on the map asked for a row
         val id = Areas.rowWanted ?: return@LaunchedEffect
-        val own = yours.indexOfFirst { it.recordId == id }
+        val own = yours.indexOfFirst { it.recordId == id || it.id == id }
         val app = byApp.indexOfFirst { it.recordId == id }
         val first = ITEMS_BEFORE_ROWS + 1
         if (own >= 0) listState.scrollToItem(first + own) else if (app >= 0) listState.scrollToItem(first + maxOf(1, yours.size) + 2 + app) else return@LaunchedEffect

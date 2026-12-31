@@ -55,10 +55,10 @@ private val Line = Color(0xFFE2D8C6)
 private val Red = Color(0xFFB0302A)
 private val Link = Color(0xFF2C7BB6)
 
-private class CardUi(val server: String,val progress: String?, val importing: Boolean, val direct: Boolean, val notice: String? = null)
+private class CardUi(val server: String, val view: FirstRunView, val direct: Boolean, val notice: String? = null)
 
 /**
- * T79: the first-run card over the map while no pack is installed: what is missing and the ways to get a map, each
+ * T79: the first-run card over the map while no pack is installed: what is missing, or that the first map downloads ([firstRunView]), and the ways to get a map, each
  * with its sentence and one of them filled ([firstRunChoices], T220). The choices scroll when the font scale outgrows
  * the screen; the progress, the message and the two links stay in view under them. Hidden while the pack list or the settings sheet is open, and after "Not now"
  * (then [fallback], the plain no-pack line, shows when the map is empty). Drawn by one line in the map screen,
@@ -80,14 +80,7 @@ fun FirstRunCard(message: MapMessage?, blank: Boolean = true) {
         }
     }
     val ui = remember(tick) {
-        val manager = PackManager.get(app)
-        val imp = manager.importState
-        val progress = when {
-            manager.importRunning -> "Importing: ${mb((imp["bytesDone"] as? Number)?.toLong() ?: 0L)}" + ((imp["bytesTotal"] as? Number)?.toLong()?.let { " of ${mb(it)}" } ?: "")
-            FirstRun.aroundMe == "locating" -> "Finding your location..."
-            else -> FirstRun.progressLine() ?: if (manager.downloads.activeCount() > 0) "Downloading a map..." else null
-        }
-        OnlineService.get(app).let { o -> CardUi(AppSettings.server, progress, manager.importRunning, o.isDirect, if (o.isDirect) o.direct.notice() else null) }
+        OnlineService.get(app).let { o -> CardUi(AppSettings.server, FirstRun.view(app), o.isDirect, if (o.isDirect) o.direct.notice() else null) }
     }
     // T106 (a T95 follow-up): a trip, a planned route or navigation owns the bottom of the map; the card, drawn after
     // them, covered the trip card after a relaunch with no pack (online, or a trip synced in). It comes back when they close.
@@ -155,8 +148,8 @@ fun FirstRunCard(message: MapMessage?, blank: Boolean = true) {
             // scroll with the choices, so every action stays reachable.
             val allScroll = FirstRunCardUiState.allScroll
             val footer: @Composable () -> Unit = {
-                ui.progress?.let { BasicText(it, style = TextStyle(color = if (it.startsWith("Download failed")) Red else Accent, fontSize = 13.sp)) }
-                FirstRun.message?.let { BasicText(it, style = TextStyle(color = if (it.contains("failed") || it.contains("permission")) Red else Accent, fontSize = 13.sp)) }
+                ui.view.line?.let { BasicText(it, style = TextStyle(color = if (it.startsWith("Download failed")) Red else Accent, fontSize = 13.sp)) }
+                FirstRun.message?.takeIf { it != ui.view.line }?.let { BasicText(it, style = TextStyle(color = if (it.contains("failed") || it.contains("permission")) Red else Accent, fontSize = 13.sp)) }
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         BasicText(Screens.SETTINGS, Modifier.clickable { SettingsUi.open(io.github.jasondorjeshort.dystopo.app.settings.SettingsLayout.SERVER_GROUP) }.padding(vertical = 4.dp), style = TextStyle(color = Link, fontSize = 14.sp, fontWeight = FontWeight.Bold))
@@ -170,12 +163,12 @@ fun FirstRunCard(message: MapMessage?, blank: Boolean = true) {
                     .layout { m, c -> m.measure(c).let { p -> FirstRunCardState.bodyPx = p.height; layout(p.width, p.height) { p.place(0, 0) } } } // T320: the body's height for the rule
                     .verticalScroll(scroll),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                BasicText("No map on this phone yet", Modifier.onGloballyPositioned { FirstRunCardState.headTop(it.positionInRoot().y) }, style = TextStyle(color = Ink, fontSize = 19.sp, fontWeight = FontWeight.Bold))
+                BasicText(ui.view.title, Modifier.onGloballyPositioned { FirstRunCardState.headTop(it.positionInRoot().y) }, style = TextStyle(color = Ink, fontSize = 19.sp, fontWeight = FontWeight.Bold))
                 BasicText(firstRunBody(ui.server, ui.direct, ui.notice), style = TextStyle(color = Muted, fontSize = 13.sp))
-                val choices = firstRunChoices(ui.server, ui.direct, FirstRun.estimateBytes, AppSettings.units)
-                val firstFilled = choices.firstOrNull { it.weight == ChoiceWeight.FILLED }
+                val choices = firstRunChoices(ui.server, ui.direct, FirstRun.estimateBytes, AppSettings.units, ui.view.downloading)
+                val first = choices.firstOrNull { it.weight == ChoiceWeight.FILLED } ?: choices.first() // the import is always there
                 choices.forEach { c ->
-                    ChoiceBlock(c, c === firstFilled) {
+                    ChoiceBlock(c, c === first) {
                         FirstRun.message = null
                         when (c.id) {
                             "download" -> FirstRun.downloadAroundMe()
@@ -195,16 +188,17 @@ fun FirstRunCard(message: MapMessage?, blank: Boolean = true) {
 /** T220: a choice and its sentence: a filled or outlined button, or a text action. */
 @Composable
 private fun ChoiceBlock(choice: FirstRunChoice, measured: Boolean, onClick: () -> Unit) {
+    val measure = if (measured) Modifier.onGloballyPositioned { FirstRunCardState.actionBottom(it.positionInRoot().y + it.size.height) } else Modifier // T323
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
         if (choice.weight == ChoiceWeight.TEXT) {
-            BasicText(choice.label, Modifier.clickable(onClick = onClick).padding(vertical = 4.dp), style = TextStyle(color = Link, fontSize = 15.sp, fontWeight = FontWeight.SemiBold))
+            BasicText(choice.label, measure.clickable(onClick = onClick).padding(vertical = 4.dp), style = TextStyle(color = Link, fontSize = 15.sp, fontWeight = FontWeight.SemiBold))
         } else {
             val filled = choice.weight == ChoiceWeight.FILLED
             BasicText(
                 choice.label,
                 style = TextStyle(color = if (filled) Paper else Accent, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center),
                 modifier = Modifier.fillMaxWidth()
-                    .let { m -> if (measured) m.onGloballyPositioned { FirstRunCardState.actionBottom(it.positionInRoot().y + it.size.height) } else m } // T323
+                    .then(measure)
                     .background(if (filled) Accent else Paper, RoundedCornerShape(10.dp))
                     .border(1.dp, Accent, RoundedCornerShape(10.dp))
                     .clickable(onClick = onClick)
@@ -214,6 +208,10 @@ private fun ChoiceBlock(choice: FirstRunChoice, measured: Boolean, onClick: () -
         BasicText(choice.sentence, style = TextStyle(color = Muted, fontSize = 13.sp))
     }
 }
+
+/** The card's line while files are copied in, of [PackManager.importState]. */
+internal fun importLine(imp: Map<String, Any?>): String =
+    "Importing: ${mb((imp["bytesDone"] as? Number)?.toLong() ?: 0L)}" + ((imp["bytesTotal"] as? Number)?.toLong()?.let { " of ${mb(it)}" } ?: "")
 
 private fun mb(bytes: Long) = String.format(Locale.US, "%.1f MB", bytes / 1048576.0)
 

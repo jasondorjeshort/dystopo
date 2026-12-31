@@ -87,6 +87,7 @@ class MapMessageTest {
     fun whichAreasCount() {
         assertTrue(MapMessage.heldArea("done", isPack = false))
         assertTrue(MapMessage.heldArea("partial", isPack = false))
+        assertFalse(MapMessage.heldArea("partial", isPack = false, empty = true)) // stopped before anything came
         assertFalse(MapMessage.heldArea("tiles", isPack = false)) // still downloading: the card's progress line says so
         assertFalse(MapMessage.heldArea("failed", isPack = false))
         assertFalse(MapMessage.heldArea("cancelled", isPack = false))

@@ -60,8 +60,7 @@ import java.util.concurrent.atomic.AtomicLong
  * just verified (or, for an update, kept) ([ShippedGraph.mismatch]); it is checked by size, SHA-256 and its header,
  * then installed beside the vector archive (`<archive>-graph.idx`) once the archives are. A graph that does not match,
  * fails its hash or fails to download is left out with the reason (`graph` in the job's JSON): never a failed pack;
- * the phone builds its own (ADR 0033 §2). [startGraph] fetches a graph alone for a pack already on the device (the
- * route planner's third fetch point, [ShippedGraphs]).
+ * the phone builds its own (ADR 0033 §2). T590: a graph is no longer fetched alone for a map already on the phone.
  *
  * T222: a job says what happened in plain words ([DownloadStatus], `word`, `sentence` and `actions` in its JSON). A job picked up
  * at launch reads as paused until its first new bytes: with no network it stays `paused`, without trying, and goes on when a
@@ -79,6 +78,10 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
 
     /** T592: the log (a warning when there is an exception); a test, where Android's is absent, sets its own. */
     internal var log: (String, Throwable?) -> Unit = { m, e -> if (e == null) Log.i(PackManager.TAG, m) else Log.w(PackManager.TAG, m, e) }
+
+    /** T590: called when a job is over for now, done, paused, failed or cancelled, and counts no more ([activeCount]); on any thread. */
+    internal var over: () -> Unit = { MapFiles.arrived() }
+    internal var clock: () -> Long = { SystemClock.elapsedRealtime() }
 
     /**
      * One file of a job: an archive ([role]), or (T189) a role-less derived file ([role] null, [kind] `graph`), whose
@@ -113,7 +116,6 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
 
     inner class Job(
         val source: PackSource,
-        val activate: Boolean,
         val createdAt: Long,
         /** T53: replace the installed pack of this name (only the archives listed in [files] with a URL). */
         val update: Boolean = false,
@@ -122,9 +124,6 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
         /** T189: the routing graph shipped with the pack (its entry and absolute URL), fetched after the archives when it matches. */
         val shipped: DerivedFile? = null,
         val shippedUrl: String? = null,
-        /** T189: a job that fetches only the graph of a pack already on the device ([startGraph]), beside [graphTarget]. */
-        val graphOnly: Boolean = false,
-        graphTarget: File? = null,
     ) {
         val name get() = source.name
         // The (small, optional) vector archive first: the DEM getting its final name is what makes the
@@ -135,7 +134,7 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
         )
         /** T189: the shipped graph's file job (null when none is shipped): after the archives, never failing the job. */
         val graph: FileJob? = if (shipped == null || shippedUrl == null) null else FileJob(
-            null, shippedUrl, graphTarget ?: File(dir, RoutingGraph.fileNameFor(PackNames.fileName(source.name, PackRole.VECTOR))), optional = true, kind = shipped.kind,
+            null, shippedUrl, File(dir, RoutingGraph.fileNameFor(PackNames.fileName(source.name, PackRole.VECTOR))), optional = true, kind = shipped.kind,
         ).also { it.expectSha256 = shipped.sha256; it.expectBytes = shipped.bytes }
 
         /** The archives and the graph: what the byte counts add up. */
@@ -186,9 +185,9 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
         fun json(): Map<String, Any?> {
             val done = bytesDone
             val total = bytesTotal
-            val elapsed = if (sessionStartedAt == 0L) 0L else (finishedAt ?: SystemClock.elapsedRealtime()) - sessionStartedAt
+            val elapsed = if (sessionStartedAt == 0L) 0L else (finishedAt ?: clock()) - sessionStartedAt
             return linkedMapOf(
-                "name" to name, "state" to state, "error" to error, "activate" to activate, "createdAt" to createdAt, // T96: the Share screen hides a peer's failure from before its state changed
+                "name" to name, "state" to state, "error" to error, "createdAt" to createdAt, // T96: the Share screen hides a peer's failure from before its state changed
                 "update" to update, "catalog" to catalog,
                 "bytesDone" to done, "bytesTotal" to total,
                 "percent" to percent,
@@ -197,7 +196,7 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
                 "failure" to failure?.key, "shortBytes" to shortBytes, "resumedAtLaunch" to resumedAtLaunch,
             ) + status().json() + linkedMapOf(
                 "files" to files.map { it.json() },
-                "graph" to graph?.json(), "graphOnly" to graphOnly, // T189
+                "graph" to graph?.json(), // T189
             )
         }
     }
@@ -211,7 +210,6 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
         files: Map<PackRole, Triple<String, String, Long>>,
         unchanged: Set<PackRole>,
         update: Boolean,
-        activate: Boolean,
         catalog: Map<String, Any?>,
         /** T189: the routing graph shipped with the pack and its absolute URL; fetched after the archives when it matches them. */
         shipped: DerivedFile? = null,
@@ -222,7 +220,7 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
         require(files.isNotEmpty() || (update && unchanged.isNotEmpty())) { "the map '$name' has no archive to download" }
         val source = PackSource(name, files[PackRole.DEM]?.first.orEmpty(), files[PackRole.VECTOR]?.first.orEmpty())
         return enqueue(source, update) {
-            Job(source, activate, System.currentTimeMillis(), update, catalog, shipped, shippedUrl).also { job ->
+            Job(source, System.currentTimeMillis(), update, catalog, shipped, shippedUrl).also { job ->
                 for (f in job.files) {
                     val e = files[f.role]
                     when {
@@ -231,23 +229,6 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
                         else -> f.status = "missing"
                     }
                 }
-            }
-        }
-    }
-
-    /**
-     * T189: fetches only the routing graph [shipped] (at [url]) of pack [name], already on the device with its vector
-     * archive [vector] (and [dem]): the graph lands beside [vector] once its size, hash, header and fingerprints check out.
-     * The planner's third fetch point ([ShippedGraphs]): a pack whose graph is missing, stale or refused, and a server
-     * whose catalog offers one for these archives. A job already running for the pack is returned instead.
-     */
-    fun startGraph(name: String, vector: File, dem: File?, shipped: DerivedFile, url: String, catalog: Map<String, Any?>): Job {
-        require(PackNames.isValidName(name)) { "invalid map name '$name'" }
-        val source = PackSource(name, dem?.path.orEmpty(), vector.path)
-        return enqueue(source, update = true) {
-            Job(source, false, System.currentTimeMillis(), update = true, catalog = catalog, shipped = shipped, shippedUrl = url, graphOnly = true,
-                graphTarget = File(vector.absoluteFile.parentFile, RoutingGraph.fileNameFor(vector.name))).also { job ->
-                job.files.forEach { it.status = "unchanged" }
             }
         }
     }
@@ -268,12 +249,21 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
         }
     }
 
-    /** Re-queues the downloads recorded on disk (the app was killed or restarted mid-download). */
+    /**
+     * Re-queues the downloads recorded on disk (the app was killed or restarted mid-download). T590: the fetch of a graph alone that an
+     * older app began is no job here, so its map is not busy and becomes an area; its state file goes, its part file stays as it is.
+     */
     fun resumePending() {
         val files = stateDir.listFiles { f -> f.name.endsWith(".json") }.orEmpty()
         for (f in files) {
             val job = try {
-                savedJob(f.readText())
+                val saved = DownloadStatus.Saved.parse(f.readText())
+                if (saved.graphOnly) {
+                    log("the fetch of ${saved.name}'s graph alone, by an older app, is not resumed", null)
+                    f.delete()
+                    continue
+                }
+                savedJob(saved)
             } catch (e: IOException) { // T592: not read is not unreadable: the next start tries again
                 log("the download state ${f.name} could not be read; kept", e)
                 continue
@@ -294,16 +284,15 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
         }
     }
 
-    /** The job a state file's [text] describes; throws when it cannot be parsed. */
-    private fun savedJob(text: String): Job {
-        val m = DownloadStatus.Saved.parse(text)
+    /** The job that the state file [m] describes; throws when it cannot be read as one. */
+    private fun savedJob(m: DownloadStatus.Saved): Job {
         val source = PackSource(m.name, m.demUrl, m.vectorUrl)
         val g = m.graph
         @Suppress("UNCHECKED_CAST")
         val shipped = (g?.get("entry") as? Map<String, Any?>)?.let(DerivedFile::parse)
         val job = Job(
-            source, m.activate, m.createdAt, m.update, m.catalog,
-            shipped, g?.get("url") as? String, m.graphOnly, (g?.get("target") as? String)?.let(::File),
+            source, m.createdAt, m.update, m.catalog,
+            shipped, g?.get("url") as? String,
         )
         job.graph?.let { gj ->
             gj.total = (g?.get("total") as? Number)?.toLong()
@@ -412,6 +401,7 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
             listOfNotNull(File(dir, RoutingGraph.fileNameFor(PackNames.fileName(name, PackRole.VECTOR)) + ".part"), job?.graph?.part) // T189
         parts.forEach { it.delete() }
         if (job != null) executor.execute { parts.forEach { it.delete() } }
+        if (had) over()
         return had
     }
 
@@ -429,7 +419,7 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
     private fun save(job: Job) {
         if (job.cancelled) return
         val m = linkedMapOf(
-            "name" to job.name, "demUrl" to job.source.demUrl, "vectorUrl" to job.source.vectorUrl, "activate" to job.activate,
+            "name" to job.name, "demUrl" to job.source.demUrl, "vectorUrl" to job.source.vectorUrl,
             "createdAt" to job.createdAt, "restarts" to job.restarts, "update" to job.update, "catalog" to job.catalog,
             "files" to job.files.map {
                 mapOf(
@@ -437,10 +427,9 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
                     "expectSha256" to it.expectSha256, "expectBytes" to it.expectBytes,
                 )
             },
-            "graphOnly" to job.graphOnly,
-            // T189: the shipped graph: its entry, URL, target and resume validators (a build before T189 ignores the key).
+            // T189: the shipped graph: its entry, URL and resume validators (a build before T189 ignores the key).
             "graph" to job.graph?.let { g ->
-                mapOf("entry" to job.shipped?.json(), "url" to g.url, "target" to g.target.path, "total" to g.total, "etag" to g.etag, "lastModified" to g.lastModified, "date" to g.date)
+                mapOf("entry" to job.shipped?.json(), "url" to g.url, "total" to g.total, "etag" to g.etag, "lastModified" to g.lastModified, "date" to g.date)
             },
         )
         val f = File(stateDir, "${job.name}.json")
@@ -467,7 +456,7 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
     private fun run(job: Job) {
         if (job.cancelled) return
         job.state = "running"
-        job.sessionStartedAt = SystemClock.elapsedRealtime()
+        job.sessionStartedAt = clock()
         prime(job)
         try {
             if (job.awaitingFirstBytes && !online()) throw Offline()
@@ -478,29 +467,25 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
                 fetch(job, f)
             }
             job.graph?.let { fetchGraph(job, it) } // T189: after the archives verify; never fails the job
-            if (!job.graphOnly && (job.update || job.catalog != null)) {
+            if (job.update || job.catalog != null) {
                 manager.installUpdate(job.name, job.files.filter { it.status == "verified" }.map { it.part to it.target }, job.files.filter { it.status == "missing" }.mapNotNull { it.role })
             }
             job.files.filter { it.status == "verified" }.forEach { it.status = "done" }
             job.graph?.takeIf { it.status == "verified" }?.let { installGraph(job, it) }
-            job.finishedAt = SystemClock.elapsedRealtime()
-            if (!job.graphOnly) job.catalog?.let { c -> manager.catalogClient.recordInstalled(job.name, c, job.files.filter { it.sha256 != null && it.role != null }.associate { it.role!! to (it.target to it.sha256!!) }) }
+            job.finishedAt = clock()
+            job.catalog?.let { c -> manager.catalogClient.recordInstalled(job.name, c, job.files.filter { it.sha256 != null && it.role != null }.associate { it.role!! to (it.target to it.sha256!!) }) }
             job.state = "done"
             File(stateDir, "${job.name}.json").delete()
-            Log.i(PackManager.TAG, "downloaded pack ${job.name}: ${job.bytesDone} bytes${if (job.update) " (update)" else ""}${job.graph?.let { ", graph ${it.status}${it.reason?.let { r -> " ($r)" } ?: ""}" } ?: ""}")
-            when {
-                job.graphOnly -> {}
-                job.update -> manager.onUpdated(job.name)
-                else -> manager.onDownloaded(job.name, job.activate)
-            }
+            log("downloaded ${job.name}: ${job.bytesDone} bytes${if (job.update) " (update)" else ""}${job.graph?.let { ", graph ${it.status}${it.reason?.let { r -> " ($r)" } ?: ""}" } ?: ""}", null)
+            if (job.update) manager.onUpdated(job.name) else manager.onDownloaded(job.name)
         } catch (_: Cancelled) {
             job.state = "cancelled"
         } catch (_: Offline) {
             job.state = "paused"
             watchNetwork()
         } catch (e: HashMismatch) {
-            Log.w(PackManager.TAG, "download of ${job.name} rejected: ${e.message}")
-            job.finishedAt = SystemClock.elapsedRealtime()
+            log("download of ${job.name} rejected: ${e.message}", null)
+            job.finishedAt = clock()
             job.error = e.message
             job.failure = DownloadStatus.Failure.DAMAGED
             job.state = "failed"
@@ -509,13 +494,15 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
             job.files.forEach { it.part.delete() }
             job.graph?.part?.delete()
         } catch (e: Exception) {
-            Log.w(PackManager.TAG, "download of ${job.name} failed", e)
-            job.finishedAt = SystemClock.elapsedRealtime()
+            log("download of ${job.name} failed", e)
+            job.finishedAt = clock()
             job.error = e.message ?: e.javaClass.simpleName
             job.failure = DownloadStatus.classify(e)
             job.shortBytes = (e as? NotEnoughSpace)?.shortBytes ?: if (job.failure == DownloadStatus.Failure.SPACE) shortBy(job.remainingBytes()) else null
             job.state = "failed"
             // The state file stays, so the next app start (or a new POST) resumes from the part file.
+        } finally {
+            over()
         }
     }
 
@@ -652,8 +639,7 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
             when (f.status) {
                 "verified" -> f.part
                 "done" -> f.target
-                "unchanged" -> if (job.graphOnly) File(if (role == PackRole.VECTOR) job.source.vectorUrl else job.source.demUrl).takeIf { it.isFile }
-                    else manager.catalog().firstOrNull { it.name == job.name }?.let { p -> if (role == PackRole.VECTOR) p.vector else p.dem }
+                "unchanged" -> manager.catalog().firstOrNull { it.name == job.name }?.let { p -> if (role == PackRole.VECTOR) p.vector else p.dem }
                 else -> null
             }
         }
@@ -667,7 +653,7 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
         if (why != null) {
             g.status = "skipped"
             g.reason = why
-            Log.i(PackManager.TAG, "graph shipped with ${job.name} not taken: $why")
+            log("graph shipped with ${job.name} not taken: $why", null)
             return
         }
         try {
@@ -711,7 +697,7 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
         f.status = "verified"
     }
 
-    /** T189: moves a verified graph in beside its vector archive, drops the planner's open graph of the pack and records where it came from. */
+    /** T189: moves a verified graph in beside its vector archive, drops the planner's open graph of the pack. */
     private fun installGraph(job: Job, g: FileJob) {
         try {
             ReplaceFile.replace(g.part, g.target) // T592: a graph already there stays when this fails
@@ -722,9 +708,8 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
             return
         }
         g.status = "done"
-        // Reopened from the new file on the next use; a graph fetched alone is opened by the planner that waits for it.
-        if (!job.graphOnly) io.github.jasondorjeshort.dystopo.app.routing.RoutePlanner.forget(job.name)
-        job.shipped?.let { manager.catalogClient.recordGraph(job.name, g.target, g.sha256 ?: it.sha256, it, job.catalog) }
+        // Reopened from the new file on the next use.
+        io.github.jasondorjeshort.dystopo.app.routing.RoutePlanner.forget(job.name)
     }
 
     private fun copy(job: Job, f: FileJob, conn: RangeConn, append: Boolean) {

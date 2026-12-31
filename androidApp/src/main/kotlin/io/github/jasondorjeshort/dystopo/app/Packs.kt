@@ -145,13 +145,8 @@ class Pack(val name: String, val file: File, private val tiles: PackTiles, val b
  * The primary pack ([name], stored in `files/packs/active`, set by
  * [io.github.jasondorjeshort.dystopo.app.packs.PackManager.activate]) is where the map starts, the units seeding and what the
  * contour warm-up prepares; it decides no tile. [dem] and [osm] are its archives.
- *
- * T342: a map switched off ("Use on this phone" off) is not opened, so nothing that reads maps through this set (the tile
- * server, the terrain reads, search, routing, peers' tiles) sees it; [off] names those on the phone. The state is a field
- * of the map's area records ([io.github.jasondorjeshort.dystopo.app.areas.Areas.Record.off]) and, for a map no record
- * names, a list beside the stored primary ([OFF_FILE]); a primary that is off leaves the stored choice alone.
  */
-class PackSet(val regions: List<Region>, val glyphDir: File?, val name: String? = null, val world: Pack? = null, val notOpened: List<NotOpened> = emptyList(), val off: List<String> = emptyList()) {
+class PackSet(val regions: List<Region>, val glyphDir: File?, val name: String? = null, val world: Pack? = null, val notOpened: List<NotOpened> = emptyList()) {
     /**
      * T352: an archive [open] left closed: [pack] its pack, [archive] `dem` or `osm`, [file] its name, [reason] why (the
      * exception, or `short: <bytes> of <expected> bytes`), [dropped] whether the whole pack is left out (`GET /packs` `notOpened`).
@@ -280,8 +275,7 @@ class PackSet(val regions: List<Region>, val glyphDir: File?, val name: String? 
 
     /**
      * T354: the opened maps and the world overview as the lookup's holdings ([Holdings.tile]): each map's vector and elevation
-     * archives' zooms and boxes, and T565b the tiles they hold of a block. The maps that are off are not opened:
-     * `Areas.areaHoldings` lists them.
+     * archives' zooms and boxes, and T565b the tiles they hold of a block.
      */
     fun holdings(): List<Holdings.Holding> = regions.map { it.holding } + listOfNotNull(worldHolding)
 
@@ -356,9 +350,9 @@ class PackSet(val regions: List<Region>, val glyphDir: File?, val name: String? 
         }
 
         /**
-         * T342: the list beside [ACTIVE_FILE] of the maps that are off, one name a line. T444c (spec §3): every off map (its want's
-         * `off`, written by `PackManager.setOff` and at the import), so a build before the want store, which reads only this file
-         * and the records it cannot see under the stubs, keeps it off too.
+         * T342: the list beside [ACTIVE_FILE] of the maps that an app with the switch had turned off, one name a line. No map is off here
+         * (T589); the list is read and kept by the import of an old area list, for an older app over this one, and a name leaves it
+         * when its map is an area or is deleted.
          */
         const val OFF_FILE = "off"
 
@@ -377,18 +371,13 @@ class PackSet(val regions: List<Region>, val glyphDir: File?, val name: String? 
             f.writeText(next.sorted().joinToString("\n", postfix = "\n"))
         }
 
-        /** T342: every map that is off: those in [OFF_FILE] and those an area record marks off (T444c: a pack want in `wants.json`). */
-        fun offNames(roots: List<File>): Set<String> =
-            storedOff(roots) + roots.firstOrNull()?.let { io.github.jasondorjeshort.dystopo.app.areas.offPacksIn(File(it, io.github.jasondorjeshort.dystopo.app.areas.Areas.DIR)) }.orEmpty()
-
         /**
          * Opens every pack that has a DEM whose archives open and are complete (a truncated vector archive is
          * left out, the pack's DEM still shows), and (T65) every vector-only pack whose archive opens and is
-         * complete. [skip] names packs to leave closed (being deleted); T342: [off] the maps that are off, left closed too.
+         * complete. [skip] names packs to leave closed (being deleted).
          */
-        fun open(roots: List<File>, skip: Set<String> = emptySet(), off: Set<String> = offNames(roots), mounts: List<Mount> = emptyList()): PackSet {
-            val onPhone = catalog(roots).filter { it.name !in skip }
-            val packs = onPhone.filter { it.name !in off } // T342
+        fun open(roots: List<File>, skip: Set<String> = emptySet(), mounts: List<Mount> = emptyList()): PackSet {
+            val packs = catalog(roots).filter { it.name !in skip }
             val active = storedActive(roots)
             val was = mounts.firstOrNull { m -> m.pack != null && m.pack == active && m.dem != null && packs.none { it.name == active } } // T587: the primary pack is an area by now
             val stored = if (was != null) null else PackNames.chooseActive(packs.map { PackFileSet(it.name, it.dem?.name, it.vector?.name) }, active)
@@ -436,7 +425,7 @@ class PackSet(val regions: List<Region>, val glyphDir: File?, val name: String? 
             val world = roots.firstOrNull()?.let { File(it, WORLD_FILE) }?.takeIf { it.isFile }?.let { open(it, WORLD_NAME) }
             roots.firstOrNull()?.let { File(it, WORLD_FILE) }?.let { f -> failed[f]?.let { notOpened += NotOpened(WORLD_NAME, "osm", f.name, it, dropped = true) } }
             if (notOpened.isNotEmpty()) runCatching { android.util.Log.w("Dystopo", "PackSet.open: " + notOpened.joinToString("; ") { it.line }) } // T352: one logcat line (none in JVM tests)
-            return PackSet(regions + filed, glyphs, primary, world, notOpened, onPhone.map { it.name }.filter { it in off }) // T342: off maps are filtered before opening, so never in notOpened
+            return PackSet(regions + filed, glyphs, primary, world, notOpened)
         }
     }
 }

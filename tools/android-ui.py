@@ -1041,6 +1041,7 @@ TRACKS_SCREEN = "^Tracks and routes$"
 TRACKS_LIST = r"^(Tracks and routes|Tracks · \d+|Sync status)$"
 SAVED_GPX = r"^Saved .* as a GPX file$"
 FIRST_RUN = "No map on this phone yet"
+FIRST_RUN_ANY = "^(No map on this phone yet|(Downloading|Importing) your first map)$"  # the card, also while the first map comes
 
 
 def release_with_pack(dev, args, apk=None, grant=True, fresh=True, before_open=None):
@@ -1919,11 +1920,12 @@ def set_drive_pref(dev, key, label, line):
     dev.tap(dev.find(f"^{label}$", nodes))
     seen, nodes = dev.wait_for("^" + re.escape(line), 8)
     # A longer line (Least fuel's wraps to two) pushes the values down under the sheet's edge, and the dump still gives
-    # their old bounds: one swipe up (the row is the page's last, so the page stops at its end), then read again.
+    # their old bounds: one short swipe up, then the row sought again. T590: a swipe may carry the page past the row, which
+    # has others below it.
     w, h, _d = screen(dev)
-    dev.shell("input", "swipe", str(w // 2), str(h * 5 // 6), str(w // 2), str(h * 5 // 12), "400")
+    dev.shell("input", "swipe", str(w // 2), str(h * 6 // 10), str(w // 2), str(h * 5 // 10), "400")
     time.sleep(1.0)
-    nodes = dev.nodes()
+    _n, nodes = scroll_to(dev, DRIVE_ROW, "^" + DRIVE_PREFS[-1][1] + "$")
     _, r = dev.frame()
     on = chosen(r, nodes, [p[1] for p in DRIVE_PREFS])
     png = dev.save(f"drive-row-{key}", r)
@@ -2006,10 +2008,45 @@ def pack_list(dev, name):
     return {"rows": texts[:30], "names": any(re.search(name, t, re.I) for t in texts), "png": png}
 
 
+def remove_map(dev, name):
+    """T590: the map `name` removed as a user does it: its row in Offline maps opened, Remove, and Remove under the question.
+    A map file is an area's soon after the start, and its map stays when the file alone is deleted. False: no such row."""
+    dev.tap_text(PACKS_CHIP, timeout=10)
+    time.sleep(2)
+    try:
+        row = "^" + re.escape(name) + "$"
+        w, h, _d = screen(dev)
+        for want in (row, "^Remove$"):
+            for _ in range(6):
+                n, _nodes = dev.wait_for(want, 3)
+                if n:
+                    break
+                dev.shell("input", "swipe", str(w // 2), str(h * 7 // 10), str(w // 2), str(h * 5 // 10), "400")
+                time.sleep(0.8)
+            if not n:
+                if want == row:
+                    return False
+                raise RuntimeError(f"no Remove on the row {name}")
+            dev.tap(n)
+            time.sleep(1)
+        asks, nodes = dev.wait_for("^Cancel$", 10)
+        if not asks:
+            raise RuntimeError(f"Remove of {name} asks nothing (texts: {dev.texts(nodes)[-20:]})")
+        dev.tap(dev.find("^Remove$", nodes))
+        end = time.time() + 30
+        while dev.find(row):
+            if time.time() > end:
+                raise RuntimeError(f"{name} is on the list 30 s after its Remove")
+            time.sleep(1)
+        return True
+    finally:
+        close_sheet(dev)
+
+
 def restore_drive(dev, pack, before, pushed):
-    """T300: puts back what the drive step changed, on success and on failure alike: the pack files the step pushed itself
-    are removed (`pushed`; a pack that was there before is left), the app cold-started (whatever the step left open is
-    gone, and the app reads its packs folder at start), and Plan drives for set back to `before` (the key the row showed
+    """T300: puts back what the drive step changed, on success and on failure alike: the app cold-started (whatever the step
+    left open is gone), the map of the files the step pushed itself removed (`pushed`; a pack that was there before is left)
+    by its row (T590, `remove_map`) and what is left of its files deleted, and Plan drives for set back to `before` (the key the row showed
     before the step; nothing is set when it could not be read); then the row opened again and Offline maps, each
     captured and read back: the row filled at `before`, no row naming the pack. Each part is tried whatever the one
     before it did; what failed is in `errors`."""
@@ -2022,16 +2059,18 @@ def restore_drive(dev, pack, before, pushed):
             out["errors"].append(f"{what}: {type(e).__name__}: {e}")
             return None
 
+    # A cold start whatever the step left open (a card, a sheet, a pop-up); the app reads its packs folder at start.
+    attempt("cold start", lambda: (open_map(dev, *PARADISE, 13, cold=True), time.sleep(8)))
     if pushed:
-        for f in pushed:
+        out["byRow"] = attempt("remove the map", lambda: remove_map(dev, pack))
+        rest = [f for f in pushed if f in (attempt("list the packs", lambda: pack_files(dev)) or pushed)]
+        for f in rest:
             attempt(f"remove {f}", lambda f=f: dev.shell("rm", "-f", f"{EXTERNAL}/packs/{f}"))
         left = attempt("list the packs", lambda: pack_files(dev))
         out["packFiles"] = left
         out["removed"] = [f for f in pushed if left is not None and f not in left]
         if len(out["removed"]) < len(pushed):
             out["errors"].append(f"pack files not removed: {sorted(set(pushed) - set(out['removed']))}")
-    # A cold start whatever the step left open (a card, a sheet, a pop-up); the app reads its packs folder at start.
-    attempt("cold start", lambda: (open_map(dev, *PARADISE, 13, cold=True), time.sleep(8)))
     if before:
         label, line = next((lab, ln) for k, lab, ln in DRIVE_PREFS if k == before)
         row = attempt("set the row back", lambda: set_drive_pref(dev, "restore", label, line))
@@ -4296,7 +4335,7 @@ def part_upgrade(args):
         return {"from": st["old"], "to": st["new"], "ok": bool(st["new"][0] and st["old"][0] and st["new"][0] > st["old"][0])}
 
     def survived():
-        card, _ = dev.wait_for(FIRST_RUN, 6)
+        card, _ = dev.wait_for(FIRST_RUN_ANY, 6)
         r = map_settled(dev, "new-map")
         texts = dev.texts(tracks_list(dev))
         tracks, states = parse_track_rows(texts), track_states(texts)
@@ -6029,10 +6068,11 @@ ROW_STATE = r"^(Downloading|Waiting|Paused|Saved|Not finished|Download stopped)"
 
 def pack_saved(texts, saved_before=0):
     """A catalog download finished: the catalog row's INSTALLED (or the Packs screen's words), `Saved as` on the first-run
-    card, or one more row of the one list reading Saved than before the tap (another map's row may read Saved already)."""
+    card, or one more row of the one list reading Saved than before the tap (another map's row may read Saved already).
+    T590: the map is made an area at once: its row reads "Tidying this map", and the catalog's says which area it is."""
     if any(t in ("INSTALLED", "ACTIVE", "ON MAP", "IN USE") for t in texts):
         return True
-    if any(re.match(r"^(Installed|Saved as)", t) for t in texts):
+    if any(re.match(r"^(Installed|Saved as|Tidying this map|On this phone as)", t) for t in texts):
         return True
     return texts.count("Saved") > saved_before
 
@@ -6885,7 +6925,7 @@ def part_update(args):
 
     def survived():
         open_map(dev, *PARADISE, 13, cold=True)
-        card, _ = dev.wait_for(FIRST_RUN, 6)
+        card, _ = dev.wait_for(FIRST_RUN_ANY, 6)
         r = map_settled(dev, "new-map")
         texts = dev.texts(tracks_list(dev))
         tracks, counts = parse_track_rows(texts), list_counts(texts)  # T557: the list's own counts beside the rows read

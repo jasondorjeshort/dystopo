@@ -99,7 +99,7 @@ class StorageRowsTest {
     fun oneLineSaysWhatOfflineMapsTake() {
         val mb = 1L shl 20
         fun stores(packs: Long, pieces: Long, shards: Long, pinned: Long) = mapOf<String, Map<String, Any?>>(
-            Storage.PACKS to mapOf("bytes" to packs + pieces + shards, "routingPieces" to mapOf("bytes" to pieces, "files" to 2), "searchShardsBytes" to shards),
+            Storage.MAP_FILES to mapOf("bytes" to packs + pieces + shards, "routingPieces" to mapOf("bytes" to pieces, "files" to 2), "searchShardsBytes" to shards),
             Storage.PINNED to mapOf("bytes" to pinned),
         )
         val none = OfflineMapsLine.of(stores(0L, 5 * mb, 2 * mb, 300 * mb))

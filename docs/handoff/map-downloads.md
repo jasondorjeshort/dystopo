@@ -1,18 +1,20 @@
 # Map downloads
 
-Updated: 2026-12-30, at commit c73309e47, by D62 (main session, first checkout)
+Updated: 2026-12-30, at commit 4c2462d43, by D62 (main session, first checkout)
 Summary: active; the map download design of ADR 0089; wave 62 builds the rest and ships as v0.1.62-alpha
 Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task.md` (first section), the `wave` skill, wave 62 in `docs/TASKS.md` (its plan: `docs/tasks/wave-61.md`); on the first PC first `out/wave61-state.md` (gitignored, serves wave 62 too: commands, reviews, agents; read its last lines first)
 
 ## Now
 
-- **T590** (`task/T590`, b0ea254b5, CI green) is with its implementer: it takes in `main` with T589, then its device runs. The review by reading found no way to lose a map; its six points and the first-start card are built.
-- Code on `main` since v0.1.61-alpha: T583b, T585, T586, T587, T587b, T589, T618, T619, T620, T621, T622; no hold. The weekly meter read 66 % (resets Dec 31, 21:00; hold 97).
+- **T578e** (`task/T578e`, 00966e132, CI green): the app code is reviewed (a second forward search, not a search back); its device turn runs now, then the reviewer's verdict on it.
+- **T590b** (`task/T590b`): the first-start card stays after a failure; code and CI only until the emulator is free.
+- **T591** (`task/T591`): the tools and docs; code first, device runs after the two above.
+- Code on `main` since v0.1.61-alpha: T583b, T585, T586, T587, T587b, T589, T590, T618, T619, T620, T621, T622; no hold. The weekly meter read 66 % (resets Dec 31, 21:00; hold 97).
 
 ## Next
 
-1. T590: the device runs (`features`, `features-routes`, `upgrade`, `first-run`, `areas-part.py` server pieces and import-area, `network`, two catalogue maps with little room, a kill during the unpacking after an arrival, the app in the background after an arrival, two restarts). An independent verifier, the merge.
-2. T591, and T578e (in the wave for certain, the owner on 2026-12-30: "578e can fit into this wave."): its implementer works on code and the PC replay beside T590, its device runs come when the emulator lane is free, its merge after T590's. T591 also looks at the a11y screen `first-run`, which moves `files/packs` aside and cannot pass since T587, and the single early reads of `two-maps` (T589's Status line).
+1. T578e: its device evidence judged, `main` taken in (both touch `tools/areas-part.py`), the merge. T590b: `first-run` and two frames, a small check, the merge.
+2. T591: also the a11y screen `first-run`, which moves `files/packs` aside and cannot pass since T587, and the single early reads of `two-maps` (T589's Status line). Its device runs: `two-maps`, `a11y`.
 3. The closing sweep, whole, and v0.1.62-alpha. It adds: the update from v0.1.60, a graph rebuild on a device, a two-phone run (`tools/android-two-phones.py`, 21 GB free), nav-landscape, summit-log, the checks in the board's Later that were made weaker, and `edit-shape`. The areas steps need `out/areas-cache` (`python -I tools/areas-cache.py check`). `pieces-plan` was red in both whole `areas` runs (an idea of 2026-12-28); `startup` can be red by `tiles` alone. The release notes' lines are in the Status lines of T586, T587 and T587b.
 4. At the close: the update from the base (Hatchery `main` 8ff857e held both carry-backs) and T595's follow-ups carried back. T608 (another session's) stays off `main` until v0.1.62-alpha.
 5. Wave 63 is preplanned on the board (its section in `docs/TASKS.md`: T604 with T623, T624 to T634); before launch: the bugs of v0.1.62-alpha, each entry re-read, the surveys, the critic. Triage (the scan): predictions are due since 2026-12-01 (`docs/ideas/2026-12-11-adr-predictions-due-checklist.md`).

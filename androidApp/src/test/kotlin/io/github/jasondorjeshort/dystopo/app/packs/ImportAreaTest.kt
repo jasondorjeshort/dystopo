@@ -142,6 +142,8 @@ class ImportAreaTest {
         }
 
         override fun areas(): Set<String>? = list?.keys?.toSet()
+        var listWhole = true
+        override fun listWhole() = listWhole
         override fun record(a: FileAreas.Area): Boolean = saves.also { if (it) list?.put(a.id, a.name) }
         override fun reopen() { reopened++ }
         override fun isWhole(id: String) = id in whole
@@ -573,6 +575,26 @@ class ImportAreaTest {
     }
 
     /** The app's copy is there, but is another file by now: it brings nothing back, and what was replaced is counted as with no copy. */
+    /** T590: a start that lost the area list touches no file, but what the user removes in it still gives the file's map back at once. */
+    @Test
+    fun aRemovalGivesTheFileBackThoughTheListWasLost() {
+        val (p, a, _) = unpacked("given-back")
+        p.listWhole = false
+        p.update(a.id)
+        p.files.giveBack("new")
+        assertEquals(setOf("new"), p.list!!.keys, "the new area is on the list: it stays in the file's place")
+        assertEquals("new", p.files.get(a.id)!!.updating)
+        p.removeNew()
+        p.files.work()
+        assertEquals(emptySet(), p.list!!.keys, "the work of such a start does nothing")
+        val had = p.blocks(a.id)
+        p.files.giveBack("new")
+        assertEquals(setOf(a.id), p.list!!.keys)
+        assertNull(p.files.get(a.id)!!.updating)
+        assertEquals(had, p.blocks(a.id), "nothing is deleted")
+        assertTrue(p.reopened > 0)
+    }
+
     @Test
     fun aChangedCopyBringsNothingBack() {
         val (p, a) = unpacked("a")
@@ -720,7 +742,7 @@ class ImportAreaTest {
         p.files.work(); p.start(); p.files.begin()
         assertTrue(p.files.get(a.id)!!.archives.all { it.gone })
         p.start()
-        val set = PackSet.open(listOf(p.root), off = emptySet(), mounts = p.files.mounts())
+        val set = PackSet.open(listOf(p.root), mounts = p.files.mounts())
         assertEquals(listOf(a.mount), set.regions.map { it.name })
         assertEquals(copy, set.regions.single().osm!!.metadata)
         assertEquals("Rainier", copy["name"])

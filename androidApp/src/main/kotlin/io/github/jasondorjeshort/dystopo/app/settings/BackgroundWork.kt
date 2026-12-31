@@ -227,7 +227,7 @@ object BackgroundWorkState {
         val routes = runCatching { routes(app) }.getOrDefault(emptyList())
         val search = runCatching { PlaceSearch.peek(app).map { BackgroundWork.SearchIndex(it.status, it.done, it.total) } }.getOrDefault(emptyList())
         val job = AreaDownload.job?.takeIf { it.running }
-        val packs = runCatching { PackManager.get(app).downloads.snapshot() }.getOrDefault(emptyList()).filter { it["graphOnly"] != true }
+        val packs = runCatching { PackManager.get(app).downloads.snapshot() }.getOrDefault(emptyList())
         val downloads = BackgroundWork.Downloads(
             area = job?.name, areaPercent = job?.let { (it.json()["percent"] as? Number)?.toInt() }, areasWaiting = AreaDownload.queued.size,
             packsRunning = packs.count { it["state"] == "running" }, packsWaiting = packs.count { it["state"] == "queued" },
