@@ -25,12 +25,13 @@ Built once: `build` writes the archives to out/two-maps/ with fixture.json, the 
 finds every archive and the same recipe builds nothing (`built: []`). `--from <folder>` copies a set built elsewhere
 (the sweep's -DataDir) when its fixture.json matches, instead of building. A changed recipe rebuilds every archive.
 
-`install` moves every other map on the phone aside (files/packs/*.pmtiles and the external files dir's packs to
-files/two-maps-aside/ and packs-aside/), pushes the pair, restarts the app and reads GET /packs and GET /debug/startup (the
-start trace's `head.packs`, the count of maps it found): ok when both maps are open and the count is 2. `restore` deletes the
-pair, moves the aside maps back, turns airplane mode off and restarts the app; idempotent, and ok only when the network is
-back, no fixture file is left in files/packs (`fixtureLeft`), nothing is left aside (`asideLeft`) and the app lists neither
-map. T454: the sweep runs it before its two-maps part (a stopped run's aside) and after it whatever its exit, because a
+`install` takes everything the phone holds of maps and areas aside (tools/device_maps.py, `Aside`: a map file is an area once the
+app has seen it, so no list of files would do), pushes the pair, restarts the app and reads GET /packs and GET /debug/startup (the
+start trace's `head.packs`, the count of maps it found): ok when both maps are open and the count is 2. `restore` deletes what
+is there of maps, the pair and its areas with it, puts the phone's own back, turns airplane mode off and restarts the app; idempotent
+(with nothing aside it takes only the pair's files), and ok only when the network is back, no fixture file is left in files/packs
+(`fixtureLeft`), nothing is left aside (`asideLeft`) and the app lists neither map. T454: the sweep runs it before its two-maps
+part (a stopped run's aside) and after it whatever its exit, because a
 part killed by PID (a timeout, the emulator guard) never reaches its own restore: `--when`, `--part-exit` and `--out`. Glyphs and sprites are the ones the boot
 pushed (android-emu.ps1); nothing here needs Gradle on the device side.
 
@@ -58,11 +59,13 @@ _spec = importlib.util.spec_from_file_location("android_debug", os.path.join(HER
 ad = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ad)
 
+sys.path.insert(0, HERE)  # python -I leaves the script's folder off the path
+import device_maps  # noqa: E402
+
 PACKAGE = ad.DEBUG_PACKAGE
 EXTERNAL = f"/sdcard/Android/data/{PACKAGE}/files"
 OUT_DIR = os.path.join("out", "two-maps")
 EXTRACT = "north-america-us-washington-latest.osm.pbf"
-ASIDE = "two-maps-aside"  # under the app's files dir (run-as) and the external files dir
 
 # The recipe. A change here rebuilds every archive (fixture.json's `recipe` no longer matches).
 MAPS = [
@@ -310,29 +313,25 @@ def pack_names(packs_json):
 
 
 def read_maps(dev):
-    """What the phone says it holds: GET /packs (names, in use, the primary) and GET /debug/startup's head.packs."""
+    """What the phone says it holds: GET /packs (names, in use) and GET /debug/startup's head.packs."""
     st, packs, err = dev.call("/packs")
     names, in_use = pack_names(packs)
     st2, trace, err2 = dev.call("/debug/startup")
     head = (trace or {}).get("head") or {}
-    return {"packs": names, "inUse": in_use, "active": (packs or {}).get("active"),
+    return {"packs": names, "inUse": in_use,
             "startupPacks": int(head["packs"]) if str(head.get("packs", "")).isdigit() else None,
             "errors": [e for e in (err, err2) if e]}
+
+
+def own_maps(dev):
+    return device_maps.Aside(lambda *a, timeout=60: dev.adb(*a, timeout=timeout)[1], PACKAGE)
 
 
 def install(dev, out_dir=OUT_DIR):
     t0 = time.time()
     folder = os.path.join(REPO, out_dir)
     rep = {"serial": dev.serial, "maps": [m["name"] for m in MAPS]}
-    # Every other map aside, in both roots (an earlier part may have pushed to either); a second install finds them there.
-    # The fixture's own files are deleted, never moved aside (a second install would otherwise put them back at the restore).
-    names = " ".join(n for m in MAPS for n in files_of(m).values())
-    dev.runas(f"rm -f {' '.join('files/packs/' + n for n in names.split())}; true")
-    dev.runas(f"mkdir -p files/{ASIDE} && for f in files/packs/*.pmtiles; do [ -f \"$f\" ] && mv \"$f\" files/{ASIDE}/; done; true")
-    dev.shell(f"mkdir -p {EXTERNAL}/{ASIDE} && for f in {EXTERNAL}/packs/*.pmtiles; do [ -f \"$f\" ] && mv \"$f\" {EXTERNAL}/{ASIDE}/; done; true")
-    _, aside = dev.runas(f"ls files/{ASIDE}")
-    _, aside_ext = dev.shell(f"ls {EXTERNAL}/{ASIDE}")
-    rep["aside"] = sorted(set(x for x in (aside + "\n" + aside_ext).split() if x.endswith(".pmtiles")))
+    own_maps(dev).take()  # a run before that was stopped is mended first
     staging = "/data/local/tmp/two-maps"
     dev.shell(f"rm -rf {staging} && mkdir -p {staging}")
     dev.runas("mkdir -p files/packs")
@@ -360,22 +359,19 @@ def install(dev, out_dir=OUT_DIR):
 def restore(dev):
     t0 = time.time()
     rep = {"serial": dev.serial, "network": network(dev, True)}
-    names = " ".join(n for m in MAPS for n in files_of(m).values())
-    dev.runas(f"cd files/packs && rm -f {names}; true")
-    dev.runas(f"cd files/{ASIDE} 2>/dev/null && rm -f {names}; true")  # never put back as "other maps"
-    dev.runas(f"[ -d files/{ASIDE} ] && mv files/{ASIDE}/*.pmtiles files/packs/ 2>/dev/null; rmdir files/{ASIDE} 2>/dev/null; true")
-    dev.shell(f"[ -d {EXTERNAL}/{ASIDE} ] && mv {EXTERNAL}/{ASIDE}/*.pmtiles {EXTERNAL}/packs/ 2>/dev/null; rmdir {EXTERNAL}/{ASIDE} 2>/dev/null; true")
+    names = [n for m in MAPS for n in files_of(m).values()]
+    own_maps(dev).back()
+    dev.runas(f"cd files/packs && rm -f {' '.join(names)}; true")  # installed by hand, or by a run from before the aside
     # T454: what the phone's disk holds after the moves, read by name (the app's answer below can be empty when it did
-    # not start): no fixture file in files/packs and nothing left aside in either root.
+    # not start): no fixture file in files/packs and nothing left aside.
     _, packs_ls = dev.runas("ls files/packs 2>/dev/null; true")
-    _, aside_ls = dev.runas(f"ls files/{ASIDE} 2>/dev/null; true")
-    _, aside_ext = dev.shell(f"ls {EXTERNAL}/{ASIDE} 2>/dev/null; true")
-    rep["fixtureLeft"] = sorted(x for x in (packs_ls or "").split() if x in names.split())
-    rep["asideLeft"] = sorted(x for x in ((aside_ls or "") + "\n" + (aside_ext or "")).split() if x.endswith(".pmtiles"))
+    _, aside_ls = dev.runas(f"ls {device_maps.ASIDE} 2>/dev/null; true")
+    rep["fixtureLeft"] = sorted(x for x in (packs_ls or "").split() if x in names)
+    rep["asideLeft"] = sorted((aside_ls or "").split())
     dev.restart()
     rep.update(read_maps(dev))
     rep["ok"] = bool(rep["network"]["ok"] and not rep["fixtureLeft"] and not rep["asideLeft"]
-                     and not (set(rep["packs"]) & {m["name"] for m in MAPS}))
+                     and not [n for n in rep["packs"] if str(n).split(" (file")[0] in {m["name"] for m in MAPS}])
     rep["seconds"] = round(time.time() - t0, 1)
     return rep
 

@@ -5,6 +5,8 @@
   `take()` or `back()`: the list of what was moved is written first.
 - `push_fixture`: the map files a step copies tiles from, in a folder the app never opens (`PackManager.fixtureFiles`).
 - `import_map`: those files opened as a user opens a file: an area, whose map's name differs from the file's.
+- `wait_settled`: until no map is on its way into the blocks any more. The answer of an import, an install or a start comes before that,
+  and the maps are opened again when it is done: a view read meanwhile can come back empty (T591).
 
 `adb` is a function (*args, timeout=) -> text, so both android-ui.py's and two-maps-fixture.py's devices fit. Tests: test_device_maps.py.
 """
@@ -97,6 +99,37 @@ def remove_map(call, area, timeout=60):
 
 def files_of(call):
     return (call("GET", "/areas/files")[1] or {}).get("areas") or []
+
+
+def unsettled(files, rows):
+    """What the maps still wait for, from `GET /areas/files` and `GET /areas/rows`: (the reason or None, whether waiting longer is of no use)."""
+    if not isinstance(files, dict) or not isinstance((rows or {}).get("rows"), list):
+        return "GET /areas/files or GET /areas/rows gave no answer", False
+    for a in files.get("areas") or []:
+        for x in a.get("archives") or []:
+            if not (x.get("first") or x.get("gone") or a.get("removed") or a.get("updating")):
+                what = f"the {x.get('layer')} file of {a.get('name')} is not in the blocks"
+                return (f"{what}: {x['stays']}", True) if x.get("stays") else (what, False)
+    p = files.get("progress")
+    if p:
+        return f"{p.get('id')} is being read: {p.get('percent')} %", False
+    if files.get("working"):
+        return "a map's file is being worked on", False
+    if (files.get("packs") or {}).get("hashing"):
+        return f"the map file {files['packs']['hashing']} is being read through", False
+    waits = [r["id"] for r in rows["rows"] if str(r.get("id")).startswith("pack:") and r.get("section") != "app"]
+    return (f"{', '.join(waits)}: no area yet" if waits else None), False
+
+
+def wait_settled(call, timeout=300.0):
+    """Waits until every map is in the blocks and nothing is read, moved or tidied, in two looks a second apart: {"ok", "reason", "seconds"}."""
+    t0, good = time.time(), 0
+    while True:
+        why, final = unsettled(call("GET", "/areas/files", timeout=30)[1], call("GET", "/areas/rows", timeout=30)[1])
+        good = 0 if why else good + 1
+        if good == 2 or final or time.time() - t0 >= timeout:
+            return {"ok": good == 2, "reason": why or (None if good == 2 else "seen once only"), "seconds": round(time.time() - t0, 1)}
+        time.sleep(1.0)
 
 
 def maps_over(call, lat, lon):

@@ -66,4 +66,38 @@ ANSWERS = {"/areas/files": {"areas": [{"id": "a1", "mount": "rainier (file)", "b
                                       {"id": "a3", "mount": "far (file)", "box": [6, 45, 7, 46]}]},
            "/areas/rows": {"rows": [{"pack": "wide", "bounds": [-123, 45, -120, 48]}, {"id": "area:a1", "bounds": [-122, 46, -121, 47]}, {"pack": "x", "bounds": None}]}}
 assert dm.maps_over(lambda m, p, **k: (200, ANSWERS[p]), 46.78, -121.73) == ["rainier (file)", "wide"]
+
+# T591: the waiting for the maps: each state that opens them again, then two good looks; a file that stays out ends it at once.
+AREA = {"id": "a1", "name": "Rainier", "archives": [{"layer": "dem", "first": {"at": 1}}, {"layer": "osm", "first": {"at": 1}}]}
+REST = {"progress": None, "working": False, "packs": {"hashing": None}, "areas": [AREA, {"name": "gone", "removed": True, "archives": [{"layer": "dem"}]}]}
+STATES = [(None, {"rows": []}), (dict(REST, packs={"hashing": "wide"}), {"rows": [{"id": "pack:wide"}]}), (dict(REST, areas=[]), {"rows": [{"id": "pack:fine"}]}),
+          (dict(REST, areas=[dict(AREA, archives=[{"layer": "osm"}])]), {"rows": []}), (dict(REST, working=True), {"rows": []}),
+          (dict(REST, progress={"id": "a1", "percent": 65}), {"rows": []})]
+SAID = ["no answer", "hashing", "pack:fine: no area yet", "the osm file of Rainier is not in the blocks", "worked on", "65 %"]
+for (files, rows), said in zip(STATES, SAID):
+    why = dm.unsettled(files, rows)
+    assert (said in why[0] or said == "hashing" and "wide" in why[0]) and why[1] is False, (said, why)
+assert dm.unsettled(REST, {"rows": [{"id": "pack:world", "section": "app"}, {"id": "area:a1"}]}) == (None, False)
+
+
+def settled(looks, timeout=300):
+    now, real, i = [0.0], (dm.time.time, dm.time.sleep), [0]
+    dm.time.time, dm.time.sleep = (lambda: now[0]), (lambda s: now.__setitem__(0, now[0] + s))
+
+    def call(_method, path, **_k):
+        files, rows = looks[min(i[0], len(looks) - 1)]
+        i[0] += path == "/areas/rows"
+        return 200, files if path == "/areas/files" else rows
+    try:
+        return dm.wait_settled(call, timeout)
+    finally:
+        dm.time.time, dm.time.sleep = real
+
+
+GOOD = (REST, {"rows": []})
+assert settled(STATES + [GOOD]) == {"ok": True, "reason": None, "seconds": 7.0}
+assert settled([GOOD, STATES[5], GOOD])["seconds"] == 3.0, "one good look between two changes is not rest"
+assert settled([STATES[5]], 20) == {"ok": False, "reason": "a1 is being read: 65 %", "seconds": 20.0}
+assert settled([(dict(REST, areas=[dict(AREA, archives=[{"layer": "dem", "stays": "damaged"}])]), {"rows": []})]) == {
+    "ok": False, "reason": "the dem file of Rainier is not in the blocks: damaged", "seconds": 0.0}
 print("test_device_maps: ok" + ("" if SH else " (no sh here: the scripts were not run)"))
