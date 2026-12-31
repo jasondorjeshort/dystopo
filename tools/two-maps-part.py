@@ -216,8 +216,8 @@ def source_ready(dev, url, what):
     """The server just set answers the app: a download asked for before is refused, or waits for the next probe."""
     def look():
         _, on, _ = dev.call("/online")
-        if get(on, "server") != url or get(on, "fetcher", "state") != "online":
-            return f"the source is {get(on, 'server')}, {get(on, 'fetcher', 'state')}: {get(on, 'fetcher', 'lastError')}"
+        if get(on, "fetcher", "server") != url or get(on, "fetcher", "state") != "online":  # the fetcher, not the setting: it follows
+            return f"the source is {get(on, 'fetcher', 'server')}, {get(on, 'fetcher', 'state')}: {get(on, 'fetcher', 'lastError')}"
     return wait_until(dev, f"the server of {what}", look, 45.0, needed=True)
 
 

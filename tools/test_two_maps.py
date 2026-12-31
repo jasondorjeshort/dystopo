@@ -225,6 +225,11 @@ with LatePhone({"/health": lambda since, _h: {"map": {"idle": False, "pendingTil
     assert not part.view_ready(phone, "elsewhere", (47, -121, 12), True) and "the chip is of the view 46.0" in phone.waits[-1]["reason"], phone.waits
     assert not part.view_ready(phone, "offline", (46, -121, 12), False) and "network test is True" in phone.waits[-1]["reason"], phone.waits
     assert part.verdict(dict(full, waits=phone.waits)) == [], "a view not at rest alone fails nothing"
+for answers_at, passes in ((30, True), (99, False)):  # the fetcher of the server set before, then the new one not asked yet, then its answer
+    with LatePhone({"/online": lambda since, o: dict(o, server="http://new", fetcher={"server": "http://new" if phone.now > 1002 else "http://old",
+                                                                                        "state": "online" if not 1002 < phone.now < 1000 + answers_at else "unknown"})}) as phone:
+        assert part.source_ready(phone, "http://new", "x") is passes, phone.waits
+        assert phone.waits[0]["seconds"] == (30 if passes else 45) and passes or "http://new, unknown" in phone.waits[0]["reason"] and phone.waits[0]["needed"], phone.waits
 with LatePhone({"/areas/files": lambda _s, f: dict(f, areas=[{"id": "a1", "name": F, "archives": [{"layer": "dem", "stays": "space"}]}])}) as phone:
     assert not part.maps_ready(phone, "x")
 assert part.verdict(dict(full, waits=phone.waits)) == [{"what": "wait", "for": "the maps settled after x", "reason": f"the dem file of {F} is not in the blocks: space", "seconds": phone.waits[0]["seconds"]}]
