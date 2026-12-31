@@ -155,7 +155,7 @@ object FirstRun {
     fun mapMessage(app: DystopoApp, view: PackBounds?): MapMessage = MapMessage.choose(
         opened = io.github.jasondorjeshort.dystopo.app.areas.Areas.isRead,
         regions = regionBoxes(app), areas = areaBoxes(), view = view, online = onlineDraws(app), // T359: a fetch allowed, not a source set
-        firstUnfinished = !dismissed && MapMessage.firstUnfinished(Areas.list.filter { it.pack == null && it.opaque == null && drawsMap(it) }) { own }, // T590b
+        firstUnfinished = !dismissed && MapMessage.firstUnfinished(Areas.list.filter { it.pack == null && it.opaque == null && drawsMap(it) }, AreaDownload::isUnderWay) { own }, // T590b
     )
 
     /** T332: what the map last chose (`GET /firstrun` `mapMessage`), set by the map screen each half second. */
@@ -226,7 +226,7 @@ object FirstRun {
     private fun areaUnderWay(): Boolean = areaId?.let { Areas.get(it) }?.let { firstMap(it).downloading } == true
 
     /** The areas of tiles that are on their way to be a map of this phone, or failed to be one (T590b: the card's own also with a part saved): with no map held, the first map is among them. */
-    private fun waiting(): List<Areas.Record> = Areas.list.filter { it.pack == null && it.opaque == null && drawsMap(it) && (!MapMessage.heldArea(it) || MapMessage.failedInPart(it) && it.id in own) }
+    private fun waiting(): List<Areas.Record> = Areas.list.filter { it.pack == null && it.opaque == null && drawsMap(it) && (!MapMessage.heldArea(it) || MapMessage.unfinishedInPart(it, AreaDownload::isUnderWay) && it.id in own) }
 
     private fun firstMap(r: Areas.Record): FirstMap {
         val job = AreaDownload.job?.takeIf { it.id == r.id && it.running }

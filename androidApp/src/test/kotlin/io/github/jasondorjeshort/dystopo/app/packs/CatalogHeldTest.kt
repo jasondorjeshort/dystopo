@@ -52,7 +52,7 @@ class CatalogHeldTest {
     fun whileTheFileOfAnotherMapOfTheNameIsThereItIsNotFetched() {
         val held = setOf("rainier")
         assertEquals(
-            "the file of another map named 'rainier' is still on this phone; it goes by itself once that map is tidied, then try again",
+            "the file of another map named 'rainier' is still on this phone; it goes when that map is tidied or removed, then try again",
             PackCatalogClient.placeTaken("rainier", held::contains),
         )
         assertNull(PackCatalogClient.placeTaken("paradise", held::contains))

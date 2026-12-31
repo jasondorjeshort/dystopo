@@ -6,6 +6,7 @@ import io.github.jasondorjeshort.dystopo.app.areas.RESUME_INTERRUPTED
 import io.github.jasondorjeshort.dystopo.app.areas.RESUME_PAUSED
 import io.github.jasondorjeshort.dystopo.app.areas.RESUME_STALLED
 import io.github.jasondorjeshort.dystopo.app.areas.RESUME_STOPPED
+import io.github.jasondorjeshort.dystopo.app.areas.tapped
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
 import io.github.jasondorjeshort.dystopo.app.online.OnlineUi
 import io.github.jasondorjeshort.dystopo.app.online.OnlineView
@@ -155,7 +156,7 @@ class FirstRunChoicesTest {
     /** T590b (the owner, 2026-12-30): the title and the button come back after a failure, also with a part saved. */
     @Test
     fun aFailureWithAPartSavedKeepsTheCard() {
-        fun shows(vararg r: Areas.Record, own: Set<String> = setOf("a")) = MapMessage.firstUnfinished(r.toList()) { own }
+        fun shows(vararg r: Areas.Record, own: Set<String> = setOf("a")) = MapMessage.firstUnfinished(r.toList(), { false }) { own }
         val failed = record("partial", RESUME_STALLED, bytes = mb)
         assertTrue(shows(failed))
         assertEquals(idle.copy(line = "Download failed: the network stopped answering."), card("idle", failed, tapped = true)) // idle: also after a restart
@@ -175,14 +176,31 @@ class FirstRunChoicesTest {
         assertFalse(shows(failed.copy(autoResume = AutoResume(stopped = AutoResume.STOP_CAP)))) // not failed: its tap goes on
     }
 
+    /** T590b: a tap clears the error at once, and the download begins when its turn has come and there is a network. */
+    @Test
+    fun aRetryThatWaitsKeepsTheCard() {
+        fun shows(r: Areas.Record, tapped: Boolean = true, own: Set<String> = setOf("a")) = MapMessage.firstUnfinished(listOf(r), { tapped && it == "a" }) { own }
+        val again = record("partial", RESUME_STALLED, bytes = mb).copy(autoResume = AutoResume(failures = 3)).tapped()
+        assertEquals("partial" to null, again.state to again.error)
+        assertTrue(shows(again))
+        assertTrue(MapMessage.unfinishedInPart(again) { true }) // among those that the card's line speaks of
+        assertEquals(downloading("Around here: Waiting"), card("idle", again, tapped = true))
+
+        assertFalse(shows(again, tapped = false))
+        assertFalse(shows(again, own = emptySet()))
+        assertFalse(shows(again.copy(cancelled = true)))
+        assertFalse(shows(record("partial", RESUME_PAUSED, bytes = mb))) // their taps are stored still
+        assertFalse(shows(record("partial", RESUME_INTERRUPTED, bytes = mb)))
+    }
+
     @Test
     fun whoStartedItIsReadOnlyWhenItMatters() {
         var reads = 0
         val own = { reads++; setOf("a") }
-        assertFalse(MapMessage.firstUnfinished(listOf(record("done", bytes = mb)), own))
-        assertFalse(MapMessage.firstUnfinished(emptyList(), own))
+        assertFalse(MapMessage.firstUnfinished(listOf(record("done", bytes = mb)), { true }, own))
+        assertFalse(MapMessage.firstUnfinished(emptyList(), { true }, own))
         assertEquals(0, reads)
-        assertTrue(MapMessage.firstUnfinished(listOf(record("partial", RESUME_STALLED, bytes = mb)), own))
+        assertTrue(MapMessage.firstUnfinished(listOf(record("partial", RESUME_STALLED, bytes = mb)), { false }, own))
         assertEquals(1, reads)
     }
 

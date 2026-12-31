@@ -82,14 +82,18 @@ enum class MapMessage(val code: String, val firstRun: Boolean, val hidesControls
 
         /**
          * T590b (the owner, 2026-12-30): no area of [records] is whole, and one that the card started ([own], read only when it matters) downloads or
-         * stopped with an error ([failedInPart]). Tiles from merely looking at the map count as saved, so without this the card left at nearly
+         * stopped with an error, tapped again or not ([unfinishedInPart]). Tiles from merely looking at the map count as saved, so without this the card left at nearly
          * every failure, and nothing on the map said so. An area cancelled, or cut short by the app's end or the background, is not meant. Pure, tested.
          */
-        internal fun firstUnfinished(records: List<io.github.jasondorjeshort.dystopo.app.areas.Areas.Record>, own: () -> Set<String>): Boolean {
+        internal fun firstUnfinished(records: List<io.github.jasondorjeshort.dystopo.app.areas.Areas.Record>, tapped: (String) -> Boolean, own: () -> Set<String>): Boolean {
             if (records.any { it.isWhole || it.raise != null }) return false // while detail is added the old one is whole
-            val open = records.filter { !it.cancelled && (it.state == "pending" || it.state == "downloading" || failedInPart(it)) }
+            val open = records.filter { !it.cancelled && (it.state == "pending" || it.state == "downloading" || unfinishedInPart(it, tapped)) }
             return open.isNotEmpty() && own().let { ids -> open.any { it.id in ids } }
         }
+
+        /** T590b: [r] failed with a part saved, or that was tapped again and its download has not begun ([tapped]: of its id; the tap clears the error). Pure, tested. */
+        internal fun unfinishedInPart(r: io.github.jasondorjeshort.dystopo.app.areas.Areas.Record, tapped: (String) -> Boolean): Boolean =
+            failedInPart(r) || r.state == "partial" && !r.cancelled && r.error == null && tapped(r.id)
 
         /** T590b: [r] has a part of its tiles and stopped with an error; its limit of tiles for one tap is none. Pure, tested. */
         internal fun failedInPart(r: io.github.jasondorjeshort.dystopo.app.areas.Areas.Record): Boolean =

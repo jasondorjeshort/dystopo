@@ -605,11 +605,11 @@ class PackMigrationTest {
         p.assertReads()
     }
 
-    /** T590b: two maps that had one name after the other, both files gone: what was made beside that name is the newer one's, and stays when the older one goes. */
+    /** T590b: two maps that had one name after the other, both files gone: what was made beside that name is the newer one's, and stays when the older one goes; whichever goes first, it goes with the last. */
     @Test
-    fun removingTheOlderOfTwoMapsOfOneNameLeavesTheGraphOfTheNewer() {
-        for (at in listOf("root", "external")) {
-            val p = Phone("two-$at")
+    fun whatIsBesideTwoMapsOfOneNameGoesWithTheLast() {
+        for (at in listOf("root", "external")) for (olderFirst in listOf(true, false)) {
+            val p = Phone("two-$at-$olderFirst")
             val first = p.put("rainier-outdoors.pmtiles", at = if (at == "root") p.root else p.external)
             p.begin()
             assertTrue(p.files.holdsPack("rainier"), "its file is there still, in whichever folder")
@@ -617,6 +617,7 @@ class PackMigrationTest {
             p.begin()
             assertTrue(!first.exists() && !p.files.holdsPack("rainier"))
             val older = p.area("rainier")
+            val olderTiles = p.tiles.getValue(first)
             val second = p.put("rainier-outdoors.pmtiles", 9, at = if (at == "root") p.root else p.external, x0 = 340)
             val graph = File(second.parentFile, "${second.name}.graph").also { it.writeText("graph") }
             p.begin()
@@ -624,10 +625,11 @@ class PackMigrationTest {
             p.begin()
             assertTrue(!second.exists() && graph.isFile)
             val newer = p.files.all().single { it.id != older.id }
-            p.remove(older.id)
-            assertTrue(graph.isFile, "the newer map's")
+            p.remove(if (olderFirst) older.id else newer.id)
+            assertTrue(graph.isFile, "olderFirst $olderFirst")
+            if (!olderFirst) p.tiles[first] = olderTiles
             p.assertReads()
-            p.remove(newer.id)
+            p.remove(if (olderFirst) newer.id else older.id)
             assertFalse(graph.exists())
             assertTrue(p.files.all().isEmpty() && p.store.all().isEmpty())
         }

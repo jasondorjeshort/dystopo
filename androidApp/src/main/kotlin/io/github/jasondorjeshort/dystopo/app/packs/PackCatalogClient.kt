@@ -293,7 +293,7 @@ class PackCatalogClient(private val manager: PackManager, packsDir: File) {
          * in any of the packs' folders. Nothing is put over that file, so the download would be refused at its end ([PackManager.installUpdate]).
          */
         internal fun placeTaken(name: String, holds: (String) -> Boolean): String? =
-            if (holds(name)) "the file of another map named '$name' is still on this phone; it goes by itself once that map is tidied, then try again" else null
+            if (holds(name)) "the file of another map named '$name' is still on this phone; it goes when that map is tidied or removed, then try again" else null
 
         /** Whether [a] and [b] share at least half of the ground they cover together; a catalog that names no box does not say otherwise. */
         internal fun sameGround(a: PackBounds?, b: PackBounds): Boolean {
