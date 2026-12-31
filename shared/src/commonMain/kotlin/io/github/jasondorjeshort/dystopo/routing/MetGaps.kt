@@ -22,9 +22,9 @@ import kotlin.math.sin
  * - after any other failure, none: nothing is known.
  *
  * T578d: a drive joined over the major roads ([JoinedRouter]) is searched for from the start alone. After a route was found, or a limit
- * met, the same holds of the tiles a way from the start came to; another one at the end may better the route and is not among them.
- * After a search that found no route, all it met: whether any of them could join the two is not known, as the end's side is not searched.
- * [left] is not to be asked for one: it takes both sides to be searched.
+ * met, the same holds of the tiles a way from the start came to; another one at the end may better the route and is not among them: such
+ * a one [hope] may name (T578e). After a search that found no route, all it met, and those that the walk back from the end met ([EndRoads]):
+ * whether any of them could join the two is not known. [left] is not to be asked for one: it takes both sides to be searched.
  *
  * T578c: [left] names every missing tile a better route could run through, also those behind the ones met, which a search comes to
  * only once these are built.
@@ -52,6 +52,28 @@ class MetGaps {
 
     /** T578c: the cost of the route that was found, in the search's own measure. */
     private var cost: Double? = null
+
+    /**
+     * T578e: the best way of a joined drive if its roads led on over the missing tiles: a second search ([JoinedRouter]) crosses each at a
+     * guessed cost a metre. [tiles]: those it runs over, and those the major roads it takes run over, from the two ends inwards; [cost]: null where it
+     * found none that is better than the route found, or none at all; that says that no tile is worth its piece only as far as [none] does.
+     * [ends]: the drive's start and end. A guess: the pieces may make the way dearer than that or show that there is none; the search after
+     * them knows it.
+     */
+    class Hope(val cost: Double?, val tiles: List<Pair<Int, Int>>, val ends: List<Pair<Double, Double>>, val settled: Int) {
+        /** Whether no piece still to be built is worth its while beside [r], the answer it was looked for with ([sure]). */
+        fun none(r: RouteResult): Boolean = tiles.isEmpty() && sure(r)
+    }
+
+    /** T578e: of the last joined drive; null: not looked for, or not to its end. */
+    var hope: Hope? = null
+        internal set
+
+    /** T578e: a search that found nothing met [tiles] too, on the way back from the end. */
+    internal fun also(tiles: List<Pair<Int, Int>>) {
+        val known = gaps.map { it.x to it.y }.toSet()
+        gaps = tiles.filter { it !in known }.map { (x, y) -> Gap(x, y, 0.0) } + gaps
+    }
 
     internal fun begin() {
         met.forEach { it.clear() }
@@ -133,6 +155,16 @@ class MetGaps {
     companion object {
         /** Tiles looked at, at most, for [left]: some 800 km by 800 km at 47 degrees north. */
         const val MOST_LOOKED = 4_000
+
+        /**
+         * T578e: whether a [Hope] that names no tile is an answer beside [r]: only where that was found and holds no straight line. The second
+         * search draws no straight line, so where one end needs it ([EndRoads]) it comes to no end whatever the other end lacks; and a road in
+         * a missing tile that joins a major road just outside it is a dead end to it.
+         */
+        fun sure(r: RouteResult): Boolean = r is RouteResult.Found && r.plan.join?.straight != true
+
+        /** T578e: [way] from its two ends inwards, in turn: of a round that takes only the first of them, each hangs together with an end. */
+        internal fun <T> fromBothEnds(way: List<T>): List<T> = way.indices.map { if (it % 2 == 0) way[it / 2] else way[way.size - 1 - it / 2] }
 
         /** Metres from a point to the nearest one of tile ([x], [y]); 0 inside it. Never too much: over a quarter of the globe it is 0. */
         internal fun toTile(lat: Double, lon: Double, x: Int, y: Int): Double {

@@ -1031,7 +1031,7 @@ object RoutePlanner {
     /** T578d: the long drives that a plan need not try to better again. */
     private val settledDrives = DrivesSettled(::sameGround)
 
-    /** T578c, `GET /route/status` `planSteps`: what the route planned last was planned and built in ([RouteSteps.Outcome.did]): `cost` of each plan (null: no route), `asked` pieces of each round, the `last` one named, `leftMs` the look for all that is left after a round that gained nothing. T578d: of a joined drive each plan has `straight` and `unbuilt` ([RouteSteps.Joined], the blocks counted) and each round its `rule` (1, 2 or 3, [RouteSteps]) and its `blocks`. */
+    /** T578c, `GET /route/status` `planSteps`: what the route planned last was planned and built in ([RouteSteps.Outcome.did]): `cost` of each plan (null: no route), `asked` pieces of each round, the `last` one named, `leftMs` the look for all that is left after a round that gained nothing. T578d: of a joined drive each plan has `straight` and `unbuilt` ([RouteSteps.Joined], the blocks counted) and each round its `rule` (1 to 4, [RouteSteps]; T578e: 4, the blocks the best way could run over) and its `blocks`. */
     @Volatile private var planSteps: List<Map<String, Any?>> = emptyList()
 
     /** The nearest named place within [NAME_M] of a point, for where a route stops. */

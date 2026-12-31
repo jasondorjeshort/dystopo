@@ -515,14 +515,20 @@ object RouteStop {
      * T578d, pure (`RoutesOnUseTest`): what the next round of the joined drive [r] goes by. Its blocks still to be built are those its line
      * runs through on held ground that hangs together with an end's ([RouteBlocks.group]), in its order, also where it leaves that ground and
      * comes back: a piece counts at an end only where it hangs together with that end's ([LongRoutes.pieceMap]), so the ground of another
-     * map halfway would be built in vain. [pieces]: of each end, whether its detail is pieces at all.
+     * map halfway would be built in vain. [of]: of each end, whether its detail is pieces at all; T578e: and the way there could be over
+     * the pieces still to be built, of which those on the same ground are asked for. That there is no such way is passed on only where it
+     * is an answer ([MetGaps.sure]): beside no route or a straight line the drive goes by the other rules.
      */
-    fun joined(r: RouteResult, pieces: List<Boolean>, at: (Square) -> PieceFinder.At): RouteSteps.Joined {
-        val p = (r as? RouteResult.Found)?.plan ?: return RouteSteps.Joined(false, emptyList())
+    fun joined(r: RouteResult, of: LongRoutes.Pieces, at: (Square) -> PieceFinder.At): RouteSteps.Joined {
+        fun own(ends: List<Square>, holes: List<Square>): List<Square> {
+            if (holes.isEmpty()) return holes
+            val own = RouteBlocks.group(ends.filterIndexed { i, _ -> of.pieces[i] }) { at(it).held }
+            return holes.filter { it in own }
+        }
+        val hoped = of.hope?.let { h -> own(h.ends.map { (la, lo) -> RouteBlocks.at(la, lo) }, h.tiles.map { Square(it.first, it.second) }.filter { at(it).missing }) }?.takeIf { it.isNotEmpty() || MetGaps.sure(r) }
+        val p = (r as? RouteResult.Found)?.plan ?: return RouteSteps.Joined(false, emptyList(), hoped)
         val way = RouteBlocks.along(p.route.points.map { it.lat to it.lon }).toList()
-        val holes = way.distinct().filter { at(it).missing }
-        val own = if (holes.isEmpty()) emptySet() else RouteBlocks.group(listOf(way.first(), way.last()).filterIndexed { i, _ -> pieces[i] }) { at(it).held }
-        return RouteSteps.Joined(p.join?.straight == true, holes.filter { it in own })
+        return RouteSteps.Joined(p.join?.straight == true, own(listOf(way.first(), way.last()), way.distinct().filter { at(it).missing }), hoped)
     }
 
     /** T578d, pure (`RoutesOnUseTest`): whether the held blocks that [r] ran through with a piece ([was]) are all still held, with the same piece ([now]). */
@@ -651,6 +657,12 @@ object RouteStop {
  * What rule 3 found out outlasts the plan: once the rounds have come to their end by themselves, the user's next plan of the same drive
  * asks by rules 1 and 2 alone ([DrivesSettled]).
  *
+ * T578e: **rule 4 stands before the three** where the search says over which missing blocks the best way could run ([Joined.hoped]): those are the
+ * round, after [FILLED_FROM] rounds filled up with the likeliest it met. Once it says that none is better than a route on roads alone, the
+ * blocks the route itself runs over are left to build (2), and then the rounds are over. The three rules above are for a search without the
+ * memory to say so, for a way over blocks that were asked for and did not come, and for no route or a straight line beside which it found
+ * no way: that is no proof that no block can help ([MetGaps.sure]).
+ *
  * T578d: a plan that ended for want of memory ([LongRoutes.short]) is the last one, whatever it met: more pieces would need more of it.
  */
 class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private val before: Course = Course()) {
@@ -729,8 +741,12 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private va
      */
     class Last(val blocks: Set<Square>, val whole: Boolean)
 
-    /** T578d: of a joined drive that was found: whether a [straight] line stands for a road in it, and the blocks still to be built that it runs over on the major roads. */
-    class Joined(val straight: Boolean, val unbuilt: List<Square>)
+    /**
+     * T578d: of a joined drive that was found: whether a [straight] line stands for a road in it, and the blocks still to be built that it runs over on the major roads.
+     * T578e: [hoped], found or not: the blocks still to be built of the best way there could be over them ([MetGaps.Hope]), from its ends inwards; none: no such way
+     * is better than the route, which is found and runs on roads alone. Null: it was not looked for, there was no memory for it, or that none was found says nothing.
+     */
+    class Joined(val straight: Boolean, val unbuilt: List<Square>, val hoped: List<Square>? = null)
 
     private val checked = HashSet<Square>()
     private var net = on.network(emptySet())
@@ -813,6 +829,11 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private va
     /** The next round of a joined drive, or null: the route stands. */
     private fun next(j: Joined): Round? {
         fun round(rule: Int, blocks: List<Square>) = open(blocks).take(MOST_GAPS).takeIf { it.isNotEmpty() }?.let { Round(rule, it) }
+        if (j.hoped != null) { // T578e
+            val hoped = open(j.hoped)
+            if (hoped.isNotEmpty()) return round(4, if (rounds < FILLED_FROM) hoped else (hoped + on.gaps(net, r)).distinct())
+            if (j.hoped.isEmpty()) return round(2, j.unbuilt)
+        }
         if (r is RouteResult.Failed || j.straight) return round(1, on.gaps(net, r))
         return round(2, j.unbuilt) ?: if (enough()) null else round(3, on.gaps(net, r))
     }
@@ -868,9 +889,9 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private va
      */
     private fun without(): List<Square> {
         if (short()) return emptyList()
-        if (stood != null) return (on.lacks(net, before.tried + asked) + on.gaps(net, r)).distinct()
         val j = on.joined(net, r)
-        if (j == null || r is RouteResult.Failed) return unmet()
+        if (stood != null) return (on.lacks(net, before.tried + asked) + (j?.hoped ?: on.gaps(net, r))).distinct()
+        if (j == null || r is RouteResult.Failed && j.hoped == null) return unmet()
         val more = if (ask != null || rounds >= MOST_ROUNDS) next(j)?.blocks.orEmpty() else emptyList()
         return (on.lacks(net, before.tried + asked) + more).distinct()
     }
@@ -909,6 +930,9 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private va
          * [RouteStop.Why.UNBUILT].
          */
         const val MOST_ROUNDS = 8
+
+        /** T578e: after so many rounds a round of rule 4 is filled up with the likeliest blocks the search met: few are left, and each may show that the way hoped for goes elsewhere. */
+        const val FILLED_FROM = 3
 
         /** T578c: a route is better than another when it costs less by this part of it at least: 0.1 m in 100 km. */
         const val LEAST_GAIN = 1e-6

@@ -2,6 +2,7 @@ package io.github.jasondorjeshort.dystopo.app.routing
 
 import io.github.jasondorjeshort.dystopo.routing.Crow
 import io.github.jasondorjeshort.dystopo.routing.GraphGone
+import io.github.jasondorjeshort.dystopo.routing.MetGaps
 import io.github.jasondorjeshort.dystopo.routing.PlannedRoute
 import io.github.jasondorjeshort.dystopo.routing.RouteFailure
 import io.github.jasondorjeshort.dystopo.routing.RouteResult
@@ -236,6 +237,59 @@ class RouteStepsTest {
         assertEquals(listOf(0, 2, 0, 0, 0), out.did.filter { "cost" in it }.map { it["unbuilt"] })
         val none = App({ stopped }, joined = { clear() }, gaps = { listOf(Square(300 + routes, 700)).filter { routes < 3 } }).run()
         assertEquals(listOf(1, 1), rules(none), "no route: what the search met")
+    }
+
+    // T578e
+    /** A drive with a straight line in it. */
+    private val straightLine = RouteResult.Found(long.plan.copy(join = joinOf(straight = true)))
+    private fun hoped(vararg b: Square, unbuilt: List<Square> = emptyList(), straight: Boolean = false) = RouteSteps.Joined(straight, unbuilt, b.toList())
+
+    /** The blocks of the way there could be, whatever the route is like; when there is no better way those the route runs over, and none it only met. */
+    @Test
+    fun theBlocksOfTheWayHopedForAreBuiltAndNoOthers() {
+        val c = Square(302, 700)
+        val app = App(
+            { if (routes == 1) stopped else line(if (routes == 2) 46.90 else 46.95) }, gaps = { far(60) }, better = { far(60) },
+            joined = { when (routes) { 1 -> hoped(a); 2 -> hoped(b, unbuilt = listOf(c), straight = true); 3 -> hoped(unbuilt = listOf(c)); else -> hoped() } },
+        )
+        val out = app.run()
+        assertEquals(listOf(4, 4, 2), rules(out))
+        assertEquals(listOf(a, b, c), app.asked, "a round that gained nothing is not the last one")
+        assertTrue(out.settled)
+        assertEquals(emptyList(), out.gaps)
+    }
+
+    /** No way hoped for is no proof beside a failure or a straight line: the drive goes on by what the search met, and says what is missing. */
+    @Test
+    fun aDriveWithNoRouteOrAStraightLineAsksOnThoughNoWayIsHopedFor() {
+        fun none(r: RouteResult) = RouteStop.joined(r, LongRoutes.Pieces(listOf(true, true), MetGaps.Hope(null, emptyList(), listOf(46.78 to -121.74, 46.79 to -121.73), 9))) { PieceFinder.At(true, null) }
+        val app = App(
+            { listOf(stopped, straightLine, long)[routes - 1] }, gaps = { listOf(a) }, better = { if (routes == 2) listOf(b) else far(60) },
+            joined = { none(listOf(stopped, straightLine, long)[routes - 1]).let { if (routes == 3) hoped() else it } },
+        )
+        val out = app.run()
+        assertEquals(listOf(1, 1), rules(out))
+        assertEquals(listOf(a, b), app.asked, "and nothing more once the route is found on roads alone")
+        assertEquals(3, app.routes)
+        val alone = App({ stopped }, gaps = { listOf(a) }, joined = { none(stopped) }, failing = setOf(a)).run()
+        assertEquals(listOf(a), alone.gaps, "the card says that a part of the map is missing")
+    }
+
+    /** One that failed is not asked for again; what the search met is, as before. */
+    @Test
+    fun aWayHopedForOverABlockThatFailedLeavesTheOtherRules() {
+        val app = App({ long }, better = { listOf(b).filter { it !in pieces } }, joined = { hoped(a) }, failing = setOf(a))
+        val out = app.run()
+        assertEquals(listOf(4, 3), rules(out))
+        assertEquals(listOf(a, b), app.asked)
+        assertEquals(listOf(a), out.gaps)
+        assertFalse(out.settled)
+    }
+
+    @Test
+    fun aLaterRoundIsFilledUpWithWhatTheSearchMet() {
+        val app = App({ long }, better = { far(60).filter { it !in pieces } }, joined = { if (routes <= 4) hoped(Square(300 + routes, 700)) else hoped() })
+        assertEquals(listOf(1, 1, 1, RouteSteps.MOST_GAPS), app.run().did.mapNotNull { it["asked"] })
     }
 
     /** The user plans the same drive again: the bound names other blocks for ever, and no round of them gains anything. */

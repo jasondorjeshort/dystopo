@@ -1922,6 +1922,18 @@ def plan_problems(r):
     return out
 
 
+def built_under(count, running, stop, pause=0.1):
+    """T578e: the last [count] of pieces built while the download was [running], looked at until it has ended or [stop] is set; None: it had ended before."""
+    last = None
+    while not stop.is_set():
+        n = count()  # before the state: one read after it can have a build in it that began once the download was over
+        if not running():
+            break
+        last = n
+        stop.wait(pause)
+    return last
+
+
 def step_pieces_plan(ctx):
     """One plan of several steps (its ends' pieces, then its way's) is one notification whose count goes on; a Cancel between two
     steps holds, for the areas' own builds too; a route planned while a download the user started goes on over its ground keeps its
@@ -1965,17 +1977,25 @@ def step_pieces_plan(ctx):
         running = lambda: (lambda d: d.get("id") == area and d.get("state") not in ENDED)(ctx.ask("/areas/download"))
         ctx.until("half of circle W", lambda: (lambda d: d.get("id") == area and (d.get("done") or 0) * 2 > (d.get("planned") or 1e9))(ctx.ask("/areas/download")), 300, 0.1)
         ran, was, routes = running(), u.pieces()["built"], []
-        first = u.hike(ends=USE_IN_W)
-        built = u.pieces()["built"]
+        import concurrent.futures
+        import threading
+        stop, look = threading.Event(), concurrent.futures.ThreadPoolExecutor(1)
+        try:  # T578e: counted from the start on, beside the hike, which may outlast the download
+            under = look.submit(built_under, lambda: u.pieces()["built"], running, stop)
+            first = u.hike(ends=USE_IN_W)
 
-        def route():
-            i = ((ctx.ask("/route?wait=0") or {}).get("route") or {}).get("id")
-            if i and i not in routes:
-                routes.append(i)
-        while running():
-            route()
-            built = u.pieces()["built"]
-            time.sleep(0.2)
+            def route():
+                i = ((ctx.ask("/route?wait=0") or {}).get("route") or {}).get("id")
+                if i and i not in routes:
+                    routes.append(i)
+            while running():
+                route()
+                time.sleep(0.2)
+            built = under.result(120)
+        finally:
+            stop.set()
+            look.shutdown()
+        built = was if built is None else built
         end = time.time() + 60
         while time.time() < end:
             route()
@@ -2491,7 +2511,7 @@ def step_search_other_server(ctx):
     """An area fetched from one server, and another one set (--other-server): the same place, walk and peak names. Without the
     option it is passed over."""
     if not ctx.other:
-        return {"skipped": "no --other-server", "error": None, "ok": True}
+        return {"skipped": "no --other-server", "error": None, "ok": None}
     ctx.only("W")
     find = Search(ctx)
     lat, lon = CIRCLES["W"]
@@ -6286,6 +6306,204 @@ def step_whole_blocks(ctx):
 # end T620
 
 
+# T578e
+# A drive from the road along Lake McDonald, in circle D, to Longmire in circle W, some 1,000 km: the maps do not touch, so it goes over
+# the major roads between them.
+JOINED_DRIVE = ((48.6000, -113.8890), (46.7500, -121.8120))
+JOINED_M = 1_000_600  # its length with every piece, by the same tiles on the PC
+JOINED_ROUNDS = 8  # RouteSteps.MOST_ROUNDS
+JOINED_COLLECTIONS = 32  # PlanHeap.MOST_COLLECTIONS
+JOINED_GOES = 4  # how often the drive is asked until it asks for no piece
+ROADS_Z = 7  # RoadsLayer.ZOOM
+ROADS_MARGIN = 0  # RoadsLayer.MARGIN: an area at z7 alone is its box's tiles, listed on the phone and never by the server
+
+
+def between_box():
+    """The box round circles D and W, whose z7 tiles hold the major roads between the two."""
+    a, b = circle_box("D"), circle_box("W")
+    return [min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])]
+
+
+def between_tiles():
+    """(x0, y0, x1, y1): every z7 tile that the download of [between_box] may ask for, the app's margin with them."""
+    w, s, e, n = between_box()
+    side = 1 << ROADS_Z
+    x0, x1 = (int((lon + 180) / 360 * side) for lon in (w, e))
+    y0, y1 = (int((1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * side) for lat in (n, s))
+    return x0 - ROADS_MARGIN, y0 - ROADS_MARGIN, x1 + ROADS_MARGIN, y1 + ROADS_MARGIN
+
+
+def between_problems(server, fetch=fetched):
+    """The z7 tiles between the circles that [server] lacks, by `GET /live/sources`, which fetches none."""
+    x0, y0, x1, y1 = between_tiles()
+    url = f"{on_pc(server)}/live/sources?bbox={tiles_box(ROADS_Z, x0, y0, x1, y1)}&dz=0&oz={ROADS_Z}"
+    status, body, err = fetch(url)
+    try:
+        held = json.loads(body)["osm"] if status == 200 else None
+        of, lacks = sum(held.values()), held.get("pending", 0)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return [f"the server does not say which major roads it holds (GET /live/sources: {err or f'HTTP {status}'})"]
+    if lacks or of != (x1 - x0 + 1) * (y1 - y0 + 1):
+        return [f"the server lacks the major roads between circles D and W: {lacks} of {of} tiles at z{ROADS_Z}"]
+    return []
+
+
+def joined_ground(ctx, fetch=fetched):
+    """Why `joined` is skipped here, or None: asked before the part deletes anything."""
+    return "; ".join(ground_problems(ctx.server, ["D", "W"], fetch) or between_problems(ctx.server, fetch)) or None
+
+
+def areas_routing(status):
+    """{area id: how its routes are}, of the app's `GET /route/status`."""
+    return {x.get("area"): x.get("status") for x in (status.get("areaRouting") or {}).get("areas") or []}
+
+
+def long_drive(ctx, a, b, limit=600, quiet_s=8):
+    """The drive asked, and the card read until neither it nor a build has been at work for [quiet_s]."""
+    def status():
+        return ctx.ask("/route/status")
+
+    def card():
+        x = ctx.ask("/route?wait=0") or {}
+        says = (x.get("ui") or {}).get("says") or {}
+        return (x.get("ui") or {}).get("phase"), [says.get("heading"), says.get("line")], x.get("route") or {}
+
+    import threading
+    ctx.ask("/route/clear", "POST")
+    was, says, t0, rest, over = made(status()["pieces"]), [], time.time(), None, False
+    t = threading.Thread(target=lambda: ctx.dev.call(f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode=drive&wait=120000", "POST", 150), daemon=True)
+    t.start()
+    while time.time() - t0 < limit:
+        phase, said, _ = card()
+        if phase in ("planning", "failed", "route") and said not in says:
+            says.append(said)
+        busy = t.is_alive() or phase not in ("route", "failed") or said[0] in ("Route: preparing", "Route: planning") or said[1] in (PLANNING_AGAIN, WAY_PREPARING) or \
+            (status()["pieces"].get("ask") or {}).get("status") in ("queued", "waiting", "building", "paused")
+        rest = None if busy else rest or time.time()
+        if rest and time.time() - rest > quiet_s:
+            over = True
+            break
+        time.sleep(0.3)
+    t.join(30)
+    _, end, route = card()
+    now = status()
+    join = (now.get("longRoutes") or {}).get("last") or {}
+    return {"distanceM": route.get("distanceM"), "s": round((rest or time.time()) - t0, 1), "timedOut": not over, "end": end, "says": says, "plans": now.get("planSteps") or [],
+            "how": join.get("how"), "hope": join.get("hope"), "routeMs": join.get("routeMs"), "room": join.get("room"), "straight": (join.get("join") or {}).get("straight"), "handovers": (join.get("join") or {}).get("handovers"), "built": made(now["pieces"]) - was, "areas": sorted(set(areas_routing(now).values()), key=str)}
+
+
+def joined_heap(x):
+    """How near a drive's last plan came to the end of the heap: past [JOINED_COLLECTIONS] the app counts and collects no more."""
+    room = x.get("room") or {}
+    return {"collections": room.get("collections"), "limit": JOINED_COLLECTIONS, "refusedBytes": room.get("refusedBytes")}
+
+
+def joined_problems(r):
+    """What a drive between two areas apart got wrong whose pieces were missing (tools/test_areas_part.py)."""
+    whole = r["whole"]
+    if not whole["distanceM"] or not str(whole["how"] or "").startswith("joined"):
+        return [f"with every piece there: no drive joined over the major roads: {whole}"]
+    out = right_problems("with every piece there", whole)
+    if abs(whole["distanceM"] - JOINED_M) > JOINED_M * 0.02:
+        out.append(f"with every piece there: {whole['distanceM']} m is not the drive meant, some 1,000 km")
+    if whole["straight"] is not False:  # a line across the ground where a road was not found
+        out.append(f"with every piece there: a straight line stands for a road: {whole.get('handovers')}")
+    x0, y0, x1, y1 = between_tiles()
+    if r["roadsTiles"] != (x1 - x0 + 1) * (y1 - y0 + 1):
+        out.append(f"the download took {r['roadsTiles']} tiles of the major roads, {(x1 - x0 + 1) * (y1 - y0 + 1)} were looked for")
+    if r["hostFetches"] is None:
+        out.append("the server does not say how many tiles it took from the public map host (GET /stats)")
+    elif r["hostFetches"]:
+        out.append(f"the server took {r['hostFetches']} tiles from the public map host")
+    if [s for s in whole["plans"] if "asked" in s]:  # else two unfinished drives are held against each other
+        out.append(f"with every piece there: the drive still asked for pieces after {r['goes']} goes: {whole['plans']}")
+    if r["left"]:
+        out.append(f"{r['left']} pieces were left when all were to be gone")
+    for what in ("missing", "again"):
+        x = r[what]
+        asked = [s for s in x["plans"] if "asked" in s]
+        if x["timedOut"]:
+            out.append(f"{what}: still at work after {x['s']} s: {x['says'][-1:]}")
+        elif not x["distanceM"]:  # the card's last word, with every piece one that can be built
+            out.append(f"{what}: no route: {x['end']}")
+        elif abs(x["distanceM"] - whole["distanceM"]) > 1:
+            out.append(f"{what}: the drive is {x['distanceM']} m, with every piece there {whole['distanceM']} m")
+        else:
+            out += right_problems(what, x)
+        if not asked:  # the ends' own pieces are built before the first plan, and count in `built`
+            out.append(f"{what}: no round asked for a piece that a search met: {x['plans']}, {x['built']} built")
+        elif not any(s.get("rule") == 4 for s in asked):  # the second search, over the missing blocks, named none, or was not made
+            out.append(f"{what}: no round was of the blocks of the way hoped for (rule 4): {x['plans']}")
+        if any(s.get("rule") not in (1, 2, 3, 4) for s in asked):  # RouteSteps: what was met, the route's own blocks, the likeliest others, those of the way hoped for
+            out.append(f"{what}: a round by no rule of a joined drive: {x['plans']}")
+        plans = [s for s in x["plans"] if "cost" in s]
+        if x["distanceM"] and plans and (plans[-1].get("kept") or plans[-1]["cost"] is None):  # RouteSteps: the route of an earlier plan stands
+            out.append(f"{what}: the last plan found no way over more pieces, the route of an earlier one is shown: {x['plans']}")
+        end = ([s for s in plans if s["cost"] is not None] or [{}])[-1]  # that of the route shown
+        if end.get("straight") or end.get("unbuilt"):
+            out.append(f"{what}: the last plan still runs over a straight line or blocks that could be built: {end}")
+        if len(asked) > JOINED_ROUNDS or any(s.get("last") for s in asked):
+            out.append(f"{what}: {len(asked)} rounds, or a last round, which a drive has not: {x['plans']}")
+        if any(h == "No route" for h, _ in x["says"]) and x["distanceM"]:
+            out.append(f"{what}: the card said that there is no route while pieces were missing: {x['says']}")
+    return out
+
+
+def joined_ready(ctx, *names):
+    """Circles [names] and the major roads between D and W on the phone, their routes ready, and no server set from here on: ({name: area id}, the tiles of the roads)."""
+    ids = ctx.only(*names)
+    w, s, e, n = between_box()
+    ring = ";".join(f"{lat:.4f},{lon:.4f}" for lat, lon in ((s, w), (s, e), (n, e), (n, w), (s, w)))
+    area = ctx.ask(f"/areas/download?parts=before&state=partial&ring={ring}&minZoom={ROADS_Z}&maxZoom={ROADS_Z}&name=T578e%20roads", "POST", 120)["id"]
+    ctx.ask(f"/areas/{area}/retry", "POST", 120)
+    roads = ctx.whole(area, "the major roads", 300)
+    ctx.ask("/route/areas/reset?files=1", "POST", 60)  # a piece of an earlier step would answer too
+    ctx.until("the graph of the major roads", lambda: (ctx.ask("/route/status").get("roads") or {}).get("state") == "held", 600, 1.0)
+    for i in ids.values():
+        ctx.ask(f"/areas/fixture/graph-stale?id={i}&holdMs=0&ask=1", "POST")
+    ctx.until("the routes of both circles", lambda: all(areas_routing(ctx.ask("/route/status")).get(i) == "ready" for i in ids.values()), 900, 1.0)
+    ctx.ask("/settings?server=", "POST")  # the direct sources are off: the phone alone
+    return ids, roads.get("planned")
+
+
+def joined_holes(ctx, ids):
+    """Every piece that a drive between the circles [ids] can meet deleted: (how many blocks, how many pieces were left all the same)."""
+    own = set().union(*(blocks_under(x["bounds"]) for x in ctx.tile_areas() if x["id"] in ids.values()))
+    holes = sorted(own | beside(own) | beside(beside(own)))
+    n = ctx.ask(f"/areas/fixture/pieces?do=hole&blocks={','.join(holes)}", "POST")["blocks"]
+    return n, ctx.ask("/route/status")["pieces"]["blocks"]
+
+
+def step_joined(ctx):
+    """A drive between two downloaded areas that lie apart, over the major roads: with every piece there that it can meet, which is so once
+    a go of it asks for none; then with all of them missing, twice, as the first time a piece of changed tiles on the way may have the card
+    plan again by itself. Each time it ends at the same length. No server is set meanwhile: it would plan what the phone cannot."""
+    fetches = host_fetches(ctx.server)
+    a, b = JOINED_DRIVE
+    r = {"left": 0}
+    try:
+        ids, r["roadsTiles"] = joined_ready(ctx, "D", "W")
+        for go in range(1, JOINED_GOES + 1):
+            r["whole"], r["goes"] = long_drive(ctx, a, b), go
+            if not [s for s in r["whole"]["plans"] if "asked" in s]:
+                break
+        for what in ("missing", "again"):
+            r["holes"], left = joined_holes(ctx, ids)
+            r["left"] = max(r["left"], left)
+            r[what] = long_drive(ctx, a, b)
+            r[what]["png"] = ctx.window(f"joined-{what}")
+        r["heap"] = {what: joined_heap(r[what]) for what in ("whole", "missing", "again")}
+        r["pieces"] = {k: ctx.ask("/route/status")["pieces"].get(k) for k in ("blocks", "files", "holes")}
+    finally:
+        pin_server(ctx, ctx.server)
+        ctx.ask("/route/clear", "POST")
+    now = host_fetches(ctx.server)
+    r["hostFetches"] = None if fetches is None or now is None else now - fetches
+    bad = joined_problems(r)
+    return {**r, "error": "; ".join(bad) or None, "ok": not bad}
+# end T578e
+
+
 STEPS = {
     "circle-full": step_circle_full,  # T571
     "overlap-remove": step_overlap_remove,  # T571
@@ -6311,6 +6529,7 @@ STEPS = {
     "pieces-on-use": step_pieces_on_use,  # T578b
     "pieces-waits": step_pieces_waits,  # T578b
     "pieces-plan": step_pieces_plan,  # T578b
+    "joined": step_joined,  # T578e
     "search-shards": step_search_shards,  # T580
     "search-detail": step_search_detail,  # T580
     "search-box": step_search_box,  # T580
@@ -6350,12 +6569,12 @@ def run(ctx, names):
 def run_steps(ctx, names):
     rep = {"schema": 1, "part": "areas", "server": ctx.server, "steps": [], "emuReboots": []}
     found = rep["setup"] = {}
-    for step, ground in (("route-pieces", lambda: pieces_ground(ctx)), ("server-pieces", lambda: server_pieces_ground(ctx))):  # T578c, T583a: before anything is deleted
+    for step, ground in (("route-pieces", lambda: pieces_ground(ctx)), ("server-pieces", lambda: server_pieces_ground(ctx)), ("joined", lambda: joined_ground(ctx))):  # T578c, T583a, T578e: before anything is deleted
         if step not in names:
             continue
         try:
             why = ground()
-            no = {"skipped": why, "error": None, "ok": True}  # the sweep's summary names a skipped step with its reason
+            no = {"skipped": why, "error": None, "ok": None}  # the sweep's summary names a skipped step with its reason
         except Exception as e:
             why = f"{type(e).__name__}: {e}"[:300]
             no = {"ok": False, "error": f"setup, not the app: {why}; the step was not run"}
