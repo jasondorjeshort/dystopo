@@ -55,7 +55,7 @@
 #                skip with its reason in steps.tsv and summary.json, not a failure. JSON bothunits.json, screenshots of
 #                both phones after each carry in ui\bothunits\.
 #   release      android-release.ps1 -Build -Port: the release smoke tour, tiles 401 / debug 404 without a token
-#   first-run    T79: the release build from a fresh install with no pack and no assets, driven only by taps
+#   first-run    T79: the release build from a fresh install with no map and no assets, driven only by taps
 #                (tools/android-firstrun.py): Settings > Sources with the host's LAN address and the sweep's own
 #                server (the standalone server on -BasePort+3, bound to all interfaces), Test shows the catalog count,
 #                "Download the map around me" at a mock fix at Rainier, a map with contours; then a second fresh
@@ -106,7 +106,7 @@
 #                      where `su` works, as on an emulator, a digest of its data files' listing) into phone\attach.json.
 #   phone-install      builds the debug APK when no device part did, checks with aapt2 that its package is the debug
 #                      build's own (<release id>.debug), `adb install -r -g` it (a debug build signed by another key is
-#                      refused by name, never uninstalled) and pushes the Rainier packs to the debug app (run-as).
+#                      refused by name, never uninstalled) and pushes the Rainier map files to the debug app (run-as).
 #   phone-tour         android-check.py --views-file tools/android-tour.txt --server none --fix <Paradise>: the fix is sent
 #                      as POST /location on the debug port after every restart (never `adb emu geo fix`); --no-offline
 #                      and --no-cards, which switch airplane mode, the font scale, rotation and density of the phone.
@@ -2245,15 +2245,15 @@ try {
                 '--dem', $dem, '--osm', $osm, '--clear-online-cache', '--clear-divergences', '--quiet', '240', '--budget', $startupBudget) (Join-Path $Out 'startup.json') (Join-Path $Out 'startup.err.log')
         }
         # end T268
-        # T270: the accessibility part, on the debug build after the reboot check like any part: the packs are copied when the
+        # T270: the accessibility part, on the debug build after the reboot check like any part: the map files are copied when the
         # phone's differ and the one synthetic track it needs is imported by the script, so it leans on no earlier part. It
-        # puts the font scale back and the packs it moves aside for the first-run card.
+        # puts the font scale back, and the maps and areas it takes aside for the first-run card.
         $null = Part 'a11y' {
             Run $py @('-I', 'tools/android-a11y.py', '--serial', $serial, '--port', "$Port", '--font-scales', '1.0,2.0',
                 '--baseline', 'tools/a11y-baseline.json', '--dem', $dem, '--osm', $osm, '--out', (Join-Path $Out 'a11y')) (Join-Path $Out 'a11y.json') (Join-Path $Out 'a11y.err.log')
         }
         # end T270
-        # T339: the two-maps table (tools/two-maps-part.py): it moves the phone's maps aside for the
+        # T339: the two-maps table (tools/two-maps-part.py): it takes the phone's maps and areas aside for the
         # fixture's two (copied from -DataDir's two-maps\ when built there from the same recipe, else built into out\two-maps\
         # once), empties the online cache, restarts the app at each network phase, and at the end puts the maps, the network
         # and the app back, so the release parts after it find the phone as a11y left it.

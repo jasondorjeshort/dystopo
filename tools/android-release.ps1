@@ -1,5 +1,5 @@
 # Release build smoke test and timings (T55). Installs an APK (by default the release split for the device's
-# ABI), pushes a region pack, glyphs and sprites to the app's external files dir (release builds are not
+# ABI), pushes a pair of map files, glyphs and sprites to the app's external files dir (release builds are not
 # debuggable, so android-push-pack.ps1's run-as does not work for them), then opens the map at each view
 # through the deep link (dystopo://map?lat=&lon=&z=) and watches the screen with `adb exec-out screencap`
 # every -PollMs. No debug route is used, so it drives a release build exactly as a user would.

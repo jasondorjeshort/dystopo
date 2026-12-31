@@ -518,7 +518,7 @@ no `shapes` as reading box and corridor only), `maxAreaTiles`, and (T157) `zoomC
 a phone asks a server without it for no capped manifest, and takes a server's manifest only when its `id` is the
 area's) and `details` (`full`, `medium`, `less`, T449 `roads` at z7 alone, each `minZoom`, `maxZoom`, `demMaxZoom`).
 
-- **A box** (or `pack=1`) is an offline map built through the same jobs as `POST /build` (name: `name`, else
+- **A box** (or `pack=1`; kept for apps before v0.1.62, which ask for a map file; the app since then downloads a box as tiles, T589) is an offline map built through the same jobs as `POST /build` (name: `name`, else
   the area's name when it is a valid offline map name, else `area-<12 hex digits of the id>`; the outdoors profile
   with `fallback=1` when tilebuild is installed, else OpenMapTiles). While the job runs the answer is
   **202** with `status: building` and the job under `build`; poll `GET /build/{id}` and ask again when it is
@@ -639,11 +639,10 @@ Measured (T75, 2026-10-12, emulator against `devtool serve --live` on the same h
 Point trip (the route of `skyline-loop.gpx`, 2.5 km, 550 m buffer, z8 to z15) is 236 tiles estimated at 29.6 MB;
 the phone fetched 180 of them (18.1 MB, 56 were already cached) in 19 s.
 
-How the phone uses it: docs/reference/android-debug-routes.md (Areas of interest); in short, `pack` items go through the
-catalog downloader (resumable, SHA-256 checked, installed only when every archive verifies), `tiles` items
+How the phone uses it: docs/reference/android-debug-routes.md (Areas of interest); in short, `tiles` items go
 through the online tile fetcher into the tile cache (tiles already cached or in an offline map are skipped, so a
 second run resumes; a DEM tile that is not a PNG is dropped and counted), and the area's tiles are pinned
-there until the user unpins it.
+there until the user unpins it. `pack` items are for apps before v0.1.62 (T589).
 
 ## What changed (T581)
 

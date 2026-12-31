@@ -1,4 +1,4 @@
-# Boots a headless emulator, installs the debug app, pushes the Rainier region pack, launches the app and
+# Boots a headless emulator, installs the debug app, pushes the Rainier map files, launches the app and
 # forwards its debug server, so agents can `curl` it:
 #
 #   powershell -ExecutionPolicy Bypass -File tools\android-emu.ps1 -Build

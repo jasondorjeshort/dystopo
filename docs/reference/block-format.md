@@ -288,7 +288,8 @@ It stays a pack, asked again at each start, while its head cannot be read, a dow
 A file that ends before its header says is an area at once and is left as it is (`damaged`). At a start that could not read the
 want store whole, or made it again from what else there was, no pack is taken, no file unpacked and none deleted. The routing graph and the
 search index beside a pack stay when its file goes, for the pieces and shards made of them, and go with the area. Another file that
-came to a pack's place since is a pack of its own: it is never deleted as the area's. The primary pack's area stays the primary map.
+came to a pack's place since is a pack of its own: it is never deleted as the area's. The area of the first map the phone got
+stays the first map (what that decides: `android-app.md`, Which map serves).
 
 The area's record in the want store is an ordinary one whose `pack` is `<name> (file)`. An app before this one finds no pack of
 that name, asks no source for it and shows it as not on the phone. A list that lost the area gets it back from the note at the next start.
