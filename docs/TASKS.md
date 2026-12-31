@@ -335,6 +335,8 @@ The owner's to-do list; the coordinator adds to it whenever a task leaves someth
 
 ## Later
 
+- From wave 62's closing sweep (2026-12-31): the search box says "Search needs an offline map or a downloaded area here; this view has map tiles only" right above results found in a downloaded area near by (the frame `search-box-building` of the part `areas`).
+- From wave 62's closing sweep (2026-12-31): the start is slower than its budget in three stages, `packs` 180 ms of 130 (all nine launches 164 to 186; 97 to 114 in earlier sweeps), `tiles` 102 of 78, `pending` 52 of 43 (noisy); the other stages are in range. Cause not looked for; waves 61 and 62 are both in the span. No ceiling is raised.
 - From T573c's device turns (2026-12-26): the app's record of a start fails with an `UnsupportedOperationException` (seen on API 35), since `StartupTrace.kt` sorts the platform's `startupTimestamps.entries`, whose set gives no array (`readStartInfo`; copy the pairs first; on `main` too); "stand-in.json could not be saved": several threads write one temporary file.
 - From T583a (2026-12-26): a "Main roads only" area that was made larger and then stopped by the user has no long-route roads until it is continued or finished, though they are on the phone (`areas/ResumeCheck.kt`, `unfinished`, asked by `Areas.heldInParts`).
 - From T583a (2026-12-26), by reading: while an area that is saved in part is made larger or continued, its "Get" offer for a country's roads goes away (`RoadsRows.holders`), and a phone with no other map reads as holding none, so the first-run card can come back (`MapMessage.heldArea`). A record does not tell a first download, where both are decisions (T434, T332), from a continued one; `AreaDownload.job.isNew` may.
