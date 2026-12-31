@@ -55,11 +55,23 @@ if SH:
         shutil.rmtree(os.path.join(d, "no_backup", "blocks"))
         os.replace(os.path.join(d, dm.ASIDE, "no_backup", "blocks"), os.path.join(d, "no_backup", "blocks"))
         assert sh(d, dm.back_script()) == ["back"] and read(d) == PHONE, read(d)
+        # T635: the emulator was cut off within half a minute of the taking, before the list's text was on its disk: the moves are there, the list is empty or not there.
+        for lost in (lambda f: open(f, "w").close(), os.remove):
+            sh(d, dm.take_script())
+            lost(os.path.join(d, dm.ASIDE, "list"))
+            write(d, STEP)
+            assert sh(d, dm.back_script()) == ["back"], "the maps aside must come back whatever the list says"
+            assert {k: v for k, v in read(d).items() if k in PHONE} == PHONE and dm.ASIDE not in os.listdir(d), read(d)
+            shutil.rmtree(d, ignore_errors=True)
+            write(d, PHONE)
     with tempfile.TemporaryDirectory() as d:  # a phone with nothing
         write(d, KEPT)
         assert sh(d, dm.take_script()) == ["taken"]
         write(d, STEP)
         assert sh(d, dm.back_script()) == ["back"] and read(d) == KEPT, read(d)
+take, back = dm.take_script(), dm.back_script()
+assert take.index("sync") < take.index("mv ") and take.rindex("sync") > take.index("mv "), "the list is on the disk before anything moves, and the moves before the step begins"
+assert back.index("mv ") < back.index("sync") < back.rindex(f"rm -rf {dm.ASIDE}") < back.rindex("sync"), "what came back is on the disk before the list goes"
 assert "'" not in dm.take_script() + dm.back_script(), "the scripts go to run-as in single quotes"
 
 ANSWERS = {"/areas/files": {"areas": [{"id": "a1", "mount": "rainier (file)", "box": [-122, 46, -121, 47]}, {"id": "a2", "mount": "gone (file)", "box": [-122, 46, -121, 47], "removed": True},

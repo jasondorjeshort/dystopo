@@ -4981,6 +4981,23 @@ def app_free_kb(dev):
     return int(dev.shell("df", "-k", "/data", timeout=60).splitlines()[-1].split()[3])
 
 
+def fill_steady(free_kb, fill, room_kb, quiet=75, limit=600, clock=time.time, nap=time.sleep):
+    """T635: fills the phone to [room_kb] by [fill] (a number of kB) and again whenever Android made room by clearing caches, which it looks to once a minute while little is free,
+    until nothing came free for [quiet] seconds, more than one such look: {"steady", "leftKb", "seconds"}. After six looks in one minute wave 62's sweep had 233 MB free, and
+    the app rightly unpacked the file for which there was to be no room."""
+    t0 = since = clock()
+    while True:
+        free = free_kb()
+        if free - room_kb > 4096:
+            fill(free - room_kb)
+            since = clock()
+        elif clock() - since >= quiet:
+            return {"steady": True, "leftKb": free, "seconds": round(clock() - t0)}
+        if clock() - t0 >= limit:
+            return {"steady": False, "leftKb": free_kb(), "seconds": round(clock() - t0)}
+        nap(5)
+
+
 class SpaceWatch:
     """T587: reads every few seconds how much is free on the phone and what the map files and the blocks take together, until [end]: the least and the most."""
 
@@ -5255,13 +5272,16 @@ def upgraded_packs(dev, args, new_apk, names):
         if "Success" not in out:
             return {**fail(f"install -r: {out.strip()[-200:]}"), "stops": True}
         su(dev, "rm -f /data/local/tmp/t587.pmtiles")
-        was = app_free_kb(dev)
-        for i in range(6):  # Android clears caches of its own accord when it gets narrow, which makes room anew
-            over = app_free_kb(dev) - (PACK_ROOM >> 10)
-            if over > 4096:
-                su(dev, f"fallocate -l {over * 1024} /data/local/tmp/t587.full{i}", timeout=300)
-            time.sleep(10)
-        left, big = app_free_kb(dev), "/rainier-dem.pmtiles"
+        was, big, parts = app_free_kb(dev), "/rainier-dem.pmtiles", []
+
+        def fill(kb):
+            parts.append(kb)
+            su(dev, f"fallocate -l {kb * 1024} /data/local/tmp/t587.full{len(parts)}", timeout=300)
+        filled = fill_steady(lambda: app_free_kb(dev), fill, PACK_ROOM >> 10)
+        left = filled["leftKb"]
+        if not filled["steady"]:
+            su(dev, "rm -f /data/local/tmp/t587.full*")
+            return fail(f"the phone could not be filled: Android still made room after {filled['seconds']} s, {left} kB are free", freeKb=was, fill={**filled, "partsKb": parts})
         settled = lambda l: len(l) == len(st["listed"]) and all(x["first"] or x["stays"] for x in l) and any(x["copy"].endswith(big) and x["stays"] == "space" for x in l)
         space = SpaceWatch(dev, [inside, outside, f"{data}/no_backup"])
         try:
@@ -5269,7 +5289,7 @@ def upgraded_packs(dev, args, new_apk, names):
             until("no room", lambda: settled([x for n in notes() for x in n["archives"]]), 300)
             texts, png = rows("upgrade-packs-full")
         except Exception as e:  # its frame now: the app is stopped below, and another lies beneath
-            return fail(f"{type(e).__name__}: {e}", freeKb=was, leftKb=left, space=space.end(), front=foreground_package(dev), png=dev.screencap("packs-full-failed")[0])
+            return fail(f"{type(e).__name__}: {e}", freeKb=was, leftKb=left, fill={**filled, "partsKb": parts}, space=space.end(), front=foreground_package(dev), png=dev.screencap("packs-full-failed")[0])
         finally:
             dev.shell("am", "force-stop", PACKAGE)
             took = space.end()
@@ -5279,7 +5299,7 @@ def upgraded_packs(dev, args, new_apk, names):
         bad = ([] if said else ["no row says how much it needs"]) + ([f"files went: {lost}"] if lost else [])
         if not took["reads"] or took["leastFreeKb"] < PACK_LEAST >> 10:
             bad.append(f"only {took['leastFreeKb']} kB were free at one time")
-        return {"ok": not bad, "said": said, "lost": lost, "freeKb": was, "leftKb": left, "space": took, "needs": {x["copy"].rsplit("/", 1)[-1]: x["need"] for n in notes() for x in n["archives"]},
+        return {"ok": not bad, "said": said, "lost": lost, "freeKb": was, "leftKb": left, "fill": {**filled, "partsKb": parts}, "space": took, "needs": {x["copy"].rsplit("/", 1)[-1]: x["need"] for n in notes() for x in n["archives"]},
                 "png": png, **({"stops": True} if lost else {}), **({"error": "; ".join(bad)} if bad else {})}
 
     def killed():
