@@ -4,6 +4,10 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+### 2026-12-31
+
+- T636: The areas steps and AreaStandingTest read true [the closing sweep's reds, 2026-12-31]
+
 ### 2026-12-30
 
 - T591: The tools and docs follow

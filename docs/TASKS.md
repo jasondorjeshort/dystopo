@@ -164,6 +164,7 @@ Every task is done only when: (1) `./gradlew check` passes (existing tests plus 
 **Interacts with:** none.
 **Done when:** the steps `list-states` and `refresh-difference` are green with their neighbours on the branch's head; `AreaStandingTest` no longer depends on the PC's timer; `check` green.
 **Checks:** none beyond `check` and the steps.
+**Status:** merged 2026-12-31 (08f7701ea), judge MERGE WITH NOTES. Follow-ups: `list-states` would now pass an app that fetches a removed area's tiles again as loose ones: bound how many, and compare the file version (`tools/areas-part.py`, `went`); after a Remove the map on screen puts up to about 1.4 MB of viewed tiles back, and the size in the open question can lag by such tiles.
 
 ## Wave 63: fixes seen on the phone, and two small walking features (preplanned 2026-12-30; not launched)
 
