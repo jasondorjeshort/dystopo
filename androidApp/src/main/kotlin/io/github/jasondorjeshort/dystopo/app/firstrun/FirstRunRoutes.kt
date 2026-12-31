@@ -18,7 +18,7 @@ import io.github.jasondorjeshort.dystopo.app.packs.PackManager
  *   says of a map on its way, the same after a restart), `notNowLine`, `estimateBytes` (null: no fix or no source yet, and the card names no size).
  *   T332: `noPack` is "the phone holds no map" ([MapMessage]: no open region and no downloaded area, once the area records
  *   are read); `mapHolds` the rule's inputs (`opened`, `regions`, `areas`, `online`), `mapMessage` what the map chose last
- *   (`opening`, `nothingHeld`, `nothingHeldOnline`, `outside`, `none`), `viewInside` (the last visible box shares a part
+ *   (`opening`, `nothingHeld`, `nothingHeldOnline`, T590b `firstUnfinished`, `outside`, `none`), `viewInside` (the last visible box shares a part
  *   with a region or an area), `textShown` and `actionShown` (the centred line drawn instead of the card, and its action).
  * - `POST /firstrun/download[?lat=&lon=]`: "Download the map around me" (the device's fix unless given).
  * - T80 `POST /firstrun/show[?lat=&lon=]`: "Just look at the map" (camera to the fix, card aside, nothing saved).

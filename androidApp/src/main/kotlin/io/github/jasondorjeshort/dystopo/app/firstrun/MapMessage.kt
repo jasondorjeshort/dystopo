@@ -1,5 +1,9 @@
 package io.github.jasondorjeshort.dystopo.app.firstrun
 
+import io.github.jasondorjeshort.dystopo.app.areas.AutoResume
+import io.github.jasondorjeshort.dystopo.app.areas.RESUME_INTERRUPTED
+import io.github.jasondorjeshort.dystopo.app.areas.RESUME_PAUSED
+import io.github.jasondorjeshort.dystopo.app.areas.isWhole
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
 
 /**
@@ -17,6 +21,11 @@ enum class MapMessage(val code: String, val firstRun: Boolean, val hidesControls
     NOTHING_HELD("nothingHeld", firstRun = true, hidesControls = true),
     /** Nothing held, an online source draws: the first-run card (it offers to save a map); no text after "Not now". */
     NOTHING_HELD_ONLINE("nothingHeldOnline", firstRun = true, hidesControls = false),
+    /**
+     * T590b: a part of the map that the card itself downloads is held and nothing whole ([firstUnfinished]): the card stays, or is back, and the
+     * controls stay, since a part draws. After "Not now" the phone is one that holds a map, as T332 has it.
+     */
+    FIRST_UNFINISHED("firstUnfinished", firstRun = true, hidesControls = false),
     /** A map held, the view outside every one, nothing online: [OUTSIDE_TEXT] and the way to Offline maps. */
     OUTSIDE("outside", firstRun = false, hidesControls = false),
     /** Nothing to say. */
@@ -26,11 +35,13 @@ enum class MapMessage(val code: String, val firstRun: Boolean, val hidesControls
         /**
          * Pure, tested. [opened]: the packs and the area records have been read. [regions] and [areas]: the boxes of the
          * open regions and of the downloaded areas. [view]: the visible box (null while the map is not up). [online]: an
-         * online source (a server, or the phone's own reading of the public sources) draws the view.
+         * online source (a server, or the phone's own reading of the public sources) draws the view. [firstUnfinished]: of the function of
+         * that name, false after "Not now".
          */
-        fun choose(opened: Boolean, regions: List<PackBounds>, areas: List<PackBounds>, view: PackBounds?, online: Boolean): MapMessage = when {
+        fun choose(opened: Boolean, regions: List<PackBounds>, areas: List<PackBounds>, view: PackBounds?, online: Boolean, firstUnfinished: Boolean = false): MapMessage = when {
             !opened -> OPENING
             regions.isEmpty() && areas.isEmpty() -> if (online) NOTHING_HELD_ONLINE else NOTHING_HELD
+            firstUnfinished && regions.isEmpty() -> FIRST_UNFINISHED
             online || view == null -> NONE
             covers(regions + areas, view) -> NONE
             else -> OUTSIDE
@@ -68,6 +79,21 @@ enum class MapMessage(val code: String, val firstRun: Boolean, val hidesControls
         /** [r] by its record. One that stopped before anything of it was saved is no map; where the record leaves that open (a build before the blocks) it is one. */
         fun heldArea(r: io.github.jasondorjeshort.dystopo.app.areas.Areas.Record): Boolean =
             heldArea(r.state, r.pack != null, empty = r.bytes == 0L && r.tiles == 0 && r.cursor == null && !r.heldInPart)
+
+        /**
+         * T590b (the owner, 2026-12-30): no area of [records] is whole, and one that the card started ([own], read only when it matters) downloads or
+         * stopped with an error ([failedInPart]). Tiles from merely looking at the map count as saved, so without this the card left at nearly
+         * every failure, and nothing on the map said so. An area cancelled, or cut short by the app's end or the background, is not meant. Pure, tested.
+         */
+        internal fun firstUnfinished(records: List<io.github.jasondorjeshort.dystopo.app.areas.Areas.Record>, own: () -> Set<String>): Boolean {
+            if (records.any { it.isWhole || it.raise != null }) return false // while detail is added the old one is whole
+            val open = records.filter { !it.cancelled && (it.state == "pending" || it.state == "downloading" || failedInPart(it)) }
+            return open.isNotEmpty() && own().let { ids -> open.any { it.id in ids } }
+        }
+
+        /** T590b: [r] has a part of its tiles and stopped with an error; its limit of tiles for one tap is none. Pure, tested. */
+        internal fun failedInPart(r: io.github.jasondorjeshort.dystopo.app.areas.Areas.Record): Boolean =
+            r.state == "partial" && !r.cancelled && r.error != null && r.error != RESUME_INTERRUPTED && r.error != RESUME_PAUSED && r.autoResume?.stopped != AutoResume.STOP_CAP
     }
 }
 

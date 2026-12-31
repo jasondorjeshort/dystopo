@@ -605,6 +605,34 @@ class PackMigrationTest {
         p.assertReads()
     }
 
+    /** T590b: two maps that had one name after the other, both files gone: what was made beside that name is the newer one's, and stays when the older one goes. */
+    @Test
+    fun removingTheOlderOfTwoMapsOfOneNameLeavesTheGraphOfTheNewer() {
+        for (at in listOf("root", "external")) {
+            val p = Phone("two-$at")
+            val first = p.put("rainier-outdoors.pmtiles", at = if (at == "root") p.root else p.external)
+            p.begin()
+            assertTrue(p.files.holdsPack("rainier"), "its file is there still, in whichever folder")
+            p.start()
+            p.begin()
+            assertTrue(!first.exists() && !p.files.holdsPack("rainier"))
+            val older = p.area("rainier")
+            val second = p.put("rainier-outdoors.pmtiles", 9, at = if (at == "root") p.root else p.external, x0 = 340)
+            val graph = File(second.parentFile, "${second.name}.graph").also { it.writeText("graph") }
+            p.begin()
+            p.start()
+            p.begin()
+            assertTrue(!second.exists() && graph.isFile)
+            val newer = p.files.all().single { it.id != older.id }
+            p.remove(older.id)
+            assertTrue(graph.isFile, "the newer map's")
+            p.assertReads()
+            p.remove(newer.id)
+            assertFalse(graph.exists())
+            assertTrue(p.files.all().isEmpty() && p.store.all().isEmpty())
+        }
+    }
+
     /** What must not be taken now stays a pack: one that is still being downloaded, one that changes while it is hashed, one without a head. */
     @Test
     fun aPackThatIsNotAtRestStaysOne() {

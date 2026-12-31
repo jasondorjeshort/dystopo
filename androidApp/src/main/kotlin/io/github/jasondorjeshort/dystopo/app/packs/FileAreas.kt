@@ -564,9 +564,13 @@ class FileAreas(
     private fun sharers(id: String, x: Archive): List<Pair<String, Archive>> =
         if (!x.isPack) emptyList() else all().filter { it.id != id }.flatMap { a -> a.archives.filter { it.copy == x.copy && it.dataset == x.dataset }.map { a.id to it } }
 
-    /** T587: what area [id] alone has of [x] where the packs lie: the file, where it is still the one it was, and what was made of it; nothing beside another file. */
+    /**
+     * T587: what area [id] alone has of [x] where the packs lie: the file, where it is still the one it was, and what was made of it; nothing beside another file.
+     * T590b: what was made stays too while another area here had its file under that name (a newer map of the same name, whose file is gone as well): it may
+     * be that one's, and goes with the last of them.
+     */
     private fun ofPack(id: String, x: Archive): List<File> =
-        File(x.copy).let { f -> if (f.exists() && stamp(f) != x.bytes to x.modified || sharers(id, x).isNotEmpty()) emptyList() else listOf(f) + host.beside(f) }
+        File(x.copy).let { f -> if (f.exists() && stamp(f) != x.bytes to x.modified || sharers(id, x).isNotEmpty()) emptyList() else listOf(f) + if (all().any { a -> a.id != id && a.archives.any { it.copy == x.copy } }) emptyList() else host.beside(f) }
 
     /** T587: whether the pack's files of [a] are gone, now if not before. */
     private fun deletePack(a: Area): Boolean = a.archives.filter { it.isPack }.all { x ->
