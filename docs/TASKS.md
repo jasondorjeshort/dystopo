@@ -149,6 +149,22 @@ Every task is done only when: (1) `./gradlew check` passes (existing tests plus 
 **Checks:** none beyond `check` and the steps.
 **Status:** merged 2026-12-29 (3e56d8923), verifier MERGE WITH NOTES. Follow-ups: the KDoc of `PanoramaRoutes.kt` (line 72) still names `list` among the overlay boxes; the place line beside "Layers" on a phone of 413 dp or wider was not seen.
 
+### T635. A cut-off phone keeps its maps, and packs-full fills until Android rests [the closing sweep's reds, 2026-12-31]
+
+**Goal:** `features-routes` and `upgrade` were red in `out/sweep-20261230-w62`. Both are the sweep tools' fault: a phone cut off lost the list of the maps set aside, and `packs-full` left 233 MB free. Mend the tools; what the steps assert stays.
+**Owns:** `tools/android-ui.py`, `tools/device_maps.py`, their tests; `docs/reference/android-emulator.md`, `docs/reference/release-realism.md`.
+**Interacts with:** none.
+**Done when:** the parts `features-routes` and `upgrade` are green, whole, on the branch's head; `check` green.
+**Checks:** none beyond `check` and the parts.
+
+### T636. The areas steps and AreaStandingTest read true [the closing sweep's reds, 2026-12-31]
+
+**Goal:** `areas` (`list-states`, `refresh-difference`) and `check` (`AreaStandingTest`) were red in `out/sweep-20261230-w62`. The cause of each is found and mended; a fault in the app is mended in the app, not in the step.
+**Owns:** `app/areas/AreaStanding.kt`, `AreaStandingTest.kt`; `tools/areas-part.py`, `tools/test_areas_part.py`.
+**Interacts with:** none.
+**Done when:** the steps `list-states` and `refresh-difference` are green with their neighbours on the branch's head; `AreaStandingTest` no longer depends on the PC's timer; `check` green.
+**Checks:** none beyond `check` and the steps.
+
 ## Wave 63: fixes seen on the phone, and two small walking features (preplanned 2026-12-30; not launched)
 
 **Theme and seeds:** what the owner met on the phone comes first (the owner, 2026-12-23: "we're going to want to run at least one shorter wave after that lets us fit in debugging fixes in a reasonable time without hotfixes"), with elevation call-outs and the volume keys, both already promised to this wave. It ships as v0.1.63-alpha. The owner on this plan, 2026-12-30: "Sounds decent. Write it up."
