@@ -143,25 +143,20 @@ class PackManager private constructor(private val app: DystopoApp) {
     }
 
     /**
-     * Makes [name] the primary pack (T589: the first map downloaded to a phone that has none; the user chooses none): stores the choice, reopens the packs and the style (the other packs stay
-     * on the map), and (when the map is up and [moveCamera]) fits the camera to the pack's bounds.
+     * Makes [name] the primary pack (the first map downloaded to a phone that has none; the user chooses none): stores the choice and
+     * reopens the packs and the style. The camera stays where it is.
      *
-     * T144: never waits for the UI thread: [DystopoApp.reload] opens and closes off it and posts the style, and [jumpTo]
-     * posts the camera move; the returned `camera` is the one asked for. The lock here orders pack changes among
-     * workers; the UI thread never takes it.
+     * T144: never waits for the UI thread: [DystopoApp.reload] opens and closes off it and posts the style. The lock here orders
+     * pack changes among workers; the UI thread never takes it.
      */
     @Synchronized
-    private fun activate(name: String, moveCamera: Boolean): Map<String, Any?> {
-        val pack = find(name) ?: throw NoSuchElementException("no map '$name'")
-        require(pack.info.usable) { "the map '$name' is not usable (no DEM, or an archive is incomplete): ${pack.errors}" }
+    private fun activate(name: String) {
         val previous = activeName()
         PackSet.storeActive(roots(), name)
         app.reload()
         // No contour cache clear (T33): the cache directory is keyed on the DEM pack identity (T26), so another
         // pack never sees these tiles, and clearing here deleted the tiles the new service's warm-up had just made.
-        val camera = if (moveCamera) pack.info.bounds?.let { jumpTo(it, activated = name) } else null
         Log.i(TAG, "activated pack $name (was $previous)")
-        return linkedMapOf("active" to activeName(), "previous" to previous, "camera" to camera, "pack" to pack.json(true))
     }
 
     /**
@@ -222,7 +217,6 @@ class PackManager private constructor(private val app: DystopoApp) {
         val graphs = pack?.vector?.let(io.github.jasondorjeshort.dystopo.app.routing.RoutePlanner::graphFiles).orEmpty() // T49: its routing graph too
         val deleted = (files + listOfNotNull(index?.takeIf { it.isFile }) + graphs).distinct().filter { it.delete() }.map { it.name } // T189: graphs has the .part and .tmp
         PlaceSearch.forget(name)
-        ShippedGraphs.forget(name) // T189
         catalogClient.forget(name) // T53: its recorded content hashes
         PackSet.storeOff(roots(), name, false) // T342: a map of that name downloaded again starts on
         io.github.jasondorjeshort.dystopo.app.routing.RoutePlanner.forget(name) // T49
@@ -238,9 +232,9 @@ class PackManager private constructor(private val app: DystopoApp) {
 
     /**
      * Called by the downloader when a pack's files are complete: the pack joins the map (T41: the primary
-     * pack stays; the new one becomes primary only when there is none), and with [show] the camera moves to it.
+     * pack stays; the new one becomes primary only when there is none).
      */
-    internal fun onDownloaded(name: String, show: Boolean) {
+    internal fun onDownloaded(name: String) {
         // T41: a downloaded pack comes with the label glyphs and marker sprites (from the server, when one is set).
         io.github.jasondorjeshort.dystopo.app.online.OnlineService.get(app).fetcher?.server?.let { s ->
             runCatching { io.github.jasondorjeshort.dystopo.app.online.OnlineService.get(app).installAssets(s) }
@@ -248,11 +242,10 @@ class PackManager private constructor(private val app: DystopoApp) {
         try {
             // T65: a vector-only pack cannot be primary (it has no terrain); it joins the map like any other pack.
             if (activeName() == null && find(name)?.info?.usable == true) {
-                activate(name, moveCamera = show)
+                activate(name)
                 return
             }
             app.reload()
-            if (show) find(name)?.info?.bounds?.let { jumpTo(it) }
             Log.i(TAG, "downloaded pack $name is on the map (primary stays ${activeName()})")
         } catch (e: Exception) {
             Log.w(TAG, "opening downloaded pack $name failed", e)

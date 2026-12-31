@@ -13,7 +13,9 @@ import io.github.jasondorjeshort.dystopo.app.areas.withPackAs
 import io.github.jasondorjeshort.dystopo.app.packs.FileAreas
 import io.github.jasondorjeshort.dystopo.app.packs.FilesPause
 import io.github.jasondorjeshort.dystopo.app.packs.MapFiles
+import io.github.jasondorjeshort.dystopo.app.packs.MapMoves
 import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
+import io.github.jasondorjeshort.dystopo.app.storage.Storage
 import io.github.jasondorjeshort.dystopo.areas.AreaAsk
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaPoint
@@ -117,6 +119,11 @@ class PackMigrationTest {
         private var records: List<Areas.Record> = emptyList()
         var pace: () -> Unit = {}
         val busy = HashSet<String>()
+        @Volatile var held = false
+        /** T590: the turns asked for, which [work] takes one after the other. */
+        val turns = ArrayDeque<Runnable>()
+        lateinit var moves: MapMoves
+        fun work() { while (true) (turns.removeFirstOrNull() ?: return).run() }
         var starts = 0
         lateinit var store: BlockStore
         lateinit var files: FileAreas
@@ -130,6 +137,8 @@ class PackMigrationTest {
             files = FileAreas(imports, store, this, start = "start$starts", free = { free }, pace = { pace() }, at = { s, f -> step("$s ${f.name}") })
             releases = ReleaseLog(File(root, "releases"), saves0)
             migration = PackMigration(files, this)
+            turns.clear()
+            moves = MapMoves(files, migration, { turns += it }, broke = { throw it })
             PackSet.claimed = files::claims
             if (real) readList()
         }
@@ -184,6 +193,7 @@ class PackMigrationTest {
             )
         }
         override fun isBusy(name: String) = name in busy
+        override fun isHeld() = held
         override fun <T> alone(act: () -> T): T = act()
 
         fun put(name: String, seed: Int = 587, at: File = root, x0: Int = 328): File {
@@ -198,7 +208,7 @@ class PackMigrationTest {
         /** Opens the maps as the app does and compares every tile of [these] files; how many. */
         fun assertReads(these: Collection<File> = tiles.keys, why: String = ""): Int {
             var n = 0
-            PackSet.open(roots, off = emptySet(), mounts = files.mounts()).let { set ->
+            PackSet.open(roots, mounts = files.mounts()).let { set ->
                 try {
                     for (f in these) {
                         val open = set.regions.flatMap { listOfNotNull(it.dem, it.osm) }.filter { it.file == f }
@@ -267,7 +277,7 @@ class PackMigrationTest {
         assertTrue(p.files.all().filter { it.pack != "cut" }.all { a -> a.archives.all { it.first != null } })
         repeat(2) { p.files.work(); p.migration.run() }
         assertTrue(p.tiles.keys.all { it.isFile }, "nor does anything else in the same start")
-        PackSet.open(p.roots, off = emptySet(), mounts = p.files.mounts()).let { s -> try { assertEquals(p.area("rainier").mount, s.name) } finally { s.close() } } // still the primary one
+        PackSet.open(p.roots, mounts = p.files.mounts()).let { s -> try { assertEquals(p.area("rainier").mount, s.name) } finally { s.close() } } // still the primary one
 
         p.start()
         p.begin()
@@ -296,7 +306,7 @@ class PackMigrationTest {
         for (metadata in listOf("""{"name":"Rainier","source":"best","noDataMeters":0.0}""", """{"name":"Rainier","provenance":["openfreemap"]}""", """{"name":"Rainier"}""")) {
             val p = Phone("blocks${metadata.hashCode()}")
             for ((i, n) in listOf("rainier-dem.pmtiles", "rainier-outdoors.pmtiles").withIndex()) File(p.root, "packs/$n").let { it.parentFile!!.mkdirs(); p.tiles[it] = write(it, i, 328, 14, metadata, box) }
-            fun held() = PackSet.open(p.roots, off = emptySet(), mounts = p.files.mounts()).let { s ->
+            fun held() = PackSet.open(p.roots, mounts = p.files.mounts()).let { s ->
                 try {
                     val r = s.regions.single()
                     val blocks = p.tiles.values.flatMap { it.keys }.toSet().map { TileIds.toZxy(it) }.flatMap { t -> BlockLayer.entries.mapNotNull { BlockKey.of(it, t.z, t.x, t.y) } }.toSet()
@@ -347,6 +357,44 @@ class PackMigrationTest {
         println("T587: killed at $kill steps")
     }
 
+    /** T590: Storage's total is what the disk has, within 1%, while a map is a file, half unpacked, both, and an area alone; the figure is of a map file throughout. */
+    @Test
+    fun storageCountsAMapWhereverItLies() {
+        val p = Phone("storage")
+        for ((n, seed) in listOf("rainier-dem.pmtiles" to 1, "rainier-outdoors.pmtiles" to 2)) File(p.root, "packs/$n").let { it.parentFile!!.mkdirs(); p.tiles[it] = write(it, seed, 328, 14) }
+        val seen = ArrayList<Triple<Long, Long, Long>>()
+        fun count(stage: String) {
+            val blocks = p.store.bytes
+            val own = p.files.all().sumOf { blocks.files[it.id] ?: 0L }
+            val f = Storage.FileBytes.of(p.roots.map { File(it, PackSet.PACKS_DIR) }.filter { it.isDirectory }, p.imports, own)
+            assertEquals(0L, f.rest(blocks), "$stage: nothing here is another area's")
+            val total = Storage.totalOf(listOf(mapOf("bytes" to f.all), mapOf("bytes" to f.rest(blocks))), derivedPinned = 0)
+            val disk = p.roots.filter { it.isDirectory }.sumOf { r -> Storage.walk(r).apparentBytes }
+            assertTrue(kotlin.math.abs(total - disk) <= disk / 100, "$stage: Storage says $total, the disk has $disk")
+            println("T590: $stage: Storage $total, disk $disk")
+            seen += Triple(f.inFolders, f.unpacked, total)
+        }
+        count("a file")
+        var n = 0
+        p.step = { s -> if (s.startsWith("rename") && ".json" !in s && ++n == 4) throw Killed() }
+        try { p.begin() } catch (e: Killed) { }
+        p.step = {}
+        p.start()
+        count("half unpacked")
+        p.begin()
+        count("unpacked, the file there")
+        p.start()
+        p.begin()
+        assertTrue(p.tiles.keys.none { it.exists() })
+        count("an area")
+        val (file, half, both, area) = seen
+        assertEquals(0L, file.second)
+        assertTrue(half.second in 1 until both.second, "$seen")
+        assertEquals(0L, area.first)
+        assertEquals(both.second, area.second)
+        assertTrue(both.third > file.third && area.third < both.third, "$seen")
+    }
+
     @Test
     fun aFullPhoneKeepsThePackAndGoesOnLater() {
         val p = Phone("full")
@@ -383,6 +431,21 @@ class PackMigrationTest {
         assertTrue(f.isFile)
         broken = false
         p.assertReads()
+    }
+
+    /** T590: Remove of a map with one of its two files cut short says that the other goes too; of one file alone there is no other. */
+    @Test
+    fun removeOfAHalfDamagedMapSaysThatTheGoodFileGoesToo() {
+        for (alone in listOf(false, true)) {
+            val p = Phone("half-$alone")
+            val dem = p.put("rainier-dem.pmtiles")
+            if (!alone) p.put("rainier-outdoors.pmtiles", seed = 588)
+            RandomAccessFile(dem, "rw").use { it.setLength(it.length() - 40) }
+            p.begin()
+            val a = p.area("rainier")
+            assertEquals("rainier-dem.pmtiles is incomplete and cannot be drawn", p.line(a))
+            assertEquals((if (alone) "" else "Its other file, which can be read, goes too. ") + "It cannot be brought back from this phone.", row(p.files.get(a.id)!!).removeWarns)
+        }
     }
 
     /** A header that counts wrong: all of it can be read, and it stays. */
@@ -560,6 +623,106 @@ class PackMigrationTest {
         repeat(2) { p.start(); p.begin() }
         assertEquals(setOf("none"), p.migration.kept.keys)
         assertTrue(none.isFile && !f.exists())
+        p.assertReads()
+    }
+
+    /** T590: a download that ends before the app's first screen moves nothing; that screen's own turn finds the map. */
+    @Test
+    fun aMapThatArrivesBeforeTheFirstScreenIsFoundByIt() {
+        val p = Phone("early")
+        p.put("rainier-outdoors.pmtiles")
+        p.moves.arrived()
+        assertTrue(p.turns.isEmpty() && p.files.all().isEmpty())
+        p.moves.begin()
+        p.work()
+        assertNull(p.line(p.area("rainier")))
+        p.assertReads()
+    }
+
+    /** T590: a map that arrives while the start's own turn reads another one, which has its list of the maps already, has a turn after it. */
+    @Test
+    fun aMapThatArrivesDuringTheStartsTurnIsTaken() {
+        val p = Phone("during")
+        p.put("rainier-outdoors.pmtiles")
+        var came = false
+        p.pace = { if (!came) { came = true; p.put("bonneville-outdoors.pmtiles", 3, x0 = 380); p.moves.arrived() } }
+        p.moves.begin()
+        p.turns.removeFirst().run()
+        assertEquals(listOf("rainier"), p.files.all().map { it.pack })
+        p.assertReads(why = "between the turns")
+        p.work()
+        assertEquals(setOf<String?>("rainier", "bonneville"), p.files.all().map { it.pack }.toSet())
+        assertTrue(p.files.all().all { p.line(it) == null })
+        p.assertReads()
+    }
+
+    /** T590: an update takes the place of a file that is being hashed: neither is made an area by the old hash, and the new one is, at the call of its arrival. */
+    @Test
+    fun anUpdateDuringTheHashingIsTakenAsTheNewFile() {
+        val p = Phone("replaced")
+        val f = p.put("rainier-outdoors.pmtiles")
+        var came = false
+        p.pace = { if (!came) {
+            came = true
+            val part = File(p.root, "part-outdoors.pmtiles")
+            p.tiles[f] = write(part, 99, 328)
+            part.setLastModified(DATE + 5_000)
+            try { ReplaceFile.atomicRename(part, f) } catch (e: IOException) { f.writeBytes(part.readBytes()); f.setLastModified(DATE + 5_000); part.delete() } // Windows does not replace an open file
+            p.moves.arrived()
+        } }
+        p.moves.begin()
+        p.turns.removeFirst().run()
+        assertTrue(p.files.all().isEmpty() && f.isFile)
+        assertEquals(setOf("rainier"), p.migration.kept.keys)
+        p.assertReads(why = "between the turns")
+        p.work()
+        assertNull(p.line(p.area("rainier")))
+        p.start(); p.begin()
+        assertFalse(f.exists())
+        p.assertReads()
+    }
+
+    /** T590: while a download waits or runs no map file takes more room than its own, and each is drawn; what was held, also in the middle, goes on by itself after the last one. */
+    @Test
+    fun whileADownloadIsNotOverNothingIsUnpacked() {
+        val p = Phone("held")
+        val f = p.put("rainier-outdoors.pmtiles")
+        p.held = true
+        p.moves.begin()
+        p.moves.arrived() // the first of two is done
+        p.work()
+        assertTrue(f.isFile && p.files.all().isEmpty() && p.store.all().isEmpty())
+        assertEquals(mapOf("rainier" to PackMigration.HELD), p.migration.kept)
+        p.assertReads(why = "held")
+
+        p.held = false
+        var n = 0
+        p.step = { s -> if (s.startsWith("rename") && ".json" !in s && ++n == 4) p.held = true } // another one is asked for
+        p.moves.arrived()
+        p.work()
+        p.step = {}
+        val a = p.area("rainier")
+        val some = p.store.all().size
+        assertTrue(some > 0 && a.archives.single().let { it.first == null && it.stays == null && it.tries == 0 }, "$some ${a.archives}")
+        assertEquals("Tidying this map goes on once the downloads end.", OfflineMapList.fileLine(OfflineMapList.FileRow(a, null, held = true))?.first)
+        p.assertReads(why = "held in the middle")
+        p.moves.arrived()
+        p.work()
+        assertEquals(some, p.store.all().size, "still held")
+
+        p.held = false
+        p.free = 0
+        p.moves.arrived()
+        p.work()
+        assertTrue(p.line(p.area("rainier"))!!.startsWith("Needs "))
+        p.free = Long.MAX_VALUE
+        p.moves.arrived() // the last one was cancelled: its parts made room
+        p.work()
+        assertNull(p.line(p.area("rainier")))
+        assertTrue(p.store.all().size > some && f.isFile)
+        p.assertReads(why = "unpacked")
+        p.start(); p.begin()
+        assertFalse(f.exists())
         p.assertReads()
     }
 

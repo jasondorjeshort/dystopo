@@ -12,6 +12,7 @@ import io.github.jasondorjeshort.dystopo.areas.BlockNeed
 import io.github.jasondorjeshort.dystopo.areas.BlockState
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
@@ -38,7 +39,7 @@ class OfflineMapListTest {
     }
 
     enum class PackState { ABSENT, USABLE, INCOMPLETE, VECTOR_ONLY, TERRAIN_ONLY }
-    enum class JobKind { NONE, QUEUED, RUNNING, PAUSED, FAILED, UPDATE_QUEUED, UPDATE_RUNNING, UPDATE_FAILED, GRAPH_RUNNING, GRAPH_FAILED, DONE }
+    enum class JobKind { NONE, QUEUED, RUNNING, PAUSED, FAILED, UPDATE_QUEUED, UPDATE_RUNNING, UPDATE_FAILED, DONE }
     enum class Removal { NONE, COUNTING, PART }
     enum class AreaJobKind { NONE, NEW, AGAIN, ENDING, FINISHED }
 
@@ -50,6 +51,10 @@ class OfflineMapListTest {
         val older: Boolean? = null, val queued: Boolean = false, val areaJob: AreaJobKind = AreaJobKind.NONE,
         /** T406: the record waits behind another area's download ([AreaDownload.queued]). */
         val areaQueued: Boolean = false,
+        /** T590: the map files are being made areas now. */
+        val tidyingFiles: Boolean = false,
+        /** T590: they wait for a download. */
+        val tidyingHeld: Boolean = false,
     )
 
     private val p = "rainier"
@@ -63,8 +68,8 @@ class OfflineMapListTest {
             PackState.VECTOR_ONLY -> listOf(L.Pack(p, 2_000_000, usable = false, hasDem = false, hasVector = true, modifiedAt = 5))
             PackState.TERRAIN_ONLY -> listOf(L.Pack(p, 3_000_000, usable = true, hasDem = true, hasVector = false, modifiedAt = 5))
         }
-        fun job(state: String, word: String, update: Boolean = false, graph: Boolean = false) =
-            L.Job(p, state, word, percent = 40.0, update = update, graphOnly = graph, actions = if (state == "failed") listOf("Retry", "Remove") else if (state == "paused") listOf("Resume now", "Remove") else emptyList(), bytesDone = 4, bytesTotal = 10, createdAt = 7)
+        fun job(state: String, word: String, update: Boolean = false) =
+            L.Job(p, state, word, percent = 40.0, update = update, actions = if (state == "failed") listOf("Retry", "Remove") else if (state == "paused") listOf("Resume now", "Remove") else emptyList(), bytesDone = 4, bytesTotal = 10, createdAt = 7)
         val jobs = when (c.job) {
             JobKind.NONE -> emptyList()
             JobKind.QUEUED -> listOf(job("queued", "waiting"))
@@ -74,8 +79,6 @@ class OfflineMapListTest {
             JobKind.UPDATE_QUEUED -> listOf(job("queued", "waiting", update = true)) // T406
             JobKind.UPDATE_RUNNING -> listOf(job("running", "downloading", update = true))
             JobKind.UPDATE_FAILED -> listOf(job("failed", "stopped", update = true))
-            JobKind.GRAPH_RUNNING -> listOf(job("running", "downloading", graph = true))
-            JobKind.GRAPH_FAILED -> listOf(job("failed", "stopped", graph = true))
             JobKind.DONE -> listOf(job("done", "done"))
         }
         val area = when (c.source) { Source.DISC -> disc; Source.CORRIDOR, Source.TRIP -> corridor; Source.DRAWN -> polygon; else -> box }
@@ -106,13 +109,13 @@ class OfflineMapListTest {
             packs = packs, records = records, removals = removals, jobs = jobs, areaJob = areaJob,
             queued = if (c.queued) setOf("t1") else emptySet(), catalog = c.catalog?.let { mapOf(p to it) }.orEmpty(),
             older = c.older?.let { mapOf("a0001" to it) }.orEmpty(), removing = rowIds,
-            areaQueued = if (c.areaQueued) setOf("a0001") else emptySet(),
+            areaQueued = if (c.areaQueued) setOf("a0001") else emptySet(), tidyingFiles = c.tidyingFiles, tidyingHeld = c.tidyingHeld,
         )
     }
 
     // --- the tables, as the proposal words them, each line a condition in order: the expected word is the first that holds ---
 
-    private fun jobShown(j: L.Job) = if (j.graphOnly) j.state == "queued" || j.state == "running" else j.state in setOf("queued", "running", "paused", "failed")
+    private fun jobShown(j: L.Job) = j.state in setOf("queued", "running", "paused", "failed")
 
     /** The state-word table for a pack row (`pack:P`). */
     private fun packWord(i: L.Inputs): String? {
@@ -121,7 +124,6 @@ class OfflineMapListTest {
         val table = listOf<Pair<String, () -> Boolean>>(
             "Removing 30%" to { i.removals.any { it.record.pack == p && it.total == 100 } },
             "Removing" to { i.removals.any { it.record.pack == p } || L.PACK + p in i.removing },
-            "Fetching the trail network" to { job?.graphOnly == true && job.state == "running" },
             "Updating 40%" to { job?.update == true && job.state == "running" },
             "Downloading 40%" to { job != null && job.state == "running" },
             "Paused at 40%" to { job?.state == "paused" },
@@ -131,7 +133,9 @@ class OfflineMapListTest {
             "Not on this phone" to { pack == null },
             "Incomplete" to { pack != null && !pack.usable && !(pack.hasVector && !pack.hasDem) },
             "Update available" to { i.catalog[p] == CatalogStatus.UPDATE },
-            "Saved" to { pack != null },
+            "Tidying this map goes on once the downloads end." to { i.tidyingHeld }, // T590
+            "Tidying this map" to { i.tidyingFiles },
+            "Tidying this map stopped. It goes on by itself." to { pack != null },
         )
         return table.firstOrNull { it.second() }?.first
     }
@@ -211,8 +215,8 @@ class OfflineMapListTest {
             }
             val job = i.jobs.firstOrNull { jobShown(it) }
             val pack = i.packs.firstOrNull()
-            if (pack != null && job != null && (job.update || job.graphOnly)) {
-                if (plan != L.RemovePlan(cancelJob = p)) no("an update's or a trail fetch's Remove is $plan, want the job stopped only")
+            if (pack != null && job != null && job.update) {
+                if (plan != L.RemovePlan(cancelJob = p)) no("an update's Remove is $plan, want the job stopped only")
             } else {
                 val recs = i.records.filter { it.pack == p && it.opaque == null }.map { it.id }
                 if (plan.records != recs) no("Remove takes records ${plan.records}, want every record naming the pack $recs")
@@ -230,7 +234,7 @@ class OfflineMapListTest {
                 for (pk in PackState.entries) for (j in JobKind.entries) for (cat in listOf(null, CatalogStatus.UPDATE, CatalogStatus.INSTALLED))
                     for (rm in Removal.entries) for (removing in listOf(false, true)) for (st in states) for (err in listOf(false, true).takeIf { s.record } ?: listOf(false))
                         for (two in listOf(false, true).takeIf { s.record } ?: listOf(false)) {
-                            check(Case(s, pk, j, cat, rm, removing, state = st, error = err, twoRecords = two)); n++
+                            for (now in listOf(false, true)) { check(Case(s, pk, j, cat, rm, removing, state = st, error = err, twoRecords = two, tidyingFiles = now, tidyingHeld = now && err)); n++ }
                         }
             } else {
                 for (st in recordStates) for (err in listOf(false, true)) for (pin in listOf(false, true)) for (old in listOf(null, false, true))
@@ -261,7 +265,9 @@ class OfflineMapListTest {
         val row = L.rows(i).single()
         assertEquals(L.PACK + p, row.id)
         assertEquals("New name", row.name)
-        assertEquals("Saved", row.state)
+        assertEquals(L.TIDYING_WAITS, row.state)
+        assertEquals(L.TIDYING_FILE, L.rows(i.copy(tidyingFiles = true)).single().state)
+        assertEquals("Tidying this map goes on once the downloads end.", L.rows(i.copy(tidyingHeld = true)).single().state)
         assertEquals("a0002", row.recordId)
         assertEquals(L.RemovePlan(records = listOf("a0001", "a0002"), deletePack = p), L.removePlan(row, i))
     }
@@ -275,6 +281,37 @@ class OfflineMapListTest {
         assertEquals(L.RemovePlan(deletePack = p), L.removePlan(row, i))
         assertTrue(L.NEVER_CLEARED in row.detail && L.HOLDS_ALL in row.detail, row.detail.toString())
         assertTrue(row.detail.none { it.startsWith("From ") }, "a pack with no record says nothing of where it came from")
+    }
+
+    /** T590: a map file is never called saved: it is to be an area; one of whose two files cannot be read at all never is one, and does not say that it goes on. */
+    @Test
+    fun aMapFileThatCannotBeMovedDoesNotSayThatItGoesOn() {
+        val row = L.rows(L.Inputs(packs = listOf(usable.copy(hasVector = false, errors = listOf("rainier-outdoors.pmtiles: no header"))), tidyingFiles = true)).single()
+        assertEquals("Incomplete", row.state)
+        assertTrue("rainier-outdoors.pmtiles: no header" in row.detail && L.REMOVE in row.actions, row.toString())
+        assertTrue(L.SAVED !in L.PACK_WORDS)
+    }
+
+    /** T590: Remove of a map file asks first, by the row's own key, and says that the good file goes as well; a stop of a download does not ask. */
+    @Test
+    fun removeOfAMapFileAsksAndSaysWhatGoes() {
+        val broken = usable.copy(hasVector = false, errors = listOf("rainier-outdoors.pmtiles: no header"))
+        for (records in listOf(emptyList(), listOf(rec("a0001", p, 1)))) {
+            val row = L.rows(L.Inputs(packs = listOf(broken), records = records)).single()
+            assertTrue(L.asksBeforeRemove(row))
+            assertEquals(L.PACK + p, L.removeKey(row))
+            assertEquals("Its other file, which can be read, goes too. It cannot be brought back from this phone.", row.removeWarns)
+            assertEquals("Frees 8.6 MB.", L.removeFrees(row))
+        }
+        fun row(vararg packs: L.Pack, jobs: List<L.Job> = emptyList()) = L.rows(L.Inputs(packs = packs.toList(), jobs = jobs)).single()
+        assertEquals(L.NO_WAY_BACK, row(usable).removeWarns)
+        assertTrue(L.asksBeforeRemove(row(usable)))
+        assertEquals(L.NO_WAY_BACK, row(broken.copy(hasDem = false, errors = listOf("a", "b"))).removeWarns, "no good file")
+        assertFalse(L.asksBeforeRemove(row(usable, jobs = listOf(L.Job(p, "running", "downloading", update = true)))), "the map stays")
+        assertFalse(L.asksBeforeRemove(row(jobs = listOf(L.Job(p, "failed", "stopped")))), "there is no map yet")
+        val area = L.rows(L.Inputs(records = listOf(rec("a0001", null, 1)))).single()
+        assertEquals("a0001", L.removeKey(area))
+        assertNull(L.removeFrees(area))
     }
 
     @Test
@@ -291,13 +328,12 @@ class OfflineMapListTest {
         for ((job, word) in listOf(
             L.Job(p, "running", "downloading", percent = 40.0) to "Downloading 40%",
             L.Job(p, "running", "downloading", percent = 40.0, update = true) to "Updating 40%",
-            L.Job(p, "running", "downloading", graphOnly = true) to "Fetching the trail network",
         )) {
             val i = L.Inputs(packs = listOf(usable), jobs = listOf(job))
             val row = L.rows(i).single()
             assertEquals(word, row.state, job.toString())
             val plan = L.removePlan(row, i)
-            if (job.update || job.graphOnly) assertEquals(L.RemovePlan(cancelJob = p), plan, "the pack stays until a second Remove")
+            if (job.update) assertEquals(L.RemovePlan(cancelJob = p), plan, "the pack stays until a second Remove")
             else assertEquals(L.RemovePlan(deletePack = p), plan, "a fresh download's pack goes with it")
         }
     }

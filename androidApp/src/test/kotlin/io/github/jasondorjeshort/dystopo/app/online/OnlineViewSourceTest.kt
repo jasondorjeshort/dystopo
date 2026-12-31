@@ -86,8 +86,8 @@ class OnlineViewSourceTest {
 
     private val wideBox = PackBounds(-121.95, 46.68, -121.45, 46.98)
     private val fineBox = PackBounds(-121.82, 46.80, -121.68, 46.90)
-    private fun map(name: String, box: PackBounds, dem: Int, off: Boolean = false) =
-        Holdings.Holding(name, Kind.MAP, Holdings.Stored(8, dem, box), Holdings.Stored(8, dem, box), off = off)
+    private fun map(name: String, box: PackBounds, dem: Int) =
+        Holdings.Holding(name, Kind.MAP, Holdings.Stored(8, dem, box), Holdings.Stored(8, dem, box))
 
     @Test
     fun theNetworkRule() {

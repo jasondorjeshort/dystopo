@@ -41,7 +41,7 @@ import java.io.IOException
  * | the second account complete | the store | deletes the file |
  * | the file gone | the store | done; its routing graph and search index stay for who takes them over |
  *
- * **It stays a pack** where its files' heads cannot be read (its row says so and offers Remove), while a download of it runs, waits or failed, and at a start
+ * **It stays a pack** where its files' heads cannot be read (its row says so and offers Remove), while a download of it runs, waits or failed, while any catalogue download runs or waits (T590), and at a start
  * that could not read the area list whole. **It stays a file**, of its area, for every reason of [FileAreas.Stays]. No network is asked for anything.
  */
 internal class PackMigration(private val files: FileAreas, private val host: Host) {
@@ -53,6 +53,9 @@ internal class PackMigration(private val files: FileAreas, private val host: Hos
 
         /** Whether a download of the pack [name] is not over. */
         fun isBusy(name: String): Boolean
+
+        /** T590: whether no pack is taken now, as a download waits or runs ([io.github.jasondorjeshort.dystopo.app.packs.MapMoves]). */
+        fun isHeld(): Boolean
 
         /** Runs [act] while nobody else installs, updates or deletes a pack. */
         fun <T> alone(act: () -> T): T
@@ -96,6 +99,7 @@ internal class PackMigration(private val files: FileAreas, private val host: Hos
         if (!files.mayAdopt()) return "the area list could not be read"
         p.unusable?.let { return it }
         if (host.isBusy(p.name)) return DOWNLOADING
+        if (host.isHeld()) return HELD
         now = p.shown
         val was = p.files.map { stamp(it.part) }
         val hashes = p.files.map { files.hashOf(it.part) }
@@ -117,6 +121,7 @@ internal class PackMigration(private val files: FileAreas, private val host: Hos
 
     companion object {
         const val DOWNLOADING = "a download of it is not over"
+        const val HELD = "it waits for the downloads"
     }
 }
 

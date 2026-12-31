@@ -19,8 +19,8 @@ class HeldAroundTest {
     private val wholeBox = PackBounds(-121.95, 46.68, -121.45, 46.98) // the Rainier pack's box: the circle well inside
     private val westHalf = PackBounds(-121.95, 46.68, -121.7366, 46.98) // up to the circle's centre line
 
-    private fun map(box: PackBounds, vector: Int?, dem: Int?, off: Boolean = false) =
-        Holding("rainier", Kind.MAP, box, vector, dem, routing = vector != null, off = off)
+    private fun map(box: PackBounds, vector: Int?, dem: Int?) =
+        Holding("rainier", Kind.MAP, box, vector, dem, routing = vector != null)
 
     private fun area(name: String, a: AreaOfInterest): Holding {
         val sets = HashMap<Int, TileSet>()
@@ -75,11 +75,10 @@ class HeldAroundTest {
     }
 
     @Test
-    fun nothingOrAMapThatIsOffHoldsNothing() {
+    fun nothingHoldsNothing() {
         val none = HeldAround.held(circle, "full", emptyList())
         assertFalse(none.held)
         assertTrue(none.cells > 0)
-        assertFalse(HeldAround.held(circle, "full", listOf(map(wholeBox, 14, 14, off = true))).held)
         assertFalse(HeldAround.held(circle, "full", listOf(map(wholeBox, 14, null))).held) // a map without elevation is low detail
     }
 }

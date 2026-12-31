@@ -16,7 +16,7 @@ import kotlin.math.floor
  *   point, for the vector tile at the zoom and the elevation tile one zoom deeper (`vector`, `dem`): `serves`, `servesKind`
  *   and `depth` (the holding that answers now and its stored maximum), `members` (every holding that answers the tile,
  *   T565b: the pick's order: `name`, `kind` map, area, cache or overview, `depth`, `holds` stores, synthesises or edge, `serves`,
- *   `chosen`, vector `profile`), `off` (always empty since T589), `network` (`storedMaxZoom`, `adds`: the deeper
+ *   `chosen`, vector `profile`), `network` (`storedMaxZoom`, `adds`: the deeper
  *   zoom the network would add, `ahead`: it would go ahead under More detail from online, not yet used by a tile path;
  *   `allowed`, `onlineDetail`, `notAllowedBecause`), `tilePathServes` (what the tile paths answer: the maps and the
  *   overview, or T356's area or cached tile that answers in their place), `pick` (T565b, ADR 0089 item 5: which copy of the
@@ -27,7 +27,7 @@ import kotlin.math.floor
  *   (the zoom the sky views read the point at; T368: the network's stored zoom where it goes ahead under More detail from
  *   online with a fetch allowed, as `TerrainRead` reads; T572d: no coarser than what the phone holds at the point,
  *   `Holdings.pointDepth`), `mapReadZoom` (T368: the maps' own); `holdings` (every input: `name`, `kind`, `vector` and `dem` zooms and box,
- *   `profile`, `chosen`, `off`); `online` (the online member: `vectorMaxZoom`, `demMaxZoom` stored, `allowed`,
+ *   `profile`, `chosen`); `online` (the online member: `vectorMaxZoom`, `demMaxZoom` stored, `allowed`,
  *   `onlineDetail`, `notAllowedBecause`; null with no source set). `GET /why`'s `maps` and `online.vector` read the same answer.
  */
 object HoldingsRoutes {
@@ -107,7 +107,7 @@ object HoldingsRoutes {
         val (all, member) = holdings(app)
         val vz = floor(zoom).toInt().coerceAtLeast(0)
         val dz = (floor(zoom).toInt() + 1).coerceIn(0, OnlineTiles.DEM_MAX_ZOOM)
-        val now = all.filter { !it.off && (it.kind == Holdings.Kind.MAP || it.kind == Holdings.Kind.OVERVIEW) }
+        val now = all.filter { it.kind == Holdings.Kind.MAP || it.kind == Holdings.Kind.OVERVIEW }
         val picks = app.tiles.picks
         val vector = Holdings.point(Holdings.Role.VECTOR, lat, lon, vz, all, member, picks::block)
         val dem = Holdings.point(Holdings.Role.DEM, lat, lon, dz, all, member, picks::block)

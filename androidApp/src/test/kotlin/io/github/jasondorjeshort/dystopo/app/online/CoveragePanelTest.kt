@@ -25,8 +25,8 @@ class CoveragePanelTest {
     private val wideOnly = 46.73 to -121.56
     private val fineEdge = 46.8025 to -121.75
 
-    private fun map(name: String, box: PackBounds, vector: Int, dem: Int, off: Boolean = false, chosen: Boolean = false, minZoom: Int = 8) =
-        Holding(name, Kind.MAP, Stored(minZoom, vector, box), Stored(minZoom, dem, box), VectorProfile.OUTDOORS, chosen, off)
+    private fun map(name: String, box: PackBounds, vector: Int, dem: Int, chosen: Boolean = false, minZoom: Int = 8) =
+        Holding(name, Kind.MAP, Stored(minZoom, vector, box), Stored(minZoom, dem, box), VectorProfile.OUTDOORS, chosen)
 
     private val wide = map("rainier-wide", wideBox, 13, 11, chosen = true)
     private val fine = map("rainier-fine", fineBox, 14, 14)
@@ -38,7 +38,7 @@ class CoveragePanelTest {
     private fun here(at: Pair<Double, Double>, zoom: Double, all: List<Holding>, on: Holdings.Online?, vectorPath: String? = null, demPath: String? = null): HoldingsRoutes.HoldingsHere {
         val vz = floor(zoom).toInt()
         val dz = vz + 1
-        val now = all.filter { !it.off && (it.kind == Kind.MAP || it.kind == Kind.OVERVIEW) }
+        val now = all.filter { it.kind == Kind.MAP || it.kind == Kind.OVERVIEW }
         val v = Holdings.point(Role.VECTOR, at.first, at.second, vz, all, on)
         val d = Holdings.point(Role.DEM, at.first, at.second, dz, all, on)
         val rule = Holdings.vectorTile(vz, false, null, on, false)

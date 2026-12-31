@@ -148,7 +148,7 @@ object Holdings {
     /**
      * One thing on the phone the lookup ranks: [name] (a map's or an area's, `cache`, `world`), [kind], what it stores for each
      * role ([vector], [dem]; null: none of that role), its vector [profile], [chosen] the primary map (where the
-     * map starts; it decides no tile), [off] switched off (T342: listed, holds nothing), and [cells]
+     * map starts; it decides no tile), and [cells]
      * whether it holds tile z/x/y of a role exactly (an area's held tiles, the cache's entries; null: by [Stored.bounds]).
      *
      * T565b: [parts] gives its copies' parts of a block, by the tiles they hold (null: one copy, by [cells] or [Stored.bounds]);
@@ -162,7 +162,6 @@ object Holdings {
         val dem: Stored?,
         val profile: VectorProfile = VectorProfile.UNKNOWN,
         val chosen: Boolean = false,
-        val off: Boolean = false,
         val cells: ((role: Role, z: Int, x: Int, y: Int) -> Boolean)? = null,
         val dateMs: Long = 0L,
         val id: String = "${kind.word}:$name",
@@ -174,7 +173,7 @@ object Holdings {
 
         /** T565b: its copies' parts of [key]; none for the cache (browsed tiles are asked after every copy) and the overview. */
         fun partsOf(key: BlockKey): List<HeldPart> {
-            if (off || kind == Kind.CACHE || kind == Kind.OVERVIEW) return emptyList()
+            if (kind == Kind.CACHE || kind == Kind.OVERVIEW) return emptyList()
             parts?.let { return it(key) }
             val role = Role.of(key.layer)
             val s = stored(role) ?: return emptyList()
@@ -210,7 +209,7 @@ object Holdings {
         }
 
         fun json(): Map<String, Any?> = linkedMapOf(
-            "name" to name, "kind" to kind.word, "vector" to vector?.json(), "dem" to dem?.json(), "profile" to profile.label, "chosen" to chosen, "off" to off,
+            "name" to name, "kind" to kind.word, "vector" to vector?.json(), "dem" to dem?.json(), "profile" to profile.label, "chosen" to chosen,
         )
     }
 
@@ -252,14 +251,14 @@ object Holdings {
 
     /**
      * The lookup's answer for tile [z]/[x]/[y] of [role]: [members], every holding that answers it, best first (the one that
-     * serves flagged), [off] the holdings switched off that would, [network] what the network adds (null with no source set).
-     * T360: [shallower], for a vector tile, the maps, areas (on) and the world overview that store only the tile's ancestor, at their stored maximum
+     * serves flagged), [network] what the network adds (null with no source set).
+     * T360: [shallower], for a vector tile, the maps, areas and the world overview that store only the tile's ancestor, at their stored maximum
      * (MapLibre enlarges a vector source past its stored zooms, so where nothing in [members] serves the tile, the first of
      * these is what the map draws offline); the deepest first, none serving. Empty for elevation (a map past its depth is a
      * member, [How.SYNTHESISES]). T565b: [block] is the pick the members' order came from (null: one holding or none, nothing to pick).
      */
     class Here(
-        val role: Role, val z: Int, val x: Int, val y: Int, val members: List<Member>, val off: List<Holding>, val network: Network?,
+        val role: Role, val z: Int, val x: Int, val y: Int, val members: List<Member>, val network: Network?,
         val shallower: List<Member> = emptyList(), val block: HeldBlock? = null,
     ) {
         /** The member that answers now: the first that holds all of the tile, else the first that holds part of it; null: none. */
@@ -270,7 +269,7 @@ object Holdings {
 
         fun json(): Map<String, Any?> = linkedMapOf(
             "role" to role.word, "tile" to "$z/$x/$y", "serves" to serving?.holding?.name, "servesKind" to serving?.holding?.kind?.word, "depth" to serving?.depth,
-            "members" to members.map { it.json() }, "off" to off.map { it.name }, "network" to network?.json(),
+            "members" to members.map { it.json() }, "network" to network?.json(),
             "shallower" to shallower.map { it.json() }, // T360
         )
     }
@@ -291,7 +290,7 @@ object Holdings {
      * deepest first; then the world overview; a tile clipped at an archive's edge last (at z0 to z5 a map's part is a speck on the world). [zooms] is the zoom rule the maps answer by.
      */
     fun ranked(role: Role, z: Int, x: Int, y: Int, holdings: List<Holding>, zooms: PackRoleZooms = role.zooms, blockOf: (BlockKey) -> HeldBlock = { block(it, holdings) }): Pair<List<Member>, HeldBlock?> {
-        val asked = holdings.filter { !it.off }.mapNotNull { member(it, role, z, x, y, zooms) }
+        val asked = holdings.mapNotNull { member(it, role, z, x, y, zooms) }
         if (asked.size < 2) return asked to null
         fun group(m: Member) = when {
             m.holding.kind == Kind.OVERVIEW -> 3
@@ -310,7 +309,7 @@ object Holdings {
         return members.sortedWith(order) to b
     }
 
-    /** [h]'s answer for the tile, as if it were on; null where it holds none of it. */
+    /** [h]'s answer for the tile; null where it holds none of it. */
     private fun member(h: Holding, role: Role, z: Int, x: Int, y: Int, zooms: PackRoleZooms = role.zooms): Member? {
         val s = h.stored(role) ?: return null
         val cells = h.cells
@@ -330,27 +329,26 @@ object Holdings {
     }
 
     /**
-     * What the phone holds at tile [z]/[x]/[y] of [role], from [holdings] (off ones included: listed apart), and what [online]
+     * What the phone holds at tile [z]/[x]/[y] of [role], from [holdings], and what [online]
      * adds. T565b: [blockOf] gives the pick where the caller keeps it.
      */
     fun tile(role: Role, z: Int, x: Int, y: Int, holdings: List<Holding>, online: Online?, blockOf: (BlockKey) -> HeldBlock = { block(it, holdings) }): Here {
         val (ranked, picked) = ranked(role, z, x, y, holdings, blockOf = blockOf)
         val first = ranked.indexOfFirst { it.how != How.EDGE }.takeIf { it >= 0 } ?: if (ranked.isEmpty()) -1 else 0
         val members = ranked.mapIndexed { i, m -> if (i == first) m.serving() else m }
-        val off = holdings.filter { it.off && member(it, role, z, x, y) != null }
         val net = online?.let { o ->
             val stored = o.storedMax(role)
             val depth = members.getOrNull(first)?.depth
             val adds = stored?.takeIf { depth == null || it > depth }
             Network(stored, adds, adds != null && depth != null && o.detail, o.allowed, o.detail, o.reason)
         }
-        return Here(role, z, x, y, members, off, net, shallower(role, z, x, y, holdings), picked)
+        return Here(role, z, x, y, members, net, shallower(role, z, x, y, holdings), picked)
     }
 
-    /** T360: [Here.shallower]: the maps, areas (on) and the overview whose vector data stops above [z] and stores the tile's ancestor whole. */
+    /** T360: [Here.shallower]: the maps, areas and the overview whose vector data stops above [z] and stores the tile's ancestor whole. */
     private fun shallower(role: Role, z: Int, x: Int, y: Int, holdings: List<Holding>): List<Member> {
         if (role != Role.VECTOR) return emptyList()
-        return holdings.filter { !it.off && it.kind != Kind.CACHE }.mapNotNull { h ->
+        return holdings.filter { it.kind != Kind.CACHE }.mapNotNull { h ->
             val d = z - (h.vector?.maxZoom ?: return@mapNotNull null)
             if (d <= 0) null else member(h, role, z - d, x shr d, y shr d)?.takeIf { it.how == How.STORES }
         }.sortedWith(ANCESTORS)
@@ -428,7 +426,7 @@ object Holdings {
      * where the maps over it go to the zoom given, for the views' zoom; none for the maps' own.
      */
     fun readZoom(holdings: List<Holding>, online: Online?, lat: Double, lon: Double, cap: Int, onlineByDepth: Boolean = false, held: (inBox: Int?) -> Int? = { null }): Int? {
-        val maps = holdings.filter { it.kind == Kind.MAP && !it.off }.mapNotNull { h -> h.dem?.takeIf { it.bounds != null } }
+        val maps = holdings.filter { it.kind == Kind.MAP }.mapNotNull { h -> h.dem?.takeIf { it.bounds != null } }
         fun holds(b: PackBounds) = lon >= b.minLon && lon <= b.maxLon && lat >= b.minLat && lat <= b.maxLat
         val inBox = maps.filter { holds(it.bounds!!) }.map { it.maxZoom }
         return pointZoom(

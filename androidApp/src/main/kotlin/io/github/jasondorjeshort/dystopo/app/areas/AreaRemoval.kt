@@ -131,7 +131,7 @@ fun Areas.remove(id: String, chunkDelayMs: Long = 0, ended: Set<String>? = null)
         if (r.pack == null && r.area.osmZooms()?.contains(io.github.jasondorjeshort.dystopo.routing.RoadsLayer.ZOOM) == true) {
             runCatching { io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.Roads.changed(app) }
         }
-        MapFiles.files.all().firstOrNull { it.updating == r.id }?.let { MapFiles.wake() } // T585: it took a file's place
+        MapFiles.files.all().firstOrNull { it.updating == r.id }?.let { MapFiles.givesBack(r.id) } // T585: it took a file's place
         runCatching { RoadsRows.afterAreaRemoved(r) } // T434: a row its tap brought, not yet on the phone, goes with the last area
         return linkedMapOf("removed" to r.id, "tilesDeleted" to tilesDeleted + unheld + blockTiles, "blockTiles" to blockTiles, "pack" to pack, "ms" to System.currentTimeMillis() - t0)
     } finally {

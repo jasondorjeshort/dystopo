@@ -5240,8 +5240,13 @@ def step_server_pieces(ctx):
         return x
 
     def pack():
-        """The offline map [name] from the same server, unless one of its name is on the phone, which is not ours to delete."""
-        if name in fx.pack_names(ctx.ask("/packs"))[0]:
+        """The offline map [name] from the same server, unless one of its name is on the phone, which is not ours to delete. T590: it is an area soon after it came."""
+        def files():
+            return fx.pack_names(ctx.ask("/packs"))[0]
+
+        def areas():
+            return [a["id"] for a in ctx.ask("/areas/files")["areas"] if any(re.split(r"[\\/]", x["copy"])[-1].startswith((f"{name}-dem.", f"{name}-outdoors.")) for x in a["archives"])]
+        if name in files() or areas():
             return {"skipped": f"an offline map of the name {name} is on the phone"}
         fresh()
         ctx.ask("/packs/catalog/refresh", "POST", 120)
@@ -5258,7 +5263,12 @@ def step_server_pieces(ctx):
             down = round(time.time() - t0, 1)
             return {"downloadS": down, "bytes": j.get("bytesTotal"), **route(t0)}
         finally:
-            ctx.ask(f"/packs/delete?name={urllib.parse.quote(name)}", "POST", 120)
+            try:
+                ctx.until(f"the offline map {name} an area", lambda: name not in files(), 300)
+            except Late:
+                ctx.ask(f"/packs/delete?name={urllib.parse.quote(name)}", "POST", 120)
+            for a in areas():
+                ctx.ask(f"/areas/{a}", "DELETE", 300)
 
     try:
         r["ready"] = circle("ready")
@@ -5624,6 +5634,7 @@ def step_import_area(ctx):
             r["frames"].append(ctx.window("import-halfway-back"))
             ctx.ask("/packs/ui?show=false", "POST")
             pin_server(ctx, ctx.server)
+        dev.restart()  # T590: the start that lost the area list unpacks no file (T587); the map is drawn from its copy until this one
         ctx.ready()
         put(at("dem"), at("outdoors"))
         added(area, "the file's first account after it was opened again")

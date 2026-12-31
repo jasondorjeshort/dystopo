@@ -34,6 +34,19 @@ class CatalogHeldTest {
         assertNull(PackCatalogClient.heldAs(pack("paradise", PackRole.DEM to "c".repeat(64)), listOf(a)))
     }
 
+    /** The review of T589: another map of the same name could not be fetched. */
+    @Test
+    fun anotherMapOfTheSameNameIsNotIt() {
+        val a = area("a1", archive(BlockLayer.ELEVATION, File(packs, "rainier-dem.pmtiles").path, dem))
+        val changed = pack("rainier", PackRole.DEM to "c".repeat(64))
+        assertEquals(a, PackCatalogClient.heldAs(changed.copy(bounds = PackBounds(-121.95, 46.7, -121.5, 46.95)), listOf(a)), "built anew a little larger")
+        assertEquals(a, PackCatalogClient.heldAs(changed.copy(bounds = null), listOf(a)))
+        assertNull(PackCatalogClient.heldAs(changed.copy(bounds = PackBounds(6.7, 45.7, 7.0, 46.0)), listOf(a)), "Mont Blanc")
+        assertNull(PackCatalogClient.heldAs(changed.copy(bounds = PackBounds(-121.55, 46.7, -121.0, 46.95)), listOf(a)), "its neighbour")
+        val b = area("a2", archive(BlockLayer.ELEVATION, File(packs, "rainier-dem.pmtiles").path, "c".repeat(64)))
+        assertEquals(b, PackCatalogClient.heldAs(changed, listOf(a, b)), "of two with the name the one with its content")
+    }
+
     @Test
     fun anImportedMapIsItOnlyWithAllOfItsContent() {
         val both = area("a2", archive(BlockLayer.ELEVATION, "dem.pmtiles", dem), archive(BlockLayer.MAP, "map.pmtiles", map))

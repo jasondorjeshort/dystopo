@@ -19,8 +19,8 @@ class HeldHereTest {
     /** A view near the summit, inside both maps. */
     private val view = PackBounds(-121.78, 46.83, -121.74, 46.87)
 
-    private fun map(name: String, box: PackBounds, vector: Int?, dem: Int?, off: Boolean = false) =
-        Holding(name, Kind.MAP, box, vector, dem, routing = vector != null, off = off)
+    private fun map(name: String, box: PackBounds, vector: Int?, dem: Int?) =
+        Holding(name, Kind.MAP, box, vector, dem, routing = vector != null)
 
     private val wide = map("rainier-wide", wideBox, 13, 11)
     private val fine = map("rainier-fine", fineBox, 14, 14)
@@ -113,21 +113,6 @@ class HeldHereTest {
         assertTrue(h.share in 0.3..0.7, "${h.share}")
         assertEquals(h.share, h.shareAtDetail)
         assertNull(h.wholeAtDetail)
-    }
-
-    @Test
-    fun aMapThatIsOffHoldsNothing() {
-        val off = map("rainier-fine", fineBox, 14, 14, off = true)
-        val h = HeldHere.held(view, Ask("full", routing = true), listOf(off))
-        assertEquals(Verdict.NOTHING, h.verdict)
-        assertTrue(h.holders.isEmpty())
-        assertEquals(listOf("rainier-fine"), h.off.map { it.name })
-        assertEquals(1.0, h.off.single().share)
-        // With the wide map on, the wide map holds it, coarser; the fine one is still named as off.
-        val both = HeldHere.held(view, Ask("full", routing = true), listOf(wide, off))
-        assertEquals(Verdict.COARSER, both.verdict)
-        assertEquals(listOf("rainier-wide"), both.holders.map { it.name })
-        assertEquals(listOf("rainier-fine"), both.off.map { it.name })
     }
 
     @Test

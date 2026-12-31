@@ -13,8 +13,7 @@ import kotlin.math.min
  *
  * A box and a detail in ([held]); what is held and by whom out ([Held]). The holdings are the offline maps on the phone
  * (a map holds its box, at the zooms of its archives) and the downloaded areas (an area holds its own cells, not its box:
- * ADR 0066), each with its detail ([detailOf]) and whether it brings routing and place search. A map that is off (T342)
- * holds nothing for the verdict; it is reported apart ([Held.off]) so the chip can say "A map here is off".
+ * ADR 0066), each with its detail ([detailOf]) and whether it brings routing and place search.
  *
  * The box is cut into cells (the tiles of the request's deepest zoom, or a coarser zoom when that would pass [MAX_CELLS]); a
  * cell is held by a map when the lookup has the map answer the cell (or, at the map's edge, the part of the cell inside the
@@ -42,7 +41,7 @@ object HeldHere {
     /**
      * One thing on the phone: an offline map ([Kind.MAP], holding [bounds]) or a downloaded area ([Kind.AREA], holding the
      * tiles [cells] answers true for; [bounds] its outline's box). [vectorMaxZoom] and [demMaxZoom] are its deepest zooms
-     * (null: it has none of that kind); [routing] it brings routing and place search; [off] it is switched off (T342).
+     * (null: it has none of that kind); [routing] it brings routing and place search.
      */
     class Holding(
         val name: String,
@@ -51,7 +50,6 @@ object HeldHere {
         val vectorMaxZoom: Int?,
         val demMaxZoom: Int?,
         val routing: Boolean,
-        val off: Boolean = false,
         val cells: ((z: Int, x: Int, y: Int) -> Boolean)? = null,
     ) {
         /** The detail it holds: `full`, `medium`, `less` or [LOW]. */
@@ -62,7 +60,7 @@ object HeldHere {
     class Ask(val detail: String, val routing: Boolean)
 
     enum class Verdict {
-        /** Nothing on the phone (that is on) holds any of the box. */
+        /** Nothing on the phone holds any of the box. */
         NOTHING,
         /** Something is held, but none of the box at the detail. */
         COARSER,
@@ -81,11 +79,11 @@ object HeldHere {
 
     /**
      * The answer: [verdict]; [shareAtDetail] of the box's cells held at the detail, [share] held at any detail; [holders]
-     * the holdings that hold part of it, finest first (then the larger share, then the name); [off] the maps that are off
-     * and would hold part of it; [cells] counted at [zoom].
+     * the holdings that hold part of it, finest first (then the larger share, then the name);
+     * [cells] counted at [zoom].
      */
     class Held(
-        val ask: Ask, val verdict: Verdict, val shareAtDetail: Double, val share: Double, val holders: List<Holder>, val off: List<Holder>,
+        val ask: Ask, val verdict: Verdict, val shareAtDetail: Double, val share: Double, val holders: List<Holder>,
         val cells: Int, val zoom: Int,
     ) {
         /** The finest holder, the one the card's line names; null when nothing is held. */
@@ -96,7 +94,7 @@ object HeldHere {
 
         fun json(): Map<String, Any?> = linkedMapOf(
             "detail" to ask.detail, "routing" to ask.routing, "verdict" to verdict.name.lowercase(), "shareAtDetail" to round(shareAtDetail),
-            "share" to round(share), "holders" to holders.map { it.json() }, "off" to off.map { it.json() }, "cells" to cells, "zoom" to zoom,
+            "share" to round(share), "holders" to holders.map { it.json() }, "cells" to cells, "zoom" to zoom,
         )
     }
 
@@ -142,12 +140,9 @@ object HeldHere {
         val x1 = floor(WebMercator.lonToX(box.maxLon, z)).toInt().coerceIn(0, n)
         val y0 = floor(WebMercator.latToY(box.maxLat, z)).toInt().coerceIn(0, n)
         val y1 = floor(WebMercator.latToY(box.minLat, z)).toInt().coerceIn(0, n)
-        val on = holdings.filter { !it.off && overlaps(it.bounds, box) }
-        val off = holdings.filter { it.off && overlaps(it.bounds, box) }
+        val on = holdings.filter { overlaps(it.bounds, box) }
         val lookOn = on.map { lookup(it) }
-        val lookOff = off.map { lookup(it) }
         val onCount = IntArray(on.size)
-        val offCount = IntArray(off.size)
         var cells = 0
         var any = 0
         var atDetail = 0
@@ -167,14 +162,13 @@ object HeldHere {
                     held = true
                     if (rank(h.detail) >= askRank && (!ask.routing || h.routing)) good = true
                 }
-                for (i in off.indices) if (holds(lookOff[i], z, x, y, west, south, east, north)) offCount[i]++
                 if (held) any++
                 if (good) atDetail++
             }
         }
-        fun holders(list: List<Holding>, counts: IntArray) = list.indices.filter { counts[it] > 0 }.map { i ->
-            val h = list[i]
-            Holder(h.name, h.kind, h.detail, h.routing, counts[i].toDouble() / cells, rank(h.detail) >= askRank && (!ask.routing || h.routing))
+        val holders = on.indices.filter { onCount[it] > 0 }.map { i ->
+            val h = on[i]
+            Holder(h.name, h.kind, h.detail, h.routing, onCount[i].toDouble() / cells, rank(h.detail) >= askRank && (!ask.routing || h.routing))
         }.sortedWith(compareByDescending<Holder> { rank(it.detail) }.thenByDescending { it.share }.thenBy { it.name })
         val share = if (cells == 0) 0.0 else any.toDouble() / cells
         val shareAt = if (cells == 0) 0.0 else atDetail.toDouble() / cells
@@ -184,13 +178,12 @@ object HeldHere {
             atDetail > 0 -> Verdict.PART
             else -> Verdict.COARSER
         }
-        return Held(ask, verdict, shareAt, share, holders(on, onCount), holders(off, offCount), cells, z)
+        return Held(ask, verdict, shareAt, share, holders, cells, z)
     }
 
     /**
      * T359 (ADR 0066 build task 5): [h] as the lookup's holding ([Holdings.Holding]): a map holds its box for each kind it has,
-     * to its deepest zoom; an area holds its own cells. Listed as on whatever [Holding.off] says ([held] keeps the maps that
-     * are off apart and asks whether they would hold a cell).
+     * to its deepest zoom; an area holds its own cells.
      */
     fun lookup(h: Holding): Holdings.Holding {
         val kind = if (h.kind == Kind.MAP) Holdings.Kind.MAP else Holdings.Kind.AREA
