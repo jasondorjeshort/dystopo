@@ -17,4 +17,14 @@ class FirstRunCardYieldTest {
         assertTrue(cardsOwnTheBottom(trip = false, routePhase = "waitingForEnd", navigating = false))
         assertTrue(cardsOwnTheBottom(trip = false, routePhase = "idle", navigating = true))
     }
+
+    /** T590b: the card's own reading is newer than the map's message, or older: the card is up only while both say that no map is held. */
+    @Test
+    fun theCardIsUpOnlyWhileBothReadingsSayNoMap() {
+        for (m in MapMessage.entries.filter { it.firstRun }) {
+            assertTrue(noMapStill(m, noPack = true), m.code) // a start with no map, and after the last one is removed
+            assertFalse(noMapStill(m, noPack = false), m.code) // the first map has just become whole
+        }
+        for (m in MapMessage.entries.filter { !it.firstRun } + null) for (noPack in listOf(true, false)) assertFalse(noMapStill(m, noPack))
+    }
 }

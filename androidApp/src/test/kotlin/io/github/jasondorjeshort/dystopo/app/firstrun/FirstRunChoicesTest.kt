@@ -1,9 +1,12 @@
 package io.github.jasondorjeshort.dystopo.app.firstrun
 
 import io.github.jasondorjeshort.dystopo.app.areas.Areas
+import io.github.jasondorjeshort.dystopo.app.areas.AutoResume
 import io.github.jasondorjeshort.dystopo.app.areas.RESUME_INTERRUPTED
+import io.github.jasondorjeshort.dystopo.app.areas.RESUME_PAUSED
 import io.github.jasondorjeshort.dystopo.app.areas.RESUME_STALLED
 import io.github.jasondorjeshort.dystopo.app.areas.RESUME_STOPPED
+import io.github.jasondorjeshort.dystopo.app.areas.tapped
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
 import io.github.jasondorjeshort.dystopo.app.online.OnlineUi
 import io.github.jasondorjeshort.dystopo.app.online.OnlineView
@@ -106,7 +109,7 @@ class FirstRunChoicesTest {
         assertEquals(idle.copy(line = "Finding your location..."), card("locating"))
         assertEquals(idle, card("failed")) // no location: the card's message says why
         assertEquals(downloading("Downloading a map..."), card("starting"))
-        assertEquals(downloading("Downloading Around here"), card(r = record("pending"), tapped = true))
+        assertEquals(downloading("Around here: Waiting"), card(r = record("pending"), tapped = true)) // T590b: the word of its row, while no download is at work
         assertEquals(downloading("Downloading Around here: 40%"), card(r = record("downloading"), percent = 40.7, running = true))
         assertEquals(idle.copy(line = "Download failed: the network stopped answering."), card(r = record("partial", RESUME_STALLED), tapped = true))
         assertEquals(idle.copy(line = "Download failed"), card(r = record("partial", RESUME_STOPPED)))
@@ -119,8 +122,8 @@ class FirstRunChoicesTest {
     /** After a restart the step is `idle` again and only the saved record speaks. */
     @Test
     fun aRestartInTheMiddleShowsTheSame() {
-        assertEquals(downloading("Downloading Around here"), card("idle", record("downloading"), tapped = true))
-        assertEquals(downloading("Downloading Around here"), card("idle", record("partial", RESUME_INTERRUPTED), tapped = true)) // repaired at the start, not yet at work
+        assertEquals(downloading("Around here: Waiting"), card("idle", record("downloading"), tapped = true))
+        assertEquals(downloading("Around here: Waiting"), card("idle", record("partial", RESUME_INTERRUPTED), tapped = true)) // repaired at the start, not yet at work
         assertEquals(idle.copy(line = "Download failed: the network stopped answering."), card("idle", record("partial", RESUME_STALLED), tapped = true))
     }
 
@@ -148,6 +151,57 @@ class FirstRunChoicesTest {
         assertTrue(MapMessage.heldArea(record("partial").copy(heldInPart = true)))
         assertTrue(MapMessage.heldArea(record("partial").copy(cursor = io.github.jasondorjeshort.dystopo.app.areas.DownloadCursor(null))))
         assertTrue(MapMessage.heldArea(record("done")))
+    }
+
+    /** T590b (the owner, 2026-12-30): the title and the button come back after a failure, also with a part saved. */
+    @Test
+    fun aFailureWithAPartSavedKeepsTheCard() {
+        fun shows(vararg r: Areas.Record, own: Set<String> = setOf("a")) = MapMessage.firstUnfinished(r.toList(), { false }) { own }
+        val failed = record("partial", RESUME_STALLED, bytes = mb)
+        assertTrue(shows(failed))
+        assertEquals(idle.copy(line = "Download failed: the network stopped answering."), card("idle", failed, tapped = true)) // idle: also after a restart
+        assertTrue(shows(record("partial", RESUME_STOPPED, bytes = mb)))
+        assertTrue(shows(record("downloading", bytes = mb))) // tried again
+        assertTrue(shows(record("pending", bytes = mb)))
+        assertTrue(shows(failed, failed.copy(id = "b"))) // another part of a map is no whole one
+
+        assertFalse(shows(failed, own = emptySet())) // not from the card
+        assertFalse(shows(failed.copy(id = "b"), record("cancelled")))
+        assertFalse(shows(record("done", bytes = mb)))
+        assertFalse(shows(failed, record("done", bytes = mb).copy(id = "b"))) // one whole area
+        assertFalse(shows(record("partial", RESUME_PAUSED, bytes = mb)))
+        assertFalse(shows(record("partial", RESUME_INTERRUPTED, bytes = mb)))
+        assertFalse(shows(record("partial", null, bytes = mb)))
+        assertFalse(shows(failed.copy(cancelled = true)))
+        assertFalse(shows(failed.copy(autoResume = AutoResume(stopped = AutoResume.STOP_CAP)))) // not failed: its tap goes on
+    }
+
+    /** T590b: a tap clears the error at once, and the download begins when its turn has come and there is a network. */
+    @Test
+    fun aRetryThatWaitsKeepsTheCard() {
+        fun shows(r: Areas.Record, tapped: Boolean = true, own: Set<String> = setOf("a")) = MapMessage.firstUnfinished(listOf(r), { tapped && it == "a" }) { own }
+        val again = record("partial", RESUME_STALLED, bytes = mb).copy(autoResume = AutoResume(failures = 3)).tapped()
+        assertEquals("partial" to null, again.state to again.error)
+        assertTrue(shows(again))
+        assertTrue(MapMessage.unfinishedInPart(again) { true }) // among those that the card's line speaks of
+        assertEquals(downloading("Around here: Waiting"), card("idle", again, tapped = true))
+
+        assertFalse(shows(again, tapped = false))
+        assertFalse(shows(again, own = emptySet()))
+        assertFalse(shows(again.copy(cancelled = true)))
+        assertFalse(shows(record("partial", RESUME_PAUSED, bytes = mb))) // their taps are stored still
+        assertFalse(shows(record("partial", RESUME_INTERRUPTED, bytes = mb)))
+    }
+
+    @Test
+    fun whoStartedItIsReadOnlyWhenItMatters() {
+        var reads = 0
+        val own = { reads++; setOf("a") }
+        assertFalse(MapMessage.firstUnfinished(listOf(record("done", bytes = mb)), { true }, own))
+        assertFalse(MapMessage.firstUnfinished(emptyList(), { true }, own))
+        assertEquals(0, reads)
+        assertTrue(MapMessage.firstUnfinished(listOf(record("partial", RESUME_STALLED, bytes = mb)), { false }, own))
+        assertEquals(1, reads)
     }
 
     @Test

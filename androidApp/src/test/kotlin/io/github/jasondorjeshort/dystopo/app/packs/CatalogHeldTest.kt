@@ -47,6 +47,17 @@ class CatalogHeldTest {
         assertEquals(b, PackCatalogClient.heldAs(changed, listOf(a, b)), "of two with the name the one with its content")
     }
 
+    /** T590b: refused before the download, and without the advice to remove a good map. */
+    @Test
+    fun whileTheFileOfAnotherMapOfTheNameIsThereItIsNotFetched() {
+        val held = setOf("rainier")
+        assertEquals(
+            "the file of another map named 'rainier' is still on this phone; it goes when that map is tidied or removed, then try again",
+            PackCatalogClient.placeTaken("rainier", held::contains),
+        )
+        assertNull(PackCatalogClient.placeTaken("paradise", held::contains))
+    }
+
     @Test
     fun anImportedMapIsItOnlyWithAllOfItsContent() {
         val both = area("a2", archive(BlockLayer.ELEVATION, "dem.pmtiles", dem), archive(BlockLayer.MAP, "map.pmtiles", map))

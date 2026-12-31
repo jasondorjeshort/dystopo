@@ -29,6 +29,20 @@ class MapMessageTest {
         assertFalse(o.hidesControls)
     }
 
+    /** T590b: the first download failed with a part saved. */
+    @Test
+    fun aPartOfTheCardsOwnMapKeepsTheCard() {
+        for (online in listOf(false, true)) {
+            val m = MapMessage.choose(opened = true, regions = emptyList(), areas = listOf(paradise), view = inside, online = online, firstUnfinished = true)
+            assertEquals(MapMessage.FIRST_UNFINISHED, m)
+            assertTrue(m.firstRun)
+            assertFalse(m.hidesControls) // a part of the map draws
+            assertEquals(MapMessage.NONE, MapMessage.choose(true, listOf(rainier), listOf(paradise), inside, online, firstUnfinished = true)) // a map file is a whole map
+            assertEquals(MapMessage.OPENING, MapMessage.choose(false, emptyList(), listOf(paradise), inside, online, firstUnfinished = true))
+        }
+        assertEquals(MapMessage.NOTHING_HELD, MapMessage.choose(true, emptyList(), emptyList(), inside, online = false, firstUnfinished = true)) // nothing saved: as before
+    }
+
     @Test
     fun packsStillOpeningSayNothing() {
         for (online in listOf(false, true)) {

@@ -17,6 +17,7 @@ import io.github.jasondorjeshort.dystopo.app.packs.PackManager
 import io.github.jasondorjeshort.dystopo.app.packs.PacksUi
 import io.github.jasondorjeshort.dystopo.app.areas.AreaDownload
 import io.github.jasondorjeshort.dystopo.app.areas.Areas
+import io.github.jasondorjeshort.dystopo.app.areas.OfflineMapList
 import io.github.jasondorjeshort.dystopo.app.areas.RESUME_INTERRUPTED
 import io.github.jasondorjeshort.dystopo.app.areas.RESUME_PAUSED
 import io.github.jasondorjeshort.dystopo.app.areas.RESUME_STOPPED
@@ -154,6 +155,7 @@ object FirstRun {
     fun mapMessage(app: DystopoApp, view: PackBounds?): MapMessage = MapMessage.choose(
         opened = io.github.jasondorjeshort.dystopo.app.areas.Areas.isRead,
         regions = regionBoxes(app), areas = areaBoxes(), view = view, online = onlineDraws(app), // T359: a fetch allowed, not a source set
+        firstUnfinished = !dismissed && MapMessage.firstUnfinished(Areas.list.filter { it.pack == null && it.opaque == null && drawsMap(it) }, AreaDownload::isUnderWay) { own }, // T590b
     )
 
     /** T332: what the map last chose (`GET /firstrun` `mapMessage`), set by the map screen each half second. */
@@ -187,9 +189,9 @@ object FirstRun {
                 runCatching { app.map.setCamera(fix.first, fix.second, 11.0, 0.0, 0.0) }
                 val name = aroundHereName(java.time.LocalDate.now())
                 val area = aroundMeArea(box, name)
-                // One that failed here with nothing saved is tried again: a second area of the same place would come beside it.
+                // One that failed here is tried again: a second area of the same place would come beside it.
                 val again = waiting().firstOrNull { sameSpot(it.area.bounds, box) }
-                areaId = again?.id ?: area.id
+                areaId = (again?.id ?: area.id).also(::keepOwn)
                 if (again != null) AreaDownload.startOrQueue(again) else AreaDownload.start(area, name)
                 aroundMe = "started"
                 message = null
@@ -205,10 +207,26 @@ object FirstRun {
     /** T589: the area that "Download the map around me" made last; its record says how it stands. */
     @Volatile private var areaId: String? = null
 
+    /**
+     * T590b: the ids of the areas that the card started and that are on the list still, kept over a restart: one of them that failed keeps the card
+     * ([MapMessage.firstUnfinished]). Written before the download begins.
+     */
+    private val own: Set<String> get() = ownIds ?: ownPrefs().getStringSet(OWN, null).orEmpty().toSet().also { ownIds = it }
+    @Volatile private var ownIds: Set<String>? = null
+    private fun ownPrefs() = DystopoApp.instance.getSharedPreferences("dystopo-firstrun", Context.MODE_PRIVATE)
+    private const val OWN = "areas"
+
+    private fun keepOwn(id: String) {
+        val listed = Areas.list.mapTo(HashSet()) { it.id }
+        val ids = own.filterTo(LinkedHashSet()) { it in listed } + id
+        ownIds = ids
+        ownPrefs().edit().putStringSet(OWN, ids).apply()
+    }
+
     private fun areaUnderWay(): Boolean = areaId?.let { Areas.get(it) }?.let { firstMap(it).downloading } == true
 
-    /** The areas of tiles that are on their way to be a map of this phone, or failed to be one: with no map held, the first map is among them. */
-    private fun waiting(): List<Areas.Record> = Areas.list.filter { it.pack == null && it.opaque == null && !MapMessage.heldArea(it) && drawsMap(it) }
+    /** The areas of tiles that are on their way to be a map of this phone, or failed to be one (T590b: the card's own also with a part saved): with no map held, the first map is among them. */
+    private fun waiting(): List<Areas.Record> = Areas.list.filter { it.pack == null && it.opaque == null && drawsMap(it) && (!MapMessage.heldArea(it) || MapMessage.unfinishedInPart(it, AreaDownload::isUnderWay) && it.id in own) }
 
     private fun firstMap(r: Areas.Record): FirstMap {
         val job = AreaDownload.job?.takeIf { it.id == r.id && it.running }
@@ -370,13 +388,14 @@ internal data class FirstMap(val downloading: Boolean, val line: String?)
 /**
  * How [r], an area with no map on the phone yet, stands: [running], its download is at work, [percent] of it done; [tapped], or its tap is
  * stored and it goes on. One that the app's end or the background cut short goes on by its tap; one that stopped for another reason has failed
- * until it is at work again, though it may try again by itself. Pure, tested.
+ * until it is at work again, though it may try again by itself. T590b: while no download is at work (the server cannot be reached, or its turn has
+ * not come) the line has the word of the area's row. Pure, tested.
  */
 internal fun firstMapOf(r: Areas.Record, percent: Double?, running: Boolean, tapped: Boolean): FirstMap {
     val cutShort = r.error == null || r.error == RESUME_INTERRUPTED || r.error == RESUME_PAUSED
     return when {
         running || r.state == "pending" || r.state == "downloading" || r.state == "partial" && tapped && cutShort ->
-            FirstMap(true, "Downloading ${r.name}" + (percent?.let { ": ${it.toInt().coerceIn(0, 99)}%" } ?: ""))
+            FirstMap(true, if (running) "Downloading ${r.name}" + (percent?.let { ": ${it.toInt().coerceIn(0, 99)}%" } ?: "") else "${r.name}: ${OfflineMapList.WAITING}")
         r.state == "failed" || r.state == "refused" || r.state == "partial" -> {
             // "Press Retry" is of the area's row; the card's own button is back beside this line.
             val why = r.error?.takeIf { it != RESUME_STOPPED }?.removePrefix("The download paused: ")

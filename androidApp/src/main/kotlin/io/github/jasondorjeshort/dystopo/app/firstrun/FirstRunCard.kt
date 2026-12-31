@@ -55,7 +55,8 @@ private val Line = Color(0xFFE2D8C6)
 private val Red = Color(0xFFB0302A)
 private val Link = Color(0xFF2C7BB6)
 
-private class CardUi(val server: String, val view: FirstRunView, val direct: Boolean, val notice: String? = null)
+/** [noPack]: [FirstRun.noPack] just after [view] was read; the two belong together ([noMapStill]). */
+private class CardUi(val server: String, val view: FirstRunView, val noPack: Boolean, val direct: Boolean, val notice: String? = null)
 
 /**
  * T79: the first-run card over the map while no pack is installed: what is missing, or that the first map downloads ([firstRunView]), and the ways to get a map, each
@@ -80,7 +81,10 @@ fun FirstRunCard(message: MapMessage?, blank: Boolean = true) {
         }
     }
     val ui = remember(tick) {
-        OnlineService.get(app).let { o -> CardUi(AppSettings.server, FirstRun.view(app), o.isDirect, if (o.isDirect) o.direct.notice() else null) }
+        // T590b: the view first: an area that becomes whole between the two hides the card, and never leaves it up as one with nothing on its way.
+        val view = FirstRun.view(app)
+        val none = FirstRun.noPack(app)
+        OnlineService.get(app).let { o -> CardUi(AppSettings.server, view, none, o.isDirect, if (o.isDirect) o.direct.notice() else null) }
     }
     // T106 (a T95 follow-up): a trip, a planned route or navigation owns the bottom of the map; the card, drawn after
     // them, covered the trip card after a relaunch with no pack (online, or a trip synced in). It comes back when they close.
@@ -89,7 +93,7 @@ fun FirstRunCard(message: MapMessage?, blank: Boolean = true) {
         io.github.jasondorjeshort.dystopo.app.routing.RouteSession.phase, io.github.jasondorjeshort.dystopo.app.nav.NavSession.active,
     )
     // T332: the card is for a phone that holds no map (no region and no downloaded area), once both have been read.
-    val noPack = message?.firstRun == true
+    val noPack = noMapStill(message, ui.noPack)
     val show = noPack && !FirstRun.dismissed && !PacksUi.visible && !SettingsUi.visible && !cardsBelow
     FirstRunCardState.visible = show
     LaunchedEffect(tick, show) { if (show) FirstRun.refreshEstimate(app) } // T220: the size in the first choice's sentence
@@ -101,7 +105,7 @@ fun FirstRunCard(message: MapMessage?, blank: Boolean = true) {
             val clear = !PacksUi.visible && !SettingsUi.visible && !cardsBelow
             val text = when {
                 !clear -> null
-                message == MapMessage.NOTHING_HELD -> io.github.jasondorjeshort.dystopo.app.MainActivity.NO_PACK
+                message == MapMessage.NOTHING_HELD && noPack -> io.github.jasondorjeshort.dystopo.app.MainActivity.NO_PACK
                 message == MapMessage.OUTSIDE && blank -> OUTSIDE_TEXT // T418: only where nothing draws ([MapMessage.blank])
                 else -> null
             }
@@ -214,6 +218,13 @@ internal fun importLine(imp: Map<String, Any?>): String =
     "Importing: ${mb((imp["bytesDone"] as? Number)?.toLong() ?: 0L)}" + ((imp["bytesTotal"] as? Number)?.toLong()?.let { " of ${mb(it)}" } ?: "")
 
 private fun mb(bytes: Long) = String.format(Locale.US, "%.1f MB", bytes / 1048576.0)
+
+/**
+ * T590b: whether the phone holds no map by both readings: the map screen's [message], each half second, and the card's own [noPack], read with
+ * what the card says each 0.7 s. By the first alone the card stood for a moment as "No map on this phone yet", its button back, when the first
+ * map had just become whole. Pure, tested.
+ */
+internal fun noMapStill(message: MapMessage?, noPack: Boolean): Boolean = message?.firstRun == true && noPack
 
 /**
  * T106: whether the bottom of the map belongs to another card the first-run card must not cover: the trip card or the

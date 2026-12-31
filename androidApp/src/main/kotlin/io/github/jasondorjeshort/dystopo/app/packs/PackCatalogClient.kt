@@ -228,10 +228,13 @@ class PackCatalogClient(private val manager: PackManager, packsDir: File) {
 
     private fun held(a: FileAreas.Area) = Held(a.id, Areas.get(a.id)?.name ?: a.name)
 
-    /** T589: refuses to fetch [p] beside the area that it is. */
+    /** T589: refuses to fetch [p] beside the area that it is; T590b: or while its place is taken ([placeTaken]). */
     private fun requireNoArea(p: CatalogPack) {
         heldAs(p, MapFiles.files.all())?.let(::held)?.let { throw IllegalArgumentException("the map '${p.name}' is on this phone as the area '${it.name}'") }
+        requirePlace(p.name)
     }
+
+    private fun requirePlace(name: String) { placeTaken(name, MapFiles.files::holdsPack)?.let { throw IllegalArgumentException(it) } }
 
     private fun catalogInfo(p: CatalogPack) = linkedMapOf<String, Any?>("server" to server, "id" to p.id, "hash" to p.hash, "builtAt" to p.builtAt)
 
@@ -250,6 +253,7 @@ class PackCatalogClient(private val manager: PackManager, packsDir: File) {
     fun update(name: String): PackDownloader.Job {
         val p = current(maxAgeMs = 0).packs.firstOrNull { it.name == name } ?: throw NoSuchElementException("no map '$name' in the catalog of $server")
         val local = manager.catalog().firstOrNull { it.name == name } ?: requireNoArea(p).let { null } ?: throw NoSuchElementException("the map '$name' is not on this phone; download it")
+        requirePlace(name)
         val inst = installedNow(local)
         val changed = CatalogStatus.changedRoles(p, inst)
         val removed = inst.sha256.keys - p.files.map { it.role }.toSet()
@@ -283,6 +287,13 @@ class PackCatalogClient(private val manager: PackManager, packsDir: File) {
         internal fun heldAs(p: CatalogPack, areas: List<FileAreas.Area>): FileAreas.Area? =
             areas.firstOrNull { a -> p.files.isNotEmpty() && p.files.all { f -> a.archives.any { PackHash.matches(f.sha256, it.dataset) } } }
                 ?: areas.firstOrNull { it.pack == p.name && sameGround(p.bounds, it.box) }
+
+        /**
+         * T590b: why no map [name] can be fetched now, or null: an area made of another map of that name has its file still ([FileAreas.holdsPack]),
+         * in any of the packs' folders. Nothing is put over that file, so the download would be refused at its end ([PackManager.installUpdate]).
+         */
+        internal fun placeTaken(name: String, holds: (String) -> Boolean): String? =
+            if (holds(name)) "the file of another map named '$name' is still on this phone; it goes when that map is tidied or removed, then try again" else null
 
         /** Whether [a] and [b] share at least half of the ground they cover together; a catalog that names no box does not say otherwise. */
         internal fun sameGround(a: PackBounds?, b: PackBounds): Boolean {

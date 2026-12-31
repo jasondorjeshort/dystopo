@@ -627,7 +627,7 @@ def run(args):
         while time.time() - t0 < args.timeout:
             nodes = dev.nodes()
             texts = dev.texts(nodes)
-            prog = [t for t in texts if re.match(r"^(Downloading|Finding your location|Download failed)", t)]
+            prog = [t for t in texts if re.search(r"^(Downloading|Finding your location|Download failed)|: Waiting$", t)]
             for p in prog:
                 if not seen or seen[-1] != p:
                     seen.append(p)
@@ -841,7 +841,7 @@ def run_direct(args):
         seen = []
         while time.time() - t0 < args.timeout:
             texts = dev.texts()
-            prog = [t for t in texts if re.match(r"^(Downloading|Finding your location|Download failed)", t)]
+            prog = [t for t in texts if re.search(r"^(Downloading|Finding your location|Download failed)|: Waiting$", t)]
             for p in prog:
                 if not seen or seen[-1] != p:
                     seen.append(p)
