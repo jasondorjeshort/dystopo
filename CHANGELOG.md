@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-30
 
+- T590b: The first-start card stays after a failed download
 - T578e: A drive between two maps finds its way with few pieces built
 - T590: Pack rows, pack graphs and pack indexes go
 - T589: The region build, the main-map choice, "Use on this phone" and "Download from a link" go

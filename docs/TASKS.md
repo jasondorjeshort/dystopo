@@ -93,6 +93,7 @@ Every task is done only when: (1) `./gradlew check` passes (existing tests plus 
 **Owns:** `app/firstrun/`, `app/packs/PackDownloader.kt`, `PackManager.kt`, `PackCatalogClient.kt`, `FileAreas.kt` (`ofPack`), their tests. After T590.
 **Interacts with:** none.
 **Done when:** tests red first; `first-run` green; frames of the card failed with a little saved, and waiting; `check` green. **Checks:** none beyond `check`.
+**Status:** merged 2026-12-30 (ddb9f91a5), judge FIX once, then MERGE WITH NOTES. Follow-ups: the card's states (failed, waiting, Retry offline, whole) as a step of `tools/android-firstrun.py`; the card after the last map is removed, and at the large text size, not seen on a device; the refusal of a same-named map and the graph's order have unit tests only.
 
 ### T591. The tools and docs follow
 **Goal:** the `two-maps` part tests two overlapping areas; the pack parts of the sweep, a11y fixtures and docs are rewritten or removed; the board's replaced entries go.
