@@ -28,7 +28,8 @@ In the update test of T587 the contour lines around a kept trip were nearly gone
 
 T638, in unit tests over an offline map or another area with elevation and a newer kept trip with notes alone (before the change, red):
 - The note was the block's pick, and `HeldTiles.find` gave it for the tile. So what is made from elevation on the phone had nothing to read: contour tiles,
-  shade tiles and by reading the sun shade and the cliff sides, which take the same look (`PickedElevation`).
+  seen; by reading the shade tiles, the sun shade and the cliff sides, which take the same look (`PickedElevation`). After the change the shade tile is the same
+  with the trip as without it, to the pixel. Climb figures were not looked at.
 - The point read (`heldPoint`: the height readout) found no height there at all.
 - The sky views' terrain read (`HeldFirst`) had the real height all along: it passes over a copy without bytes.
 - A second cause: a trip's notes reach z15. Over a map to z13 the look ended at the notes' zoom, as if they were tiles, so the lines stay blank even with the first mended.
