@@ -881,13 +881,29 @@ def credit_problems(cases):
     return bad
 
 
+# T638: the block of T567 goes on
+NOTED_ZOOMS = (12, 14)
+
+
+def noted_problems(lines):
+    """T638: {view: {when: {share}}}: a view has as many contour lines after the trip was kept as before it, to a twentieth."""
+    out = []
+    for view, by in lines.items():
+        was = by["before"]["share"]
+        if was < 0.01:
+            out.append(f"{view}: no lines to compare, {was} of the samples")
+        out += [f"{view}, {when}: {x['share']} of the samples are contour lines, before the trip was kept {was}" for when, x in by.items() if abs(x["share"] - was) > 0.05 * was]
+    return out
+
+
 def step_area_readers(ctx):
     """A route's card kept on the screen while tiles come under it. One area at Paradise and no map, offline: water and both end
     names on a route, the known height of a long press and of the scale bar, the summits of the public Skyline loop, each by its debug route; then the same with the phone's own map and no
     area. The credit line, with a frame each, over the area while its download is cut short, offline, with no source set, over
     browsed tiles, the map and the overview; while the camera goes from the map onto the area; of the About page after an offline
-    restart; and of a printed sheet of the area while the map's own ground is on the screen."""
-    dev, bad, credits, readings, card = ctx.dev, [], {}, {}, {}
+    restart; and of a printed sheet of the area while the map's own ground is on the screen. T638: the contour lines of the map under a
+    trip kept from a server that has no tile there."""
+    dev, bad, credits, readings, card, lines = ctx.dev, [], {}, {}, {}, {}
     here = f"around={READERS[0]},{READERS[1]}&radiusM=4000&detail={DETAIL}&name=T567"
     track = row_open = None
 
@@ -969,6 +985,54 @@ def step_area_readers(ctx):
         sheet = ctx.ask(f"/print?format=json&scale=25000&lat={beyond[0]}&lon={beyond[1]}", "POST", 300)
         credits["sheet"] = {"line": sheet.get("attribution"), "drawsOsm": True}
 
+    # T638
+    def trip_without_tiles():
+        """A trip over the map kept while the server answers 404 to every tile: its area has notes alone, and the map's lines stay as they were."""
+        class NoTiles(Slow):
+            def answer(self, body):
+                if re.match(r"/(osm|dem)/\d+/", self.path):
+                    return 404, b"none here", {"Content-Type": "text/plain"}
+                return super().answer(body)
+        contour_share = _load("android_firstrun", "android-firstrun.py").contour_share
+        made = None
+
+        def measure(when):
+            dev.restart()
+            for zoom in NOTED_ZOOMS:
+                look(READERS, zoom)
+                png = ctx.png(f"noted-{when}-z{zoom}")
+                lines.setdefault(f"z{zoom}", {})[when] = {"share": round(contour_share(frames.decode_png(png)), 4), "png": png}
+        fx.network(dev, True)
+        pin_server(ctx, ctx.server)
+        ctx.ready()
+        for r in ctx.tile_areas():  # the area at the map's edge and its elevation
+            ctx.ask(f"/areas/{r['id']}", "DELETE", 300)
+        ctx.ask("/online/cache/clear?pinned=1", "POST", 300)  # nothing viewed earlier stands in for the map
+        fx.network(dev, False)
+        measure("before")
+        fx.network(dev, True)
+        try:
+            with NoTiles(ctx, 0):
+                made = ctx.ask(f"/routes?points={ALTA_VISTA[0]},{ALTA_VISTA[1]};{PANORAMA[0]},{PANORAMA[1]}&mode=crow&name=T638&wait=60000", "POST", 120)["id"]
+                ctx.ask(f"/routes/{made}/corridor?keep=1&wait=300000", "POST", 330)
+
+                def kept():
+                    c = [x for x in ctx.ask("/areas/trips?wait=60000", "POST", 90)["corridors"] if made in x["tripIds"]]
+                    return c if c and c[0]["state"] == "done" else None
+                area = ctx.until("the trip kept", kept, 300, 1.0)[0]["id"]
+                lines["notes"] = ctx.ask(f"/areas/{area}")
+                fx.network(dev, False)
+                measure("kept")
+                fx.network(dev, True)
+                ctx.ready()
+                measure("keptOnline")
+        finally:
+            fx.network(dev, True)
+            if made:
+                ctx.ask(f"/routes/{made}", "DELETE", 120)
+        bad.extend(noted_problems({k: v for k, v in lines.items() if k != "notes"}))
+    # end T638
+
     ctx.clear()
     key = ctx.key()  # before a case unsets the source
     try:
@@ -1035,6 +1099,7 @@ def step_area_readers(ctx):
         credit("map", of="map:")
         read("map", "map:")
         map_to_area(opened)
+        trip_without_tiles()
     except Exception as e:  # what was read before it stays in the report
         bad.append(f"stopped: {type(e).__name__}: {e}"[:300])
     finally:
@@ -1049,7 +1114,7 @@ def step_area_readers(ctx):
             except Exception as e:
                 bad.append(f"{what} not put back: {type(e).__name__}: {e}"[:200])
     bad += credit_problems(credits)
-    return {"readings": readings, "credits": credits, "card": card, "error": "; ".join(bad) or None, "ok": not bad}
+    return {"readings": readings, "credits": credits, "card": card, "lines": lines, "error": "; ".join(bad) or None, "ok": not bad}
 # end T567
 
 

@@ -89,6 +89,28 @@ class HeldReaderTest {
         assertNull(loose.hash("s/peaks", 12, 3, 4, "pbf"), "neither a map nor an elevation tile")
     }
 
+    /** T638: the block store's "the source has none" is held, so nothing asks for it, and is told from a tile without a read. */
+    @Test
+    fun aNoteIsHeldAndHasNoStampNorSizeNorBytes() {
+        val key = BlockKey(BlockLayer.ELEVATION, 13, 1284, 2856)
+        BlockStore(File(root, "noted")).use { store ->
+            val tiles = HashMap<Int, BlockTile>()
+            BlockTiles.forEach(key) { z, x, y -> tiles[BlockTiles.index(key, z, x, y)] = if (z == 14) BlockTile.NONE else BlockTile(byteArrayOf(1, 2, 3)) }
+            store.commit(BlockContent(key, BlockMeta.of("s/dem", BlockVersion("1")), 5, tiles))
+            val held = BothStores(store, loose)
+            fun of(z: Int) = (z - 13).let { d -> Triple(z, 1284 shl d, 2856 shl d) }.let { (a, x, y) ->
+                listOf<Any?>(held.has("s/dem@1", a, x, y, "png"), held.stamp("s/dem@1", a, x, y, "png") != null, held.size("s/dem@1", a, x, y, "png"), held.read("s/dem@1", a, x, y, "png")?.size)
+            }
+            assertEquals(listOf(listOf<Any?>(true, true, 3L, 3), listOf(true, false, null, null), listOf<Any?>(true, true, 3L, 3)), listOf(of(13), of(14), of(15)))
+            // What is remembered of a file goes with it: another fetch's tiles have their own stamps, and a tile noted before has one.
+            fun stamps() = (13..14).map { z -> held.stamp("s/dem@1", z, 1284 shl (z - 13), 2856 shl (z - 13), "png") }
+            val was = stamps()
+            BlockTiles.forEach(key) { z, x, y -> tiles[BlockTiles.index(key, z, x, y)] = BlockTile(byteArrayOf(4, 5, z.toByte())) }
+            store.commit(BlockContent(key, BlockMeta.of("s/dem", BlockVersion("1")), 6, tiles))
+            assertTrue(stamps().let { now -> null !in now && now[0] != was[0] }, "$was, ${stamps()}")
+        }
+    }
+
     @Test
     fun aBlocksTilesAskedAtOnceAreThoseAskedOneByOne() {
         for (x in 8..11) cache.put("s/osm@v1/14/$x/9.pbf", byteArrayOf(1))

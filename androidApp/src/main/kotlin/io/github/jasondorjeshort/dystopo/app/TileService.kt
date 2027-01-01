@@ -104,7 +104,7 @@ internal fun noDemWherePackHasData(grid: FloatArray, packWindows: Sequence<Float
  */
 class HeldTile internal constructor(
     val role: Holdings.Role, val how: How, val up: Int, val copy: String, val z: Int, val x: Int, val y: Int, val holders: Set<String>,
-    schema: () -> MapSchema?, load: () -> ByteArray?, next: () -> HeldTile?,
+    schema: () -> MapSchema?, load: () -> ByteArray?, next: () -> HeldTile?, stamp: () -> String? = { "" },
 ) {
     enum class How(val word: String) {
         /** The copy picked for the block ([HeldBlock.pick]) holds it whole. */
@@ -122,6 +122,16 @@ class HeldTile internal constructor(
     /** The bytes, a map tile's gunzipped; null when the copy did not give them after all. Read once, on the first ask; any thread but the UI's. */
     val bytes: ByteArray? by lazy { load()?.takeIf { it.isNotEmpty() }?.let { if (role == Holdings.Role.VECTOR) OnlineFetcher.gunzipIfNeeded(it) else it } }
     val schema: MapSchema? by lazy(schema)
+
+    /** What the store's index tells the bytes by, nothing read (`HeldReader.stamp`; null: it has none); "" where nobody says. Looked up once. */
+    val stamp: String? by lazy(stamp)
+
+    /** T638: an area's tile without bytes: only the note that its source has none there. */
+    val noted: Boolean get() = !ofMap && (how == How.PICK || how == How.HOLDER) && stamp.let { it == null || it == "0" }
+
+    /** T638: the area's note that [HeldTiles.find] passed over for this tile; null: none. */
+    var insteadOf: HeldTile? = null
+        internal set
 
     /** The copy's box cuts the tile. */
     val clipped: Boolean get() = how == How.CLIPPED
@@ -167,6 +177,8 @@ class HeldTiles(
     private val onlineReads: (route: String, path: String) -> String? = { _, _ -> null },
     /** T572a: moves with the tiles that move between places or versions ([io.github.jasondorjeshort.dystopo.app.online.settled]). */
     private val moves: () -> Long = { 0L },
+    /** T638: a tile's stamp in an area's or the browsed copy (`HeldReader.stamp`), nothing read. */
+    private val stampOf: (copy: String, z: Int, x: Int, y: Int, ext: String) -> String? = { _, _, _, _, _ -> "" },
 ) {
     private val onlyMaps = maps.filter { it.kind == Holdings.Kind.MAP }
 
@@ -200,9 +212,9 @@ class HeldTiles(
      * in the order of the pick, the browsed tile, the world overview's, a map's clipped at its box ([Holdings.ranked]). [up] is only told on.
      */
     fun at(role: Holdings.Role, z: Int, x: Int, y: Int, up: Int = 0): Sequence<HeldTile> = sequence {
-        fun tile(how: HeldTile.How, copy: String, holders: Set<String>, schema: () -> MapSchema?, load: () -> ByteArray?) = HeldTile(role, how, up, copy, z, x, y, holders, { if (role == Holdings.Role.VECTOR) schema() else null }, load) {
+        fun tile(how: HeldTile.How, copy: String, holders: Set<String>, schema: () -> MapSchema?, load: () -> ByteArray?) = HeldTile(role, how, up, copy, z, x, y, holders, { if (role == Holdings.Role.VECTOR) schema() else null }, load, {
             at(role, z, x, y, up).let { all -> if (how == HeldTile.How.CLIPPED) all else all.dropWhile { it.copy != copy || it.how != how }.drop(1) }.firstOrNull { !it.clipped && it.how != HeldTile.How.OVERVIEW }
-        }
+        }) { if (copy.startsWith(MAP_COPY)) "" else stampOf(copy, z, x, y, ext(role)) }
         fun ofMap(how: HeldTile.How, copy: String, h: Holdings.Holding?) = tile(how, copy, setOfNotNull(h?.id), { h?.let { MAP_SCHEMAS[it.profile] } ?: MapSchema.UNKNOWN }) { readMap(copy, role, z, x, y) }
         val b = picks(HeldBlock.keyOver(role.layer, z, x, y))
         val whole = if (z <= b.key.holds) b.holders(z, x, y) else emptyList()
@@ -249,8 +261,28 @@ class HeldTiles(
     /** T568: the box that cuts the map's tile [t]; null for any other. */
     fun boxOf(t: HeldTile): io.github.jasondorjeshort.dystopo.packs.PackBounds? = if (!t.clipped) null else maps.firstOrNull { it.id in t.holders }?.coverage(t.role)?.bounds
 
-    /** [read] at this zoom without reading: the copy that should answer. */
-    fun find(role: Holdings.Role, z: Int, x: Int, y: Int): HeldTile? = at(role, z, x, y).firstOrNull()
+    /**
+     * [read] at this zoom without reading: the copy that should answer. T638: an area's note that its source has no elevation there
+     * ([HeldTile.noted]) stands before no copy that has the tile, which then says so ([HeldTile.insteadOf]); where there is none, the note
+     * is the answer: the tile counts as held, and nobody asks the network for it. Behind a note alone a map's tile that its box cuts is
+     * read: it may hold nothing. The world overview's is no answer there, as it never was. An empty map tile is a tile.
+     */
+    fun find(role: Holdings.Role, z: Int, x: Int, y: Int): HeldTile? {
+        var note: HeldTile? = null
+        for (t in at(role, z, x, y)) {
+            if (note == null) {
+                if (role != Holdings.Role.DEM || !t.noted) return t
+                note = t
+            } else if (gives(t)) return t.also { it.insteadOf = note }
+        }
+        return note
+    }
+
+    private fun gives(t: HeldTile): Boolean = when {
+        t.how == HeldTile.How.OVERVIEW -> false
+        t.clipped -> runCatching { t.bytes }.getOrNull() != null // a map's file may be closed or gone
+        else -> t.ofMap || t.stamp.let { it != null && it != "0" }
+    }
 
     /**
      * T600: what the map view draws at a vector tile: [tile], and over it (null: nothing) the [over] whose box cuts it, from which
@@ -678,7 +710,7 @@ class TileService(
         readCopy = { copy, z, x, y, ext -> OnlineService.get().heldReader.read(copy, z, x, y, ext) },
         readMap = packs::read, mapCopy = packs::copyOf, schemaOf = { copy, z, x, y -> OnlineService.get().heldReader.schema(copy, z, x, y, "pbf") },
         onlineReads = { route, path -> online?.fetcher?.servedAt(route, path)?.get("key")?.toString()?.removeSuffix("/$path") },
-        moves = { OnlineService.get().heldReader.changes },
+        moves = { OnlineService.get().heldReader.changes }, stampOf = { copy, z, x, y, ext -> OnlineService.get().heldReader.stamp(copy, z, x, y, ext) },
     ).also { h -> online?.held = h }
 
     /**
@@ -725,7 +757,7 @@ class TileService(
 
     /** The looks at what the phone holds under the tiles made here. A map's tile cut at its box counts to the box; while the network may be asked, which has the ground past it as deep, as it is stored. */
     val looks = ElevationLooks(
-        ::lowZoom, { z, x, y -> held.find(Holdings.Role.DEM, z, x, y) }, { h -> OnlineService.get().heldReader.stamp(h.copy, h.z, h.x, h.y, "png") },
+        ::lowZoom, { z, x, y -> held.find(Holdings.Role.DEM, z, x, y) }, { h -> h.stamp }, // T638: looked up once a tile, by [HeldTiles.find] already
         { h -> if (online?.onlineMember()?.allowed == true) null else held.boxOf(h) }, ::holdsNow, { areasNow().isNotEmpty() }, packs::holdsWhole,
     ) { z, x, y -> DirectSources.contourOptions(contourOptions, online, z, x, y) }
 
@@ -1205,7 +1237,9 @@ class TileService(
         // T356 (ADR 0066): an area's cell or a cached tile deeper than the maps answers ahead of them, with no source set too.
         // T565b: the door says which copy, a map's too; outside the maps the online path reads (and counts) what it would itself, so nothing is read twice.
         val covered = online?.packCoversDem(z, x, y) ?: true
-        val theirs = !covered && held.find(Holdings.Role.DEM, z, x, y).let { it == null || it.copy == held.online(Holdings.Role.DEM, z, x, y) }
+        val theirs = !covered && held.find(Holdings.Role.DEM, z, x, y).let { f ->
+            f == null || held.online(Holdings.Role.DEM, z, x, y).let { own -> f.copy == own && (f.insteadOf == null || f.insteadOf?.copy == own) } // T638: a note of another copy as before
+        }
         val t = if (theirs) null else held.read(Holdings.Role.DEM, z, x, y, HeldTiles.HERE)
         if (t != null && !t.ofMap) return ok(dem, "image/png", t.bytes!!)
         demBehind(z, x, y) // T368: the network's deeper tile fetched behind the map's, which answers below at once

@@ -25,6 +25,16 @@ In the update test of T587 the contour lines around a kept trip were nearly gone
 - It is older than T587: v0.1.61 does the same.
 - The test's server answers 404 to every tile. On a phone it takes a server without elevation there, and an offline map that has it.
 
+
+T638, in unit tests over an offline map or another area with elevation and a newer kept trip with notes alone (before the change, red):
+- The note was the block's pick, and `HeldTiles.find` gave it for the tile. So what is made from elevation on the phone had nothing to read: contour tiles,
+  shade tiles and by reading the sun shade and the cliff sides, which take the same look (`PickedElevation`).
+- The point read (`heldPoint`: the height readout) found no height there at all.
+- The sky views' terrain read (`HeldFirst`) had the real height all along: it passes over a copy without bytes.
+- A second cause: a trip's notes reach z15. Over a map to z13 the look ended at the notes' zoom, as if they were tiles, so the lines stay blank even with the first mended.
+
+Mended: `find` passes over an elevation note to the next copy with the tile, and the look goes on to the wider zooms under a note. Where there is only the note it
+is still held and not asked of the network.
+
 ## Next
-- A tile noted as missing at one source must not hide a real tile of another map on the phone. A test first: an offline map with elevation, a kept trip over it, a server that answers 404.
-- Whether the shading and the routes' climb figures suffer in the same way was not looked at.
+- The share of line pixels on the emulator before and after the trip is kept, with a server that answers 404: the step `area-readers` of `tools/areas-part.py`.

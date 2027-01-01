@@ -122,6 +122,12 @@ class AreaReaders(unittest.TestCase):
         self.assertEqual((of("map:", "map:rainier@1"), of("map:", "k/osm@1")), (0, 1))
         self.assertEqual(len(part.credit_problems({"case": {"line": line, "drawsOsm": True, "of": "k/", "viewCopies": None}})), 1)
 
+    def test_the_lines_under_a_trip_of_notes(self):  # T638
+        of = lambda before, kept: {"z12": {"before": {"share": before}, "kept": {"share": kept}}}
+        self.assertEqual(part.noted_problems(of(0.093, 0.093)), [])
+        self.assertEqual(len(part.noted_problems(of(0.093, 0.027))), 1)
+        self.assertEqual(len(part.noted_problems(of(0.0, 0.0))), 1)
+
     def test_the_track_is_the_public_fixture(self):
         self.assertTrue(os.path.isfile(part.READERS_TRACK))
 
