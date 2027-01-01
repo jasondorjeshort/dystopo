@@ -4,7 +4,8 @@ Date: 2027-01-01
 Status: under review
 
 Task T634, design only. Idea: `docs/ideas/2026-12-29-an-area-can-be-shared-by-name-from-a-server-or-a-person.md`. Read against `main` at
-2bc3d5c51. T608 (what a public server tells strangers) had no branch on the remote that day; this is read against its board entry, last section.
+2bc3d5c51. T608 (what a public server tells strangers) had no branch on the remote that day; this is read against its board entry (section 10).
+Revised the same day on the critic's 23 objections (last section; the review is the coordinator's).
 
 ## Question
 
@@ -26,7 +27,7 @@ settled before it is built. In ten years a record written today should still ope
 
 What the code has today, by reading:
 - `PeerRecord` (`share/PeerBlocks.kt`, T586) already sends exactly this between two phones: `{"name", "area"}`, where `area` is
-  `AreaOfInterest.json()`, the body of `POST /area`. It travels only with tiles there.
+  `AreaOfInterest.json()`, the body of `POST /area`. It travels only with tiles there, for any whole area.
 - `ShareLinks.kt` (T67) has links for saved routes: a 128-bit token, `/s/<token>`, no-store, no-referrer, noindex, hidden in the log, a list, a
   take-back, all of a removed user's links revoked. The route is read from the owner's synced replica; areas are not synced, so a link must hold its own copy.
 - `dystopo://map` and `dystopo://share` links exist; no https filter does. `OpenWith.kt` tells a file by its first bytes, then its name, then its type.
@@ -55,7 +56,7 @@ One pass, 2027-01-01. Pages read: the CalTopo, Esri and Android ones and RFC 794
 - [GeoJSON (RFC 7946)](https://www.rfc-editor.org/rfc/rfc7946.txt) gives extra members no meaning, and has no circle.
 
 Taken from this: a list and a secret link are two different things and never turn into each other; the link leads to a page; a file is there for
-everybody without a server; a changed definition is the receiver's choice.
+everybody without a server, and comes first; a changed definition is the receiver's choice.
 
 ## Options
 
@@ -63,21 +64,21 @@ everybody without a server; a changed definition is the receiver's choice.
 
 "Share" on a row writes a small file and opens the system's share sheet. The receiver opens it with the app. No server work.
 Meets: no server, offline, nothing published anywhere. Fails: the owner's first wish (a map named on the server), and nothing can be taken back.
-Cost: about 1.5 passes. Risk: some messengers refuse file types they do not know. Setting: none.
+Cost: about 3 passes with the rounding and a spike. Risk: some messengers refuse file types they do not know. Setting: none.
 Exit cost: none; a reader of the format stays. Moving parts: one file type.
 
 ### B. The server only: a list and links
 
 The server keeps named areas and links; the phone reads both. No file.
 Meets: take-back, a list. Fails: two people without a server cannot share, against the spirit of ADR 0059. The link for strangers needs a server the
-internet reaches; a home server on Wi-Fi gives a link that works only at home. Cost: about 3.5 passes. Setting: none.
+internet reaches; a home server on Wi-Fi gives a link that works only at home. Cost: about 6 passes. Setting: none.
 Exit cost: links in people's messages die with the server. Moving parts: two stores on the server, a page, two routes.
 
 ### C. One record, three ways to carry it: list, link, file (recommended)
 
 The record is the same bytes everywhere, and every way ends in the same place: the area editor, opened on the shared shape, with its live size line
 and Download. Nothing is fetched until that tap.
-Cost: about 5 passes in six tasks (below). Risks: three ways must stay one reader (they share one parser and one entry function); more words on the sheet.
+Cost: about 8 passes in nine tasks, in three parts that are each useful alone (section 9). Risks: three ways must stay one reader (they share one parser and one entry function); more words on the sheet.
 Setting: none; each choice is made on the sheet, once per share.
 Exit cost: either server part can be dropped and the file remains. Moving parts: as B, and a file type.
 
@@ -88,10 +89,11 @@ Meets: always up to date. Fails: somebody else's edit would spend the follower's
 and an edit at home would publish itself. It needs areas in the sync log, which they are not. Cost: 8 passes or more. Setting: follow or not, per area.
 Exit cost: every follower's area must be turned into an ordinary one. Moving parts: a new synced type, a follower's poll.
 
-## Recommendation: C
+## Recommendation: C, the file first
 
-It gives the owner's server list, works between two people with no server, and reuses what exists: `AreaOfInterest`, T67's links, the editor, `OpenWith`.
-D is refused for what it does to other people's phones; A and B are both parts of C.
+It works between two people with no server, gives the owner's server list, and reuses what exists: `AreaOfInterest`, the editor, `OpenWith`, later T67's links.
+D is refused for what it does to other people's phones; A and B are both parts of C. **The order is part of the recommendation:** the record and the file, then the
+server's list, then links. Links are the dearest part and the least widely useful (they need a server the internet reaches), and nothing in the record depends on them.
 
 ### 1. The record
 
@@ -101,208 +103,250 @@ D is refused for what it does to other people's phones; A and B are both parts o
           "minZoom": 8, "maxZoom": 14, "demMaxZoom": 13}}
 ```
 
-- `area` is `AreaOfInterest.json()` without its name: one parser, already used by the phone, the server and T586. The detail is its zooms, as everywhere.
-  Coordinates keep the 7 decimals of the stored form, so a polygon keeps its content id and "already on this phone" is known at once.
-- **Nothing else is written**: no sender, phone, server address, date, size, source, link token or reason. A writer that has more leaves it out; a test
-  pins the exact key set. A reader ignores keys it does not know.
-- `version` rises only when an older reader would misread the record. A newer one shows today's "This phone runs an older Dystopo; update it to use this area."
-- Limits for a reader: 256 KiB; a name cut to 120 characters, control characters dropped (as `PeerRecord`); `AreaOfInterest`'s own checks. Measured with the
-  form above: a box 153 bytes, 48 points 1.4 kB, 500 points 13 kB, 2,000 points (what writers simplify to) 52 kB.
-- File: `<name>.dystopo-area`, sent as `application/octet-stream`, which the app's filters take already. `OpenWithRule` tells it by its content first.
-- Rejected: **GeoJSON** (the circle, the buffer and the zooms would be extra members without meaning to others; one shape in two places, which may disagree;
-  reading other programs' outlines is its own later feature); **KML or GPX** (no detail, and a GPX opens as a route or a track).
+- `area` is `AreaOfInterest.json()` without its name, the form the phone and the server already read. The detail is its zooms.
+- **Nothing else is written**: no sender, phone, server address, date, size, source, link token or reason. A test pins the exact key set.
+- Measured with the form above: a box 153 bytes, 48 points 1.4 kB, 500 points 13 kB, 2,000 points 52 kB.
+- The file's ending (`.dystopo-area`) and type (`application/octet-stream`, which the app's filters take today) are **provisional until the spike, S0**.
+- Rejected: **GeoJSON** (the zooms would be extra members without meaning to others; reading other programs' outlines is its own later feature); **KML or GPX**
+  (no detail, and a GPX opens as a route or a track).
 
-**What may be shared.** The user's own areas that are a polygon (a country's too), a circle or a box, at one of the four details. Not offered: a trip's corridor and
-any other line (it is the route, which has a link of its own), the app's own rows, an area of an imported file (its content is the file), a record this app cannot read.
-Writers refuse them, and the server answers 400 to a line of more than one point.
+**What a reader takes.** Stricter than `AreaOfInterest.parse`, which is lenient for our own writers (it guesses a missing kind and defaults missing zooms):
+- Text that starts with `{` is parsed, and `format` decides, wherever the key stands. `format`, `version` and `kind` are required and exact; numbers are numbers.
+- Shapes: `box` and `polygon`, `bufferM` absent or 0. **Any line or circle is refused**, a one-point line too; the app's writer never makes one (below).
+- At most 96 KiB, 2,000 points and 200 rings. Box sides are rounded to 7 decimals; rings are checked as the editor checks a drawn one (closed, three points, none
+  over the 180th meridian), and a ring that crosses itself or another is refused. A writer with more points simplifies, then drops its smallest rings.
+- Zooms that are not one of the four details become the deepest detail that is no deeper in either layer, and "Main roads only" where none is; never a refusal, never deeper.
+- An unknown key at the top is ignored. **An unknown key inside `area` is refused as newer** ("This phone runs an older Dystopo; update it to use this area."): the
+  next `demMaxZoom` must not be read past. `version` rises when an older reader would misread the record.
+- The name loses control, format and bidirectional characters and is cut to 120.
 
-**Circles and boxes are sent rounded outward** (question 1). The app made their middle, often from where the phone was. A circle's middle moves to a fixed
-grid a quarter of its radius apart, and the radius grows by 0.18 so that all the ground is still inside; a box's four sides each move out to a grid an
-eighth of its side. The grid is fixed to the earth, so sharing twice tells no more. A 5 km circle goes out as 5.9 km, 38% more ground at most. The sender
-sees that outline on the map before sending. An upright rectangle of four corners
-(a box that was opened in the editor) counts as a box, the 48-point circle of over 20 km as a circle. Hand-drawn polygons go as drawn. This hides the exact spot, not the neighbourhood, and the sheet does not claim more.
+**What the app offers to share.** The user's own areas that are a polygon (a country's too), a circle or a box. Not a trip's corridor or any other line (it is
+the route, which has a link of its own), the app's own rows, an area of an imported file, a record this app cannot read. Two things this does not cover:
+- **A polygon somebody traced around a route tells the route**, as closely as it was traced, and a small one around a house tells the house. Nothing can recognise
+  that. The sheet shows the outline and says what an outline can tell.
+- **The nearby-phone path sends more today.** For any whole area, trip corridors and exact circles included, a phone that has the share code and taps Get receives the name and
+  the exact stored shape (`PeerBlocks.shared`, `PeerRecord`), with the tiles. It stays as it is until the owner answers question 2.
+
+### 2. Areas placed from a position
+
+The app made the middle of a circle and of the first start's box, often from where the phone was. So:
+
+- **The mark.** An area the app places (the first start's, "Download around here", a circle around a search result) is stored with `"placed": [lon, lat, half side]`,
+  its original middle and size. **An edit of the shape, the size or the name keeps it**: after one corner is moved the other three still give the middle. Only an outline
+  drawn from nothing is stored as not placed. An area without either mark (made by an older app, or sent by a nearby phone) counts as placed, with the middle and size of its box,
+  written down once. A record that came from a file, a list or a link is not placed: it was rounded before it left. The mark is never sent and stays out of the diagnostics.
+- **The share of a placed area is a box of whole steps of one fixed ladder**, whatever its shape, around the smallest square of the ladder that the rules
+  allow. Circles therefore arrive as boxes.
+  - The ladder is the map's own squares in Web Mercator, each zoom's square cut in four by the next, so the grids are nested exactly.
+  - The square is the one that holds the original middle, at the deepest zoom where its side is at least 1 km on the ground and at least a sixteenth of the area's half side.
+  - The box has that square's middle as its own. Its half width and half height are rounded up to a quarter of the square. A side never moved counts as the
+    half side from **any** place in the square; a side moved by hand is measured from the square's middle, never from the area's.
+  - Every scale is taken at the edge of the zoom 8 square around, never at the middle itself; so nothing in the answer depends on where in the square the middle is.
+  - A box that already lies on the ladder is left as it is.
+- **Checked with a throwaway script** (seeded; 3,000 places between 72° south and north, 620 sizes each from 100 m to 80 km, with up to three sides
+  moved in or out to places the reader is taken to know; 1.86 million shares). Each share was made again from six other middles in the same smallest square, its four corners among them: **no share differed**. So all of them
+  together say which smallest square it is and nothing closer: **at worst a square with sides of 1.0 to 2.0 km**. Sharing a share on, twice: no change. Every box held its
+  whole area. The first draft's rule, tried the same way, left 125 m in the median on one axis after 21 sizes, and 31 m at worst.
+- **The cost**, ground of the box sent against the area's own: a 5 km circle 1.7 times in the median, 2.2 at most; the first start's box (16 km a side) 1.2 and 1.5; a 20 km
+  circle 1.5 and 1.6. A 400 m circle becomes a box of some 2 to 3.5 km a side. The download grows less, since it takes whole squares: for the first start's box
+  the elevation squares are 1.2 times as many in the median, 2.0 at most; the map squares are the same in the median, 3 times at most.
+- **What it does not hide.** The neighbourhood. Two areas placed at one spot by two fixes 10 m apart can fall on two sides of a square's edge (2% of spots for five areas), which tells that the
+  spot is near that edge; so an area placed within 500 m of a placed one that is still on the phone takes its middle. The name, and a side
+  moved by hand, tell what they tell by themselves. The sheet claims only what holds.
 
 **The name.** Automatic names ("Around here 1 Jan", "Drawn area ...") say when somebody was there: the sheet's name field is then empty, and "Map area" goes if left so.
 
-### 2. The server's routes
+### 3. Sharing and opening a file (first part)
+
+"Share" among the row's actions opens a sheet: the name, the outline that will be sent on the map behind it, what is sent, and **Send as a file**, which opens the system's share sheet.
+Opening one goes to the area editor with its live size line and Download. Nothing is fetched and nothing is stored before that tap.
+- The very area is here already (same content id): its row opens. The same outline at another detail: "Edit shape" of that area opens with the shared detail chosen. The
+  editor refuses twins today, so neither may reach it as a new area.
+- A file cannot be taken back; the sheet says so beside the button. What was received is a copy and the receiver's own: no tie, nobody is asked, no change ever arrives.
+
+### 4. The server's list (second part)
 
 | Route | Who | Does |
 |---|---|---|
-| `GET /areas` | anyone who reaches the server (question 2) | the list: `{"version": 1, "server": "<its id>", "mayList": false, "areas": [{"id", "rev", "changedAt", "share": <record>, "own": ["elevation"]}]}`, with an `ETag` |
-| `POST /areas` | the keeper | adds a record; answers its entry. `id` is random (`n` and 16 hex digits), so it survives a change of shape |
-| `PUT /areas/<id>` | the keeper | replaces the record; `rev` goes up by one if it differs |
-| `DELETE /areas/<id>` | the keeper | withdraws it |
-| `POST /sync/share`, body `{"area": <record>}` | any sync user | makes a link of this copy; answers `token`, `url`, `name`, `createdAt` |
-| `PUT /sync/share/<token>`, same body | its user | replaces the copy behind the link |
-| `GET /sync/share`, `DELETE /sync/share/<token>` | its user | as now; an area's entry has `"kind": "area"` |
-| `GET /s/<token>`, `/s/<token>.json` | anyone with the link | the page; the record |
+| `GET /areas` | as the keeper's setting says (question 3) | summaries: `{"version": 1, "server": "<its id>", "kept": true, "mayList": false, "areas": [{"id", "rev", "name", "bounds", "detail", "bytes", "own"}]}` |
+| `GET /areas/<id>` | the same | one record, with its `rev` |
+| `PUT /areas/<id>` | a keeper | adds or replaces; `rev` goes up by one if it differs. The writer chooses the random id, so a repeat after a lost answer lists nothing twice |
+| `DELETE /areas/<id>` | a keeper | withdraws it |
 
-- **The keeper** is the admin token, or the single `token`, or anyone on a server with no token (as `/build` is there). A `users` token gets 403 on
-  writing the list: one person's area must not appear in everybody's list. `mayList` tells the phone whether its token may.
-  `Gate.isProtected` looks at paths only, so this needs the method too: the one change to the gate's shape.
-- The list holds only what the keeper put there. It starts empty. A link never appears in it, and a listed area has no token.
-- Two new files beside the replicas, never under `out/`: `listed-areas.json`, `area-links.json`. Not in `shares.json`: an older server reading that file fails on an
-  entry without a route, so going back a version would lose every link.
-- Limits: 256 KiB a record (413), 500 listed areas, 200 area links a user (409 with a sentence). No counts of who opened or took what are kept.
-- A server from before this answers `POST /sync/share` without `route` with 400 "route=<id> required", and `/areas` with 404: the phone then offers the file only.
+- **Who is a keeper.** The holder of the single `token`, of the admin token, or a user named in the new config key `areas.keepers`: with `users`, a phone holds a user's token and never the
+  admin's, so without that key no phone could list. **On a server with no token the list is written only from the loopback address or by the command**; being open to build a
+  map is not being open to write what every visitor reads. Each 403 says who may.
+- `areas.list` is `token` or `open`. `kept` is false until the list was first written. Answers carry `Vary: Authorization`, and the `ETag` covers `mayList`.
+- Caps are config keys, named in the 409 and 413: `areas.maxListed` (500), `areas.maxRecordKb` (96). The gate looks at paths only today and needs the method too; its preflight must
+  allow `PUT`; `Metrics.group` gets `/areas`.
+- The store is `listed-areas/`, a file per area, beside the replicas and never under `out/`. No count or time of who read what is kept.
+- The phone's debug server has an `/areas` of its own for another thing (`AreaRoutes.kt`); `docs/SERVER.md` and the debug routes' page say so.
 
-**The page** shows the outline on the map, the name, the size of the ground, the detail, "Open in the app" and "Download file". "Open in the app" is
-`dystopo://area?d=<the record, base64url>`: the record itself, so the receiver's app never contacts an address a stranger sent it. 2,000 points make a link of
-69 kB; over 96 kB the page offers the file only. Its title is "Shared map area", without the name, since messengers fetch links for a preview.
+**A changed or withdrawn area on phones that took it from the list.** The area keeps a small tie in its stored record, `"from": {"server": <id>, "area": "n...", "rev": 3}`. The phone asks
+`GET /areas` when "From server" is opened, and at most once a day when the Offline maps list is opened, only if that server is its source. No background request is added.
+- **Changed:** the row says so and offers "Review change" (the editor on the new outline, with its line of what Save fetches and frees) and "Keep mine", which quiets it until
+  the next `rev`. Until Save the area stays as it was: a delete needs an act of the user (ADR 0089 item 7). Question 5.
+- **Withdrawn** (a readable, kept list of the same server id without it): one line in the details; the area and its maps stay and the tie goes. An error, a 404 or another server's answer
+  is not a withdrawal. A server restored without its list looks like one; nothing is lost by it.
+- **The user edits the shape or detail:** the area is theirs and the tie goes. Renaming keeps it. A tie whose server was not met for 180 days goes silently.
 
-### 3. Sharing from the phone
+### 5. Links (third part, its own task, when its trigger fires)
 
-"Share" among the row's actions opens a sheet: the name, the outline on the map behind it, what is sent, then **Copy link** and **Send as a file**. Strings below.
-- The link needs a server the phone syncs with. Without one that button is not there and a line says why; the file always is.
-- The link holds the copy made at that tap. Editing or renaming the area publishes nothing; the row then says the link has the earlier outline and offers
-  "Update link".
-- "Add to the list on <server>" is there when the map source and the sync server are one server (the phone sends its token nowhere else) and `mayList` says so
-  (question 3).
-
-### 4. Taking a share back
-
-- **Link:** "Stop sharing" on the row. From then on every form of the link is a 404. It lasts until taken back, as a route's link does.
-- **If the server cannot be reached the link still works, and the row says so.** The phone keeps the take-back and repeats it at each contact with that server.
-- **Removing the area** takes its link back too, and the confirmation says it. If that cannot be done at once, the take-back is kept after the row is gone, and
-  the Sync status page shows "1 link still to be taken back". `GET /sync/share` shows a user's links from any device.
-- **File:** cannot be taken back. The sheet says it beside the button.
-- **Listed area:** "Take off the list" on the row, or `DELETE /areas/<id>`.
-- Taking back never reaches into a phone that has the area. The words say that.
-
-### 5. A changed or withdrawn area, on the phones that took it
-
-**From a link or a file: nothing, ever.** It was a copy; the area is the receiver's own. No tie is kept and nobody is asked.
-
-**From a server's list:** the area keeps a small tie in its stored record, `"from": {"server": <id>, "area": "n...", "rev": 3}` (`Want` keeps keys an older app
-does not know). The server is known by its id from `GET /version`, so a new address breaks nothing. The phone asks `GET /areas` when "From server" is opened, and at most once
-a day when the Offline maps list is opened, only if that server is its source. No background request is added.
-- **Changed** (`rev` is higher): the row says so and offers "Review change", which opens the editor on the new outline with its usual line of what Save
-  fetches and frees. Save is the act that ADR 0089 item 7 asks for. Until then the phone's area stays as it was.
-- **Only the name changed:** the same, with nothing to fetch. The name on the phone is the user's.
-- **Withdrawn** (a readable list from the same server id without it): one line in the row's details; the area and its maps stay, and the tie goes.
-  An error, a 404 or another server's answer is not a withdrawal.
-- **The user edits the shape or the detail:** the area is theirs from then on; the tie goes. Renaming keeps it.
+**Trigger:** the owner asks for it after using the file, or the spike shows that messengers in common use do not carry the file. The form is settled here so that the record need not change:
+- `POST /sync/share` with `{"area": <record>}`, and `PUT`, `GET`, `DELETE` under it, by T67's rules (a 128-bit token, `/s/<token>`, no-store, noindex, hidden in the log, all gone with a removed
+  user: a test). An older server answers 400 and the phone offers the file only. The server keeps its own copy, one file a link (`area-links/`), since areas are not synced and
+  `shares.json` with an entry without a route breaks an older server. Caps: `areas.maxLinksPerUser` (200).
+- The page shows the outline, the name, the detail, "Download file", and "Open in the app" (`dystopo://area?d=<the record>`) if the spike shows that it works. **The fallback is
+  "Download file", never a fetch by the app**, which would contact an address a stranger sent. The title is "Shared map area", without the name.
+- The link holds the copy of that tap. Editing the area publishes nothing; the row offers "Update link".
+- "Stop sharing" makes every form a 404. If the server cannot be reached the row says that the link still works, and the phone repeats the take-back. Removing the area takes its link
+  back too. **The Sync screen lists the account's links** from `GET /sync/share`, so a lost or reinstalled phone leaves none unseen, with the take-backs still to do. Changing the sync
+  server while some are left says so first.
+- The phone keeps its links in a file of their own (`area-links.json`), out of the stored area and out of the diagnostics, whose masking does not know a JSON string.
+- How long a link lasts is question 6. The keeper of a sync server can read its users' shared outlines: one line in `docs/SERVER.md` and in the sheet's help.
 
 ### 6. Data that only that server has
 
 The phone has one source (ADR 0089 item 2), and this does not add a second.
-- **From the list:** the list is the source's own, so the tiles come from that server and its better data arrives by itself. `own` names the layers (`elevation`,
-  `map`) for which the server holds an offline map of its own that touches the area, or renders its own elevation. The editor says "With this server's own elevation".
-- **From a link:** the page is on that server and shows the same line. The app opens the record without the server's address, so it downloads from the
-  receiver's source, and the editor names that source as it does now. Whoever wants that server's data sets it in Settings › Sources; the page says so.
-- **From a file:** the sheet says to the sender, where `own` is not empty for the area, that the receiver will not get this server's data. The file says nothing:
-  the address of a home server is private (`PeerBlocks.sourceHash` hides it for the same reason).
+- **From the list:** the list is the source's own, so the tiles come from that server and its better data arrives by itself. `own` names the layers (`elevation`, `map`) for which the server
+  holds an offline map of its own that touches the area, or renders its own elevation; never what is cached.
+- **From a file or a link:** the receiver's own source is used, and the editor names it as now. Where `own` is not empty the sheet tells the sender that the receiver will not get this
+  server's data. The file says nothing: the address of a home server is private (`PeerBlocks.sourceHash` hides it for the same reason).
 - After a change of source ADR 0089 holds as for any area: ground that would get worse keeps its age, and "Update from ..." is the user's.
 
-Rejected: a source per area (every reader, budget and refresh rule would need it; ADR 0089 item 2 stands), and a link that switches the source (a stranger could
+Rejected: a source per area (every reader, budget and refresh rule would need it), and a link that switches the source (a stranger could
 point a phone at their server and see every tile it asks for).
 
 ### 7. What users would see (strings; adjusted afterwards, ADR 0031)
 
-| Where | Text |
-|---|---|
-| Row action | Share |
-| Sheet title | Share this area |
-| Sheet | Sends the name, the outline and the detail. No maps, tracks or location are sent. Whoever opens it downloads the map from their own source. |
-| Sheet | An outline can show where you live or where you are going. |
-| Circle or box | The outline sent is a little larger than yours, so its middle is not the exact place you chose. |
-| Buttons | Copy link · Send as a file · Add to the list on maps.example.org |
-| Under the link | Anyone with the link can open it until you stop sharing. |
-| Under the file | A file cannot be taken back. |
-| Under the list | Everyone who uses this server sees it. |
-| No server | A link needs a sync server. A file does not. |
-| Own data | maps.example.org has its own elevation here. Others get what their own source has. |
-| Row, shared | Shared by link since 3 Jan |
-| Row, edited since | The link still has the earlier outline. · Update link |
-| Row actions | Stop sharing · Take off the list |
-| After it | The link no longer works. Phones that already have the area keep it. |
-| Not reached | The link still works: maps.example.org could not be reached. This phone will try again. |
-| Sync status, after a removal | 1 link still to be taken back |
-| Remove's question, added | Its link stops working too. |
-| Editor, opened from a share | Shared area |
-| Unreadable | This is not a map area this app can read. |
-| From server | 3 areas on maps.example.org · No areas on maps.example.org. |
-| Row, changed | Changed on maps.example.org · Review change |
-| Row, withdrawn | No longer on the list of maps.example.org. Your copy stays. |
-| Page | Shared map area · Open in the app · Download file · This link does not work any more. |
+| Part | Where | Text |
+|---|---|---|
+| 1 | Row action, sheet title | Share · Share this area |
+| 1 | Sheet | Sends the name, the outline and the detail. No maps, tracks or location are sent. Whoever opens it downloads the map from their own source. |
+| 1 | Sheet | An outline can show where you live, or the way you are going. |
+| 1 | Placed area | This area was placed around a point. A larger box is sent, so the exact point is not in it. The neighborhood still shows. |
+| 1 | Button, under it | Send as a file · A file cannot be taken back. |
+| 1 | Own data | maps.example.org has its own elevation here. Others get what their own source has. |
+| 1 | Editor, opened from a share | Shared area |
+| 1 | Unreadable | This is not a map area this app can read. |
+| nearby | Share screen, by question 2 | Areas are sent exactly as they are, with their names. |
+| 2 | Button, under it | Add to the list on maps.example.org · Everyone who can open this server's list sees it. |
+| 2 | From server | 3 areas on maps.example.org · No areas on maps.example.org. · maps.example.org shows its list only to phones with its token. |
+| 2 | Row, changed | Changed on maps.example.org · Review change · Keep mine |
+| 2 | Row, withdrawn; action | No longer on the list of maps.example.org. Your copy stays. · Take off the list |
+| 3 | Sheet | Copy link · Anyone with the link can open it until you stop sharing. |
+| 3 | Row | Shared by link since 3 Jan · Stop sharing · The link still has the earlier outline. · Update link |
+| 3 | After Stop | The link no longer works. Phones that already have the area keep it. |
+| 3 | Not reached | The link still works: maps.example.org could not be reached. This phone will try again. |
+| 3 | Remove's question, added | Its link stops working too. |
+| 3 | Sync screen | Shared links · 1 link still to be taken back |
+| 3 | Page | Shared map area · Open in the app · Download file · This link does not work any more. |
 
 ### 8. Migration
 
 | Who | What happens |
 |---|---|
-| A phone with maps from the catalogue | Nothing: they are areas already (T585, T589). No tie is made for them. |
+| Areas already on the phone | Count as placed until drawn anew (section 2); nothing else changes. |
+| A phone with maps from the catalogue | Nothing: they are areas already (T585, T589). No tie is made. |
 | A catalogue download under way when its downloader goes | Becomes an area of that map's box; its half file is deleted only after the area is on the list. |
-| A new app, an older server | `/areas` is 404: the app shows the `/catalog` entries as areas (name, box, full detail). One small reader stays, no downloader. |
+| A new app, an older server (404), or a new one whose list was never written (`kept` false) | The app shows the `/catalog` entries as areas (name, box, full detail), so an upgrade takes nothing away. One small reader stays, no downloader. |
 | An older app, a new server | `/catalog` and `/out/` stay served, as the idea's Plan says. |
-| A server with ready-made maps | The list starts empty; `server --list-from-catalog` shows the names and adds them on a second word. Not by itself: see T608 below. |
-| An older app given a file or a link | "Not a GPX file or offline map: ..." for the file; the page's button does nothing, and the page says which version is needed. |
+| A server with ready-made maps | `server --list-from-catalog` shows the names and lists them on a second word. Not by itself. |
+| An older app given a file | "Not a GPX file or offline map: ...". |
 
-### 9. Build tasks, for a later wave (sizes in passes)
+### 9. Build tasks, for later waves (sizes in passes)
 
-1. **S1, the record** (0.5): `SharedArea` in `shared/.../areas/` (write, read, limits, what may be shared, the rounding), `PeerRecord` over it with its wire form
-   unchanged, `devtool area-share`. Tests: the exact keys, round trips of every shape, a line refused, the middle not recoverable from a rounded circle or box.
-2. **S2, the server** (1.0; after T608, which edits the same files): the routes, both stores, the gate by method, the page, `docs/SERVER.md`.
-   Tests: each route as stranger, user and keeper; a link taken back is 404 in every form; nothing of it in the log or under `out/`.
-3. **S3, receiving on the phone** (0.8; after S1): `dystopo://area`, the file in `OpenWith`, one entry into the editor; several rings open without handles, as a country does.
-   Debug: `POST /areas/shared`. Nothing is fetched before Download, shown by the request log.
-4. **S4, sharing from the phone** (1.0; after S2, S3): the sheet, the link's life, the kept take-back. Device step: two emulators, the same name, outline
-   and detail on the second; a take-back with the server down, then up.
-5. **S5, the server's list** (1.0; after S2, S3): "From server" and "Choose from server" over `/areas`, the tie, changed and withdrawn, the older server.
-6. **S6, the old flow goes** (0.7; after S5 has been in a release): `PackCatalogClient`'s downloads, `PackDownloader`, `CatalogOverlay` leave the app; the download under way moved.
+Everything but S0 and S1 waits for wave 63 to close (`AreaPicker.kt`, `AreaEdit.kt`, `OfflineMapList.kt`, `Areas.kt`); S4 and S7 also for T608 (`Gate.kt`, `ShareLinks.kt`, `SyncRoutes.kt`,
+`LiveTiles.kt`, `docs/SERVER.md`).
 
-Useful by themselves: S1 and S3 with the file half of S4; S2 with S5. Deferred: drawing and naming an area on the web page (trigger: the web map's waves; until then the
-keeper lists from the phone or by `devtool area-share --list`); the record as a QR code (trigger: two people side by side without network ask for it; T586 covers
-phones nearby); reading GeoJSON outlines (trigger: a user has one).
+| Part | Task | Size |
+|---|---|---|
+| 1, the file | **S0, the spike**: a file through two or three messengers, a mail and a file manager, two endings and types; a 3 kB and a 69 kB `dystopo:` link from a browser and from a messenger's own browser. A phone with those apps is needed (the owner's). Settles the ending and the type | 0.5 |
+| | **S1, the record** in `shared/.../areas/`: write, the strict read, the ladder; `devtool area-share`. Tests: the exact keys; each reader rule; the script's checks as tests (any middle in a square gives one answer over all sizes and single-corner edits; a second rounding changes nothing; the first start's box) | 1.0 |
+| | **S2, opening**: `OpenWith`, one entry into the editor, several rings without handles, the twins. Debug: `POST /areas/shared` | 0.8 |
+| | **S3, sharing as a file**: the mark through every way an area is made and edited, the sheet. Device: two emulators, the same name and detail and the previewed outline on the second; no request before Download | 0.9 |
+| 2, the list | **S4, the server's list**: routes, store, gate by method, keepers, `own`, the two commands, `docs/SERVER.md`. Tests as stranger, user, keeper, and on a server with no token | 1.1 |
+| | **S5, the list on the phone**: "From server" and "Choose from server" over it, "Add to the list" (only where source and sync server are one), the tie, changed, withdrawn, the catalogue fallback | 1.3 |
+| | **S6, the old flow goes**, a release after S5: `PackCatalogClient`'s downloads, `PackDownloader`, `CatalogOverlay`; the download under way moved | 0.7 |
+| 3, links | **S7, on the server**: store, routes, page | 0.9 |
+| | **S8, on the phone**: the link's life, the kept take-back, the Sync screen's list | 1.1 |
+
+Part 1 is 3.2, part 2 is 3.1, part 3 is 2.0: 8.3 in all, 6.3 without links (the first draft said 5 for everything). Question 2's answer (b) would add 0.5.
+Deferred: drawing an area on the web page (trigger: the web map's waves); the record as a QR code (trigger: two people side by side without a network ask); reading GeoJSON
+outlines (trigger: a user has one).
 
 ### 10. Against T608
 
-- Its (1) and (4), nothing about visitors: `/areas` holds only what the keeper listed, and no count or time of a taker is stored. `own` tells of the server's offline maps, which
-  `/catalog` lists anyway, never of cached tiles.
-- Its (3), private files outside `out/`: the two new files go where T608 puts the replicas. Its (5): the page loads nothing from outside hosts, as T608 makes
-  the trip page do. Its (7): `/s/...` and `/sync/share/...` are already hidden in the log.
-- **Found while reading, not in T608's entry:** `GET /catalog` is open and gives the name and box of every offline map. Apps before v0.1.62 built such a map on the
-  server for each box a user downloaded (`POST /area`, `pack=1`), under the area's name. So a server of several people may already list their outlines to
-  strangers, against "nothing is published by itself". Proposed for T608: with a token set, a map built by `/area` is not in the open catalogue.
+- Its (1) and (4): the list holds only what a keeper put there, and no count or time of a taker is stored. Its (3): the new folders go where T608 puts the replicas.
+  Its (5): the link's page loads nothing from outside hosts. Its (7): `/s/...` and `/sync/share/...` are already hidden in the log.
+- What the existing `GET /catalog` tells strangers is T608's matter; this proposal neither changes nor relies on it beyond the fallback in section 8.
 
 ## Questions for the owner
 
-1. **A circle, or the first map around you, has its middle where you stood or tapped. How is it shared?**
-   (a) Rounded outward, so the exact middle stays on the phone; the area is up to 38% larger for a circle, 56% for a box (recommended).
-   (b) Exactly as drawn, with a sentence that its middle is the place you chose.
-   (c) Circles and boxes cannot be shared, only drawn outlines.
-2. **Who sees the list of named areas on a server?**
-   (a) Everyone who can reach the server, as with its maps; it holds only what the keeper put there (recommended).
-   (b) Only phones with a token of that server.
-3. **How does an area get onto the server's list at first?**
-   (a) From the phone, on the Share sheet, for the keeper's phone alone; drawing on the web page comes with the web map's waves (recommended).
-   (b) Only by a command on the server until the web page can draw one; the phone shares links and files.
-4. **The keeper changes a listed area that your phone has. What happens?**
-   (a) The row says so, and you look at the change before anything is fetched or removed (recommended).
-   (b) It is applied by itself on Wi-Fi.
-   (c) Nothing is said; your copy is yours from the start.
+In the order in which they block building. Only the first is needed for the first part, the file.
 
-The rest is technical and the coordinator's after the critic. A link that lasts until it is taken back follows the route links; it is named here so that it can be objected to.
+1. **An area placed around a point (the first map, "Download around here") has that point as its middle. How is it shared?** Needed for the file: yes.
+   (a) As a larger box: the exact point is not in it, only a square of 1 to 2 km. A 5 km circle covers about 1.7 times the ground, 2.2 at most; the first map 1.2, 1.5 at most (recommended).
+   (b) Chosen on the sheet each time: the larger box unless you pick "Exactly as drawn".
+   (c) Not at all; only outlines drawn by hand can be shared.
+2. **"Share with a nearby phone" already sends areas exactly, with names, trip corridors too, to a phone that has the code. What should it do?** Needed for the file: no.
+   (a) Stay as it is, and say so on that screen; the two people are together and the maps sent show the ground anyway (recommended).
+   (b) Follow the file's rules: placed areas as the larger box, no trip corridors. The other phone then has some ground left to download.
+3. **Who sees the list of named areas on a server?** Needed for the file: no; for the list: yes.
+   (a) The server's keeper sets it. Where the server has a token, only phones with a token see it until the keeper opens it; where it has none, everyone who reaches it (recommended).
+   (b) Always everyone who can reach the server, as with its maps.
+   (c) Always only phones with a token of that server.
+4. **How does an area get onto the server's list at first?** Needed for the file: no; for the list: yes.
+   (a) From the phone, on the Share sheet, and by a command on the server. The phone needs the server's single token, or its user must be named as a keeper in the server's config (recommended).
+   (b) Only by the command until the web page can draw one.
+5. **A listed area that your phone has is changed by the keeper. What happens?** Needed for the file: no; for the list: yes.
+   (a) The row says so; you look at the change, take it or keep yours, and nothing is fetched or removed before that (recommended).
+   (b) New ground is fetched by itself on Wi-Fi within your storage budget; ground that would go still waits for your word.
+   (c) Nothing is said; your copy is yours from the start.
+6. **How long does a link to an area last?** Needed for the file: no; for links only, which come last.
+   (a) Until you take it back, as the links of saved routes do, with all your links listed on the Sync screen (recommended).
+   (b) 30 days, unless you choose to keep it.
+   (c) Chosen on the sheet each time: a week, 30 days, or until taken back.
 
 ## What would change this recommendation
 
-- Messengers in common use drop or refuse the `.dystopo-area` file (S3 tests two or three on the owner's phone): then `.json` with `application/json`, and the filter added.
-- `dystopo://area` links of tens of kilobytes do not reach the app from a browser: then the button fetches the record from the page's own address, after asking.
+- The spike shows that messengers drop or refuse the file under every ending tried: then links move up, before the list.
 - The owner wants several people to keep one area together: then D, over the sync log, as its own proposal.
 - Per-area sources come for another reason (ADR 0089 item 2 superseded): then section 6 is written again.
 
 ## Claims to verify
 
-- `Want` writes unknown keys back (`Want.kt`, `extra`), also through an edit's `rekey` in `AreaEdit.kt`, where the tie must go.
-- `ShareLinks.load` fails on an entry without `route` (`m["route"] as String`); `SyncRoutes.share` answers 400 without `route`.
-- `Gate.refuse` lets any known token through on `/build`; only `/admin` tells keeper and user apart today.
-- A box's or circle's rounding holds all the original ground: the largest shift on a grid of `r/4` is `r/4 × 0.707 = 0.177 r`, area × 1.38. For a box,
-  each side moves at most an eighth of its length: up to × 1.56 for both directions, 1.27 on average. Question 1's 38% is the circle's.
-- The editor opens on a given ring (`AreaPicker.startEdit`) but for an area not on the list it has no entry yet; several rings are refused there
-  (`EDIT_OUTLINES`) and must open as in `Mode.Country`.
-- Chrome passes a custom-scheme link of 69 kB to an app, and messengers keep an unknown file ending: not tested, S3's first step.
-- `DiagnosticDump` must leave out link tokens and ties; not read for this.
+- **Not known, S0 decides:** that any messenger keeps the file's ending and hands it to the app; that a browser, or a messenger's own browser, passes a long `dystopo:` link.
+- The ladder's figures come from `out/scratch/ladder.js` in the task's worktree, not committed; S1 writes its checks as tests in `shared`.
+- `Want` writes unknown keys back (`Want.kt`, `extra`). That `placed` and `from` survive `rekey` (`AreaEdit.kt`, `Areas.kt`), and that `from` goes where it must, is not followed yet: S3, S5.
+- Every way an area is made sets one of the two marks: the first start, a circle, a drawn polygon, a country, a trip, a file, a nearby phone. S3 lists them.
 - Prior art: the absence of a documented app that shares an offline outline is from one search pass, not proof.
 
 ## Critic's objections and responses
 
-(none yet)
+The critic (2027-01-01): accept after edits; 2 blocking, 9 serious, 12 minor. The coordinator ruled on 1 to 10. None is rejected.
+
+1. *Rounding falls to a second radius, and is no fixed point* (blocking). Accepted: nested ladder, smallest square 1 km, scales never taken at the middle; checked by script (section 2).
+2. *An edited box goes out exactly* (blocking). Accepted, stricter than asked: the mark never goes by editing, since a corner moved a little still tells. The rounded box stands on the
+   original middle's square, and moved sides are measured from that square.
+3. *Corridors, traced polygons, the nearby path.* Accepted: section 1 says all three; the reader refuses every line; question 2.
+4. *Everyone is keeper without a token.* Accepted: loopback or the command only (section 4).
+5. *No phone can list with `users`.* Accepted: `areas.keepers`, and question 4 says it.
+6. *Whole records to anyone.* Accepted: summaries, one record a request, 96 KiB, `Vary`.
+7. *The link's life and home.* Accepted: question 6, the Sync screen's list, the word before a change of server.
+8. *File, list, links.* Accepted: parts 1 to 3, links with a trigger.
+9. *Untested carriers.* Accepted: S0 is the first task, the ending is provisional, the fallback is the file and never a fetch.
+10. *The reader's rules.* Accepted as written (section 1). Where no detail is shallow enough, "Main roads only" is taken, since "never refused" and "never deeper" cannot both hold below zoom 7.
+11. *Sizes and the empty list on upgrade.* Accepted: 8.3 passes, `kept`, the files named.
+12. *Figures and options of the questions.* Accepted: new figures, 1(b), 3(a), and 5(b) without removals.
+13. *Caps without a lift.* Accepted: config keys named in the answer.
+14. *`POST` not safe to repeat.* Accepted: `PUT` with the writer's id.
+15. *A removed user's links.* Accepted: go with the user, a test.
+16. *One file rewritten whole.* Accepted: a file per area and per link.
+17. *Preflight, metrics.* Accepted (section 4).
+18. *The tie's ends.* Accepted: "Keep mine", 180 days, the restored server named.
+19. *Where the phone keeps tokens.* Accepted: a file of its own, out of the diagnostics.
+20. *An equal area, another detail.* Accepted (section 3).
+21. *The keeper can read shared outlines.* Accepted (section 5).
+22. *`format` as the first key.* Accepted: parsed when the text starts with `{`.
+23. *Two `/areas`.* Accepted (section 4).
