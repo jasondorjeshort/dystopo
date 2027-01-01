@@ -584,6 +584,18 @@ class SkyGroundTest {
     }
 
     @Test
+    fun t623ALakeWhoseFarEdgeReadsAboveTheEyeIsKeptUpToTheLevel() {
+        // The eye 20 m above a lake whose polygon runs on over the far bank's foot: one sample on the lake, the next on the
+        // bank well above the eye, still in the polygon. The water between them is seen up to the level.
+        val f = TerrainFixture(lat, lon) { e, _ -> if (e < 1000) 100.0 else 100.0 + 3 * (e - 1000) }
+        val r = assertNotNull(sweep(f, 6000.0, eye = 20.0).ground)
+        val s = SkyGround.spans(r, classes { e, n -> if (e in 300.0..1150.0 && n in -400.0..400.0) GroundClass.LAKE else null })
+        val sp = spansIn(s, 90, GroundClass.LAKE).single()
+        assertTrue(sp.highDeg <= 0 && sp.highDeg > -0.05, "up to the level: ${sp.highDeg}")
+        assertTrue(s.aboveEye > 0, "the bank's later rises in the polygon are land")
+    }
+
+    @Test
     fun t623AViewerOnALakesShoreKeepsTheLakeTheElevationReadsAboveTheEye() {
         // The lake from 40 m out, its elevation read as rising: 100 m at the viewer's shore, 1.5 m above the eye at the far one.
         val eye = 1.7

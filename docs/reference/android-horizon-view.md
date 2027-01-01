@@ -754,7 +754,8 @@ KDoc in `PanoramaRoutes.kt` and `HorizonRoutes.kt`; shared `horizon/SkyGround.kt
   the line of sight over the rise before (`SkyGround.waterSeen`: none above the eye's level; from just past the rise before
   when looking down). T623: no water stands above the eye's level. A rise whose own point is water more than 2 m above the
   eye is land (`SkyGround.EYE_TOLERANCE_M`, for the elevation's error at a shore, measured at `lake-louise`: of the lake's
-  40 rises above the eye 33 read within 2 m of it, 7 from there to 10 m); what the 2 m keep is drawn up to the level only.
+  40 rises above the eye 33 read within 2 m of it, 7 from there to 10 m); what the 2 m keep is drawn up to the level only,
+  as is a lake whose next sample stands over the 2 m (its polygon over the far bank's foot).
   Water found along the step ends at the height it is seen at, not at the far bank. Rivers follow the rule too, so a steep
   river seen from below is land. Seen at `kona-lava-plain`: ponds up the slope, some 6 degrees above the level at 99 to 105
   degrees, were drawn before and are not now. A rise whose sample before lay hidden (behind a ridge) is looked up at its own point only: the record

@@ -224,6 +224,18 @@ object SkyGround {
         if (cls?.water != true || record.heightM(s, t) <= record.eyeM) t else min(t, -Horizon.dropM(s, record.k) / s)
 
     /**
+     * T623: whether the ground between two successive samples, [s0] below the eye and [s] above it, still reads [cls] where
+     * it passes the eye's height (taken as straight between them): then the water is seen up to the level, though the second
+     * sample's own point is over the tolerance (a lake's polygon over the foot of its far bank).
+     */
+    private fun levelIn(record: GroundRecord, classes: Classes, bin: Int, s0: Double, t0: Double, s: Double, t: Double, cls: GroundClass): Boolean {
+        val h0 = record.heightM(s0, t0)
+        if (h0 > record.eyeM || s0 < sampleBeforeM(record, s) * 0.999 - 1) return false
+        val x = s0 + (s - s0) * (record.eyeM - h0) / (record.heightM(s, t) - h0)
+        return classes.classAt(record.x(bin, x), record.y(bin, x), x) == cls
+    }
+
+    /**
      * T623: the tangent of the highest water that [waterSeen] admits between [a0] and [a1] metres: water at the lower of the
      * two rises' heights [hmin], at its farthest there (or at its own horizon, where nearer).
      */
@@ -337,7 +349,9 @@ object SkyGround {
      * the ends where only one is water. A bin whose first samples have no data keeps its first rise's own angle.
      *
      * T623: a rise whose own point is water more than [EYE_TOLERANCE_M] above the eye is land ([Spans.aboveEye]), the first
-     * one too, and its step is not looked up: looking up at a lake on a bench shows its lip, not its surface. Water found
+     * one too, and its step is not looked up: looking up at a lake on a bench shows its lip, not its surface. Only where the
+     * sample before was water below the eye and the ground between is still that water at the eye's height ([levelIn]) is
+     * the span kept, up to the level. Water found
      * along the step is below the eye by [waterSeen]; its span ends at the height where that water is seen ([waterTop]), not
      * at the rise, which may be a far bank above the eye ([Spans.alongCut]). Every water class follows the rule, rivers too:
      * a river falling steeply toward the viewer could be seen from below, and is left out with the rest.
@@ -446,7 +460,7 @@ object SkyGround {
                         // T551: ocean only near 0 m; rock under the ocean polygon is land.
                         if (abs(h) <= SEA_LEVEL_TOLERANCE_M) oceanAt0++ else { c = null; oceanAbove++; fromAlong = false }
                     }
-                    if (high && c != null) { c = null; aboveEye++ }
+                    if (high && c != null && !(prevWater && levelIn(record, classes, bin, prevS, prevT, s, t, c))) { c = null; aboveEye++ }
                     fromStep = fromAlong
                     if (fromAlong) alongHits++ else top = topOf(record, c, s, t)
                     cls = c
