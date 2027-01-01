@@ -37,8 +37,8 @@ class HorizonDataPeaksTest {
     private val lon = -121.75
     private val extent = 4096
 
-    /** Vector tiles at z9 to z12 around Paradise with [peaks] (name, lat, lon) in `mountain_peak`, or the layer empty. */
-    private fun tiles(peaks: List<Triple<String, Double, Double>>, ele: Long = 2500L): Map<Triple<Int, Int, Int>, ByteArray> {
+    /** Vector tiles at z9 to z12 around Paradise with [peaks] (name, lat, lon) in `mountain_peak`, or the layer empty; [eles] the heights that are not [ele]. */
+    private fun tiles(peaks: List<Triple<String, Double, Double>>, ele: Long = 2500L, eles: Map<String, Long> = emptyMap()): Map<Triple<Int, Int, Int>, ByteArray> {
         val out = HashMap<Triple<Int, Int, Int>, MutableList<Feature>>()
         for (z in 9..12) {
             // Every tile the read may ask at z gets the layer (empty where no peak falls), so each map answers there.
@@ -52,7 +52,7 @@ class HorizonDataPeaksTest {
                 val x = floor(fx).toInt()
                 val y = floor(fy).toInt()
                 out.getOrPut(Triple(z, x, y)) { ArrayList() } += Feature(
-                    null, mapOf("class" to Value.StringValue("peak"), "name" to Value.StringValue(name), "ele" to Value.IntValue(ele)),
+                    null, mapOf("class" to Value.StringValue("peak"), "name" to Value.StringValue(name), "ele" to Value.IntValue(eles[name] ?: ele)),
                     Geometry.Points(listOf(TilePoint(((fx - x) * extent).toInt(), ((fy - y) * extent).toInt()))),
                 )
             }
@@ -344,5 +344,90 @@ class HorizonDataPeaksTest {
         assertEquals(tileOf(lat, near, 12), tileOf(lat, far, 12), "one z12 tile on both sides of the reach")
         val map = mapSource("map", 14, tiles(listOf(Triple("Near Side", lat, near), Triple("Far Side", lat, far))))
         assertEquals(setOf("Near Side", "Far Side"), read(listOf(map), 60_000.0, 10).found.map { it.name }.toSet())
+    }
+
+    // ---- T624: a coarser tile's summit that the finer one leaves out ----
+
+    private val success = Triple("Point Success", 46.8458, -121.7672)
+    private val cap = Triple("Liberty Cap", 46.8631, -121.7740)
+    private val heights = mapOf("Point Success" to 4302L, "Liberty Cap" to 4297L, "Libertycap" to 4297L)
+
+    /** [fine]'s tiles at z12 and [coarse]'s below it: a copy whose layer is thinned otherwise at each zoom. */
+    private fun thinned(fine: List<Triple<String, Double, Double>>, coarse: List<Triple<String, Double, Double>>, eles: Map<String, Long> = heights) =
+        tiles(fine, eles = eles).filterKeys { it.first == 12 } + tiles(coarse, eles = eles).filterKeys { it.first < 12 }
+
+    /** The names over a map with [fine] at z12 and [coarse] below it, z12 to z10 read: [HorizonData.readPeaks]' own place for the rule. */
+    private fun inBands(fine: List<Triple<String, Double, Double>>, coarse: List<Triple<String, Double, Double>>, eles: Map<String, Long> = heights): List<String> =
+        read(listOf(mapSource("map", 14, thinned(fine, coarse, eles))), 60_000.0, 10).found.map { it.name }.sorted()
+
+    /** The same with [coarse] in the map viewed earlier, at z10 and z9: [HorizonData.coarserFromCache]'s place. */
+    private fun inCache(fine: List<Triple<String, Double, Double>>, coarse: List<Triple<String, Double, Double>>, eles: Map<String, Long> = heights): List<String> {
+        val t = tiles(coarse, eles = eles)
+        val cache = { z: Int, x: Int, y: Int -> if (z <= 10) t[Triple(z, x, y)] else null }
+        val first = HorizonData.readPeaks(HorizonData.withCache(door(listOf(mapSource("map", 14, tiles(fine, eles = eles)))), cache), lat, lon, 10_000.0, 12)
+        return HorizonData.coarserFromCache(first, cache, lat, lon, 10_000.0, 12).found.map { it.name }.sorted()
+    }
+
+    /** The tile holding Point Success names Mount Rainier alone; Liberty Cap, 2 km from it and 5 m lower, is in the tile to the north. */
+    private val fine = listOf(withPeaks[1], cap)
+
+    @Test
+    fun aSummitTheFinerTileLeavesOutComesFromTheCoarserZoom() {
+        assertEquals(tileOf(success.second, success.third, 12), tileOf(fine[0].second, fine[0].third, 12))
+        assertEquals(listOf("Liberty Cap", "Mount Rainier", "Point Success"), inBands(fine, fine + success))
+        assertEquals(listOf("Liberty Cap", "Mount Rainier", "Point Success"), inBands(fine, listOf(fine[0].copy(first = "Mt. Rainier"), cap.copy(first = "Libertycap"), success)), "the other spelling once")
+    }
+
+    @Test
+    fun aSummitTheFinerTileLeavesOutComesFromTheMapViewedEarlier() {
+        assertEquals(listOf("Liberty Cap", "Mount Rainier", "Point Success"), inCache(fine, fine + success))
+        assertEquals(listOf("Liberty Cap", "Mount Rainier", "Point Success"), inCache(fine, listOf(fine[0].copy(first = "Mt. Rainier"), cap.copy(first = "Libertycap"), success)), "the other spelling once")
+    }
+
+    @Test
+    fun aFinerViewedTileHidesOnlyWhereItNamesNone() {
+        // Nothing but viewed tiles: z10 names the one and z9 both; then a z10 with no peak over them, which says there is none.
+        fun names(z10: List<Triple<String, Double, Double>>): List<String> {
+            val t = tiles(z10, eles = heights).filterKeys { it.first == 10 } + tiles(listOf(cap, success), eles = heights).filterKeys { it.first == 9 }
+            val cache = { z: Int, x: Int, y: Int -> t[Triple(z, x, y)] }
+            return HorizonData.coarserFromCache(HorizonData.readPeaks({ _, _, _ -> emptyList() }, lat, lon, 10_000.0, 12), cache, lat, lon, 10_000.0, 12).found.map { it.name }.sorted()
+        }
+        assertEquals(listOf("Liberty Cap", "Point Success"), names(listOf(cap)))
+        assertEquals(emptyList(), names(emptyList()))
+    }
+
+    @Test
+    fun aFinerViewedTileWhoseOnlyPeakLiesPastTheRangeHidesNothing() {
+        // The z10 tile of the summit names one peak, 1 km past the range: it does name peaks, so z9's summit still shows.
+        val rangeM = 7_000.0
+        val past = Triple("Past", 46.8720, -121.7400)
+        assertEquals(tileOf(success.second, success.third, 10), tileOf(past.second, past.third, 10))
+        assertTrue(io.github.jasondorjeshort.dystopo.gpx.TrackStats.distanceM(lat, lon, past.second, past.third) > rangeM)
+        val t = tiles(listOf(past)).filterKeys { it.first == 10 } + tiles(listOf(success)).filterKeys { it.first == 9 }
+        val cache = { z: Int, x: Int, y: Int -> t[Triple(z, x, y)] }
+        assertEquals(listOf("Point Success"), HorizonData.coarserFromCache(HorizonData.readPeaks({ _, _, _ -> emptyList() }, lat, lon, rangeM, 12), cache, lat, lon, rangeM, 12).found.map { it.name })
+    }
+
+    @Test
+    fun twoNamesOfOneHeightAreOneSummitALittleFartherApart() {
+        // Columbia Crest and Mount Rainier are one top, 232 m apart in the tiles and both 4392 m: a copy with the one name and a
+        // copy with the other give it once. A neighbour there of another height is its own.
+        val rainier = Triple("Mount Rainier", 46.8529, -121.7603)
+        val crest = Triple("Columbia Crest", 46.8529, -121.75725)
+        for (names in listOf(::inBands, ::inCache)) {
+            assertEquals(listOf("Mount Rainier"), names(listOf(rainier), listOf(crest), mapOf("Mount Rainier" to 4392, "Columbia Crest" to 4392)))
+            assertEquals(listOf("Columbia Crest", "Mount Rainier"), names(listOf(rainier), listOf(crest), mapOf("Mount Rainier" to 4392, "Columbia Crest" to 4300)))
+        }
+    }
+
+    @Test
+    fun aSummitBesideAnotherStaysWhereTheCoarserTileNamesBoth() {
+        // 190 m apart and of one height; z12 leaves the western one out. Another spelling of the eastern one alone is no second summit.
+        val east = Triple("East Top", 46.8100, -121.7400)
+        val west = Triple("West Top", 46.8100, -121.7425)
+        for (names in listOf(::inBands, ::inCache)) {
+            assertEquals(listOf("East Top", "West Top"), names(listOf(east), listOf(east, west), emptyMap()))
+            assertEquals(listOf("East Top"), names(listOf(east), listOf(east.copy(first = "E. Top")), emptyMap()))
+        }
     }
 }
