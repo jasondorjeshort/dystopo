@@ -114,9 +114,10 @@ D is refused for what it does to other people's phones; A and B are both parts o
 
 **What a reader takes.** Stricter than `AreaOfInterest.parse`, which is lenient for our own writers (it guesses a missing kind and defaults missing zooms):
 - Text that starts with `{` is parsed, and `format` decides, wherever the key stands. `format`, `version` and `kind` are required and exact; numbers are numbers.
-- Shapes: `box` and `polygon`, `bufferM` absent or 0. **Any line or circle is refused**, a one-point line too; the app's writer never makes one (below).
-- At most 96 KiB, 2,000 points and 200 rings. Box sides are rounded to 7 decimals; rings are checked as the editor checks a drawn one (closed, three points, none
-  over the 180th meridian), and a ring that crosses itself or another is refused. A writer with more points simplifies, then drops its smallest rings.
+- Shapes: `box`, and `polygon` with `bufferM` absent or 0 to 20,000 (seven of the bundled countries carry one). **Any line or circle is refused**, a one-point line too; the app's writer never makes one (below).
+- At most 96 KiB, 2,500 points and 200 rings. Box sides are rounded to 7 decimals; each ring is closed, has three points and does not cross the 180th meridian. Rings that cross
+  are taken, inside by even-odd: the editor lets a user draw one, and Canada, Russia and the United States have them. **The writer keeps the same limits** (it simplifies, then drops its
+  smallest rings) and reads its own bytes back before it offers the file. Every bundled country fits unchanged: at most 2,003 points (Antarctica), 141 rings, 46 kB.
 - Zooms that are not one of the four details become the deepest detail that is no deeper in either layer, and "Main roads only" where none is; never a refusal, never deeper.
 - An unknown key at the top is ignored. **An unknown key inside `area` is refused as newer** ("This phone runs an older Dystopo; update it to use this area."): the
   next `demMaxZoom` must not be read past. `version` rises when an older reader would misread the record.
@@ -131,18 +132,23 @@ the route, which has a link of its own), the app's own rows, an area of an impor
 
 ### 2. Areas placed from a position
 
-The app made the middle of a circle and of the first start's box, often from where the phone was. So:
+The first start's map has the phone's position as its middle. So, but for the height of the controls, has the outline that "Download this area" and "Draw an area" open
+with, when the map follows the position (`AreaDraw.fromView`; the judge of ADR 0090 found this one). "Download around here" has the long-pressed point, and a
+search result's circle has the result's. So:
 
-- **The mark.** An area the app places (the first start's, "Download around here", a circle around a search result) is stored with `"placed": [lon, lat]`, its
-  original middle. **An edit of the shape, the size or the name keeps it**: after one corner is moved the other three still give the middle. Only an outline drawn from
-  nothing is stored as not placed. A record that came from a file, a list or a link is not placed either: it was rounded before it left. The mark is never sent and
-  stays out of the diagnostics.
+- **The mark.** An area the app places is stored with `"placed": {"at": [lon, lat], "by": "position" | "point" | "unknown"}`, the point it was made around; any other with `"placed": false`. **Which ways of making an area are placed is one table, in ADR 0090
+  item 5.** An outline made from the view is placed when the map follows the position or the last known position lies within 500 m of the view's middle; the mark
+  is then the position, not the view's middle. Every other view goes as drawn. Every drawing starts from the view, so this is decided when the editor opens.
+- **An edit of the shape, the size or the name keeps the mark**, also when every corner was moved by hand: after one corner is moved the others still tell the middle, and the
+  app cannot tell a nudged corner from a chosen one. A record that came from a file, a list or a link is not placed: it was rounded before it left, or drawn. The mark is
+  never sent and stays out of the diagnostics.
 - **Areas without either mark** (made by an older app, or sent by a nearby phone). A country or a state is recognised by its outline (`EditRules.namedOf`), is public, and goes
-  as it is. Any other counts as placed, with the middle of its box, written down once: the app cannot know whether an old polygon was drawn by hand or is an
-  edited first map. The sheet says that in its own sentence (section 7) and offers "Draw it again".
+  as it is. Any other counts as placed, with the middle of its box, written down once. The sheet says that in its own sentence (section 7).
+- **What is not caught:** no position known (no permission, no fix yet), a known one that is out of date or more than 500 m off, a view of a home looked at from elsewhere.
 - **The share of a placed area is a box of whole steps of one fixed ladder**, whatever its shape, around a square of the ladder. **Every circle therefore arrives as a box.**
   - The ladder is the map's own squares in Web Mercator, each zoom's square cut in four by the next, so the grids are nested exactly.
-  - Each side of the area counts by its **distance from the original middle**, in metres on the ground, rounded up by up to 10 m; **never by its place on the map**, moved by hand or not.
+  - Each side of the area counts by its **distance from the original middle**, in metres on the ground (a polygon's `bufferM` added), made
+    floor((d + 6.3) / 10) × 10 + 10, so 6.3 to 16.3 m more; **never by its place on the map**, moved by hand or not. "Middle" here and below is the mark, which need not be the outline's own.
   - The square is the one that holds the original middle, at the deepest zoom where its side is at least 1 km on the ground and at least a sixteenth of the largest distance.
   - The box has that square's middle as its own. Its half width is the larger of the west and east distances, taken from **any** place in the square (half a square more),
     rounded up to a quarter of the square; its half height likewise.
@@ -154,14 +160,18 @@ The app made the middle of a circle and of the first start's box, often from whe
   - **101 of 11.16 million comparisons differed (1 in 110,000)**, each where the 7 decimals in which a shape is stored (1.4 cm at most here) tipped a distance over a rounding step.
   - The critic's cases, 64 middles over one square, one to four sides out by 5, 100, 400 and 1,500 m at four sizes: one box in each of 96,000 squares, whether the sides were
     pulled by the same metres or by the same stretch of the map.
-  - So the shares of one middle, at all sizes and after any such edits, say which smallest square it is in: **a square with sides of 1.0 to 2.0 km**. Sharing a share on, twice: no
+  - So the shares of one middle, at all sizes and after any such pulls, say which smallest square it is in: **a square with sides of 1.0 to 2.0 km**. Sharing a share on, twice: no
     change. Every box held its whole area.
+  - **With a mark that is not the outline's middle** (a second script; 4,000 squares a run, 64 marks over each, outlines of 1 to 80 km half height, turned or not): set off by the layout by up to 15% of the
+    outline's height, or by up to 500 m, or by the layout with one to four corners then pulled 5 m to 1.5 km. No second box in 252,000 comparisons a run, and every box held its whole outline.
+  - **Where it does tell more:** a reader who knows to the metre where the sides lie on the map. The same outline around every mark of a square gave up to 28 boxes. One such share leaves ground
+    of about 450 m a side in the median, five different ones 130 m, twenty 50 m. The rule cannot be closed for a guessed pull and a guessed place at once; the pull is the likelier guess.
   - Two earlier rules failed. The first draft's left 125 m in the median on one axis after 21 sizes, 31 m at worst. The second measured moved sides from the square, and a
     guessed pull then told the middle to 250 to 500 m; its script had not tried that (the critic's R1).
 - **The cost**, ground of the box sent against the area's own: a 5 km circle 1.7 times in the median, 2.2 at most; the first start's box (16 km a side) 1.2 and 1.5; a 20 km
   circle 1.5 and 1.6. A 400 m circle becomes a box of some 2 to 3.5 km a side. The download grows less, since it takes whole squares: for the first start's box
   the elevation squares are 1.2 times as many in the median, 2.3 at most; the map squares are the same in the median, 4 times at most. An area moved far from where it was
-  placed goes as a box that still reaches around the old middle; the sheet shows it, and drawing it again avoids it.
+  placed goes as a box that still reaches around the mark; the sheet shows it. A view's outline grows to 1.3 to 1.5 times its own box in the median, 4.3 at the 99th percentile.
 - **Several areas placed at one spot**, each from its own position fix, can fall on two sides of a square's edge, which tells that the spot is near that edge. With five areas that
   is so at 2% of spots for fixes within 10 m, 17% within 100 m and 46% within 300 m. So an area placed within 500 m of an earlier placed middle takes that middle: 0%, 0% and 6%.
   - **The rule outlives a removal**: the middles are kept in a file of their own, `no_backup/placed-middles.json`, coordinates only, no name and no date. It is never sent, synced,
@@ -225,8 +235,8 @@ Opening one goes to the area editor with its live size line and Download. Nothin
 The phone has one source (ADR 0089 item 2), and this does not add a second.
 - **From the list:** the list is the source's own, so the tiles come from that server and its better data arrives by itself. `own` names the layers (`elevation`, `map`) for which the server
   holds an offline map of its own that touches the area, or renders its own elevation; never what is cached.
-- **From a file or a link:** the receiver's own source is used, and the editor names it as now. Where `own` is not empty the sheet tells the sender that the receiver will not get this
-  server's data. The file says nothing: the address of a home server is private (`PeerBlocks.sourceHash` hides it for the same reason).
+- **From a file or a link:** the receiver's own source is used, and the editor names it as now. Once the list exists (part 2), the sheet can tell the sender from `own` that the receiver will not get this
+  server's data; nothing on `main` tells the phone that, so part 1 does not say it. The file says nothing: the address of a home server is private (`PeerBlocks.sourceHash` hides it for the same reason).
 - After a change of source ADR 0089 holds as for any area: ground that would get worse keeps its age, and "Update from ..." is the user's.
 
 Rejected: a source per area (every reader, budget and refresh rule would need it), and a link that switches the source (a stranger could
@@ -237,12 +247,14 @@ point a phone at their server and see every tile it asks for).
 | Part | Where | Text |
 |---|---|---|
 | 1 | Row action, sheet title | Share · Share this area |
-| 1 | Sheet | Sends the name, the outline and the detail. No maps, tracks or location are sent. Whoever opens it downloads the map from their own source. |
+| 1 | Sheet | Sends the name, the outline and the detail. No maps or tracks are sent. Whoever opens it downloads the map from their own source. |
 | 1 | Sheet | An outline can show where you live, or the way you are going. |
 | 1 | Placed area | This area was placed around a point. A larger box is sent, so it does not show the exact point. The neighborhood still shows. |
-| 1 | Older area | This area was made by an earlier version, which did not note how it was placed. A larger box is sent. To send the outline itself, draw it again. · Draw it again |
+| 1 | First map, view around the phone | This area was made around your location. A larger box is sent, so it does not show the exact spot. The neighborhood still shows. |
+| 1 | Older area | The app did not note how this area was made. A larger box is sent. |
+| 1 | Under each of the three | To send an outline as you draw it, first move the map so that you are not in its middle, then draw a new area. |
 | 1 | Button, under it | Send as a file · A file cannot be taken back. |
-| 1 | Own data | maps.example.org has its own elevation here. Others get what their own source has. |
+| 2 | Own data | maps.example.org has its own elevation here. Others get what their own source has. |
 | 1 | Editor, opened from a share | Shared area |
 | 1 | Unreadable | This is not a map area this app can read. |
 | nearby | Share screen, by question 2 | Areas are sent exactly as they are, with their names. |
@@ -262,7 +274,7 @@ point a phone at their server and see every tile it asks for).
 
 | Who | What happens |
 |---|---|
-| Areas already on the phone | Countries and states go as they are. The rest count as placed until drawn again, and the sheet says why (section 2). Nothing else changes. |
+| Areas already on the phone | Countries and states go as they are. The rest count as placed, and the sheet says why (section 2). Nothing else changes. |
 | A phone with maps from the catalogue | Nothing: they are areas already (T585, T589). No tie is made. |
 | A catalogue download under way when its downloader goes | Becomes an area of that map's box; its half file is deleted only after the area is on the list. |
 | A new app, an older server (404), or a new one whose list was never written (`kept` false) | The app shows the `/catalog` entries as areas (name, box, full detail), so an upgrade takes nothing away. One small reader stays, no downloader. |
@@ -280,9 +292,9 @@ Everything but S0 and S1 waits for wave 63 to close (`AreaPicker.kt`, `AreaEdit.
 | Part | Task | Size |
 |---|---|---|
 | 1, the file | **S0, the spike**: a file through two or three messengers, a mail and a file manager, two endings and types; a 3 kB and a 69 kB `dystopo:` link from a browser and from a messenger's own browser. A phone with those apps is needed (the owner's). Settles the ending and the type | 0.5 |
-| | **S1, the record** in `shared/.../areas/`: write, the strict read, the ladder; `devtool area-share`. Tests: the exact keys; each reader rule; the script's checks as tests (every middle in a square, with one to four sides pulled 5 m to 1.5 km **from that middle's own placed sides**, gives one box, over all sizes; the only differences allowed are distances within 2 cm of a rounding step; a second rounding changes nothing; the first start's box) | 1.0 |
+| | **S1, the record** in `shared/.../areas/`: write, the strict read, the ladder; `devtool area-share`. Tests: the exact keys; each reader rule; the script's checks as tests (every middle in a square, with one to four sides pulled 5 m to 1.5 km **from that middle's own placed sides**, gives one box, over all sizes, also with the mark off the outline's middle; every box covers its outline; the writer's file is always read by the reader, every bundled country included; the only differences allowed are distances within 2 cm of a rounding step; a second rounding changes nothing; the first start's box) | 1.0 |
 | | **S2, opening**: `OpenWith`, one entry into the editor, several rings without handles, the twins. Debug: `POST /areas/shared` | 0.8 |
-| | **S3, sharing as a file**: the mark through every way an area is made and edited, the kept middles, the sheet. Device: two emulators, the same name and detail and the previewed outline on the second; no request before Download | 0.9 |
+| | **S3, sharing as a file**: the mark through every row of ADR 0090's table, the kept middles, the sheet. Device: two emulators, the same name and detail and the previewed outline on the second; no request before Download | 0.9 |
 | 2, the list | **S4, the server's list**: routes, store, gate by method, keepers, `own`, the two commands, `docs/SERVER.md`. Tests as stranger, user, keeper, and on a server with no token | 1.1 |
 | | **S5, the list on the phone**: "From server" and "Choose from server" over it, "Add to the list" (only where source and sync server are one), the tie, changed, withdrawn, the catalogue fallback | 1.3 |
 | | **S6, the old flow goes**, a release after S5: `PackCatalogClient`'s downloads, `PackDownloader`, `CatalogOverlay`; the download under way moved | 0.7 |
@@ -376,7 +388,17 @@ Round 2: accept after one more edit; 1 serious, 4 minor. All accepted.
 - R1. *A side moved by hand tells where the middle lies in its square* (serious). Accepted: every side counts by its distance from the original middle. The script pulls
   sides from each middle's own, and S1's test does the same (sections 2 and 9).
 - R2. *Several fixes near one spot.* Accepted: the 500 m rule outlives a removal, two phones are named, and the script compares squares at 10, 100 and 300 m.
-- R3. *Older drawn areas and countries.* Accepted: countries go as they are; the rest get a true sentence and "Draw it again". Not "the editor", since an edit keeps the mark.
+- R3. *Older drawn areas and countries.* Accepted: countries go as they are; the rest get a true sentence and how to send a new outline as drawn. Not "the editor", since an edit keeps the mark.
 - R4. *Question 1 lacks its dearest case.* Accepted: the 400 m circle, and every circle arriving as a box.
 - R5. *"The exact point is not in it".* Accepted: "it does not show the exact point".
 - The recommendation commits to part 1 alone; the list and the links are decided later.
+
+After ADR 0090 was written (the judge's FIX on 91d5df51d, 2027-01-01). All taken, in the ADR and here:
+
+- *An outline made from the view has the position in its middle and went as drawn.* It is placed when the map follows the position or the known one lies within 500 m of the view's middle
+  (the coordinator, under the owner's "1a"). Tried by script with a mark off the middle; that also showed what a reader who knows where the sides lie can learn (section 2).
+- *"Download around here" centres on the pressed point.* Corrected; still placed.
+- *"Others will not get it" had no source.* Moved to part 2.
+- *The rounding had no formula.* Given.
+- *The writer could write what its reader refuses.* The writer keeps the limits and reads its file back. Checking the bundled countries against the limits showed three more refusals, now lifted:
+  a `bufferM` (seven countries), rings that cross (three), 2,003 points (Antarctica).
