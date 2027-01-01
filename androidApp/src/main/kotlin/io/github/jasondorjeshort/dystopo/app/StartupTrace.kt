@@ -442,9 +442,7 @@ object StartupTrace {
         val type = StartupText.startTypeKind(r.startType)
         a.head["startInfoType"] = type ?: "unset"
         type?.let(w::startInfoKind)
-        a.head["startInfoTimes"] = r.startupTimestamps.entries.sortedBy { it.value }.joinToString(", ") { (k, v) ->
-            "${StartupText.startStampName(k)} ${StartupText.seconds(v / 1_000_000 - w.openAt)}"
-        }
+        a.head["startInfoTimes"] = StartupText.startTimes(r.startupTimestamps, w.openAt)
     }
 
     private fun progressFile(dir: File, id: String) = File(dir, PROGRESS_PREFIX + id)
@@ -1256,6 +1254,10 @@ object StartupText {
         7 -> "first composition"
         else -> "stamp $stamp"
     }
+
+    /** The system's own times of a start ([stamps]: `START_TIMESTAMP_*` to ns) from [openAt] (ms), earliest first. T639: copied pair by pair, as the platform's map refuses `toArray` and may reuse its entry. Pure, tested. */
+    fun startTimes(stamps: Map<Int, Long>, openAt: Long): String =
+        stamps.map { it.key to it.value }.sortedBy { it.second }.joinToString(", ") { (k, v) -> "${startStampName(k)} ${seconds(v / 1_000_000 - openAt)}" }
 
     /** `ApplicationStartInfo`'s `START_REASON_*`. */
     fun startReasonName(reason: Int): String = when (reason) {
