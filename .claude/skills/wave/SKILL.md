@@ -120,8 +120,10 @@ and settings added or missing against ADR 0044. Answer every objection by editin
    implementer, a verification (a runner and a judge since ADR 0084, whose target is under 0.5M fresh tokens
    a task; measured with `tools/agent-cost.py`: T475 0.10M, T476 0.23M with two reruns, against T472's 2.1M and
    T443d's 2.5M), one fix round with its re-verify and the merge, plus the wave's fixed cost
-   of research agents, the critic, the post-wave sweep and the release. Figures: 1.0 point of the
-   7-day meter per task, 2 per wave and 0.5 per release (kept 2026-12-19 at wave 58's close: 33 tasks' agents took 34.0M
+   of research agents, the critic, the post-wave sweep and the release. Figures: 2.0 points of the
+   7-day meter per task, 2 per wave and 0.5 per release (revised 2027-01-01 from wave 62's close: 17 tasks with device
+   work took 50.8M fresh tokens, 3.0M a task, and the shared meter went from 55 to 90 against about 20 figured; before
+   that 1.0, kept 2026-12-19 at wave 58's close: 33 tasks' agents took 34.0M
    fresh tokens, 1.03M a task, and the meter read about 44 (65 to 98 before the reset of 2026-12-17, then 0 to 11)
    against about 39 figured with a second whole closing sweep, inside five points; the first close where this project
    was the meter's main consumer, the base's sessions nearly all the rest (the owner, 2026-12-19), so the best-grounded
