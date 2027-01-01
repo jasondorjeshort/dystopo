@@ -1,13 +1,13 @@
 # Wave 63
 
-Updated: 2027-01-01, at commit 71897d92b, by the wave 63 session (main session, second clone)
-Summary: active; fixes seen on the phone, elevation call-outs, volume keys, the map data's age; eight branches built, none merged
-Resume: the wave 63 section of `docs/TASKS.md`, `docs/reference/machines.md` (the second PC), the `wave` and `brief` skills; on this PC `out/w63/` of the second clone (gitignored: `brief-common.md`, premise checks, surveys, both critics, `t634-build-task.md`)
+Updated: 2027-01-01, at commit c32defeea, by the wave 63 session (main session, second clone)
+Summary: active; fixes seen on the phone, elevation call-outs, volume keys, the map data's age; T634 merged, eight branches built
+Resume: the wave 63 section of `docs/TASKS.md`, `docs/reference/machines.md` (the second PC), the `wave` and `brief` skills; on this PC `out/w63/` of the second clone (gitignored: `brief-common.md`, premise checks, surveys, both critics)
 
 ## Now
 
-- `main` is this wave's (no hold); nothing of it is merged. The weekly meter read 14 at 11:50. The PC's memory is the limit: two heavy lanes at most, and the gate read "hold" most of the morning.
-- **Agents at work when this was written:** T625 (device steps on its emulator; its worktree holds a merge of `main` not yet pushed), T632a (4cd6e01da, only in its worktree, not pushed), T624 (374ccc78a pushed, no report yet), T634 (six corrections to ADR 0090 after its judge's FIX; docs only; no Gradle).
+- `main` is this wave's (no hold); T634 (ADR 0090, design only) is merged. The weekly meter read 14 at 11:50. The PC's memory is the limit: two heavy lanes at most, and the gate read "hold" most of the morning.
+- **Agents at work when this was written:** T625 (8b6ace2f1, device steps on its emulator), T632a (4cd6e01da, no report yet), T624 (374ccc78a, no report yet).
 - **Coded and pushed, `check` green, device steps left** (none verified; each needs a rebase as the others merge, since most touch `tools/areas-part.py` or `tools/sweep.ps1`):
   - T638 (ce2d7e4a1): `area-readers` and its neighbour, `picks.looks`, its finding set to resolved, the measured seconds in `tools/sweep.ps1`.
   - T637 (9d259d6df): `areas-part.py --steps area-readers,route-pieces`, the frame `credit-part-download`.
@@ -19,10 +19,9 @@ Resume: the wave 63 section of `docs/TASKS.md`, `docs/reference/machines.md` (th
 
 1. T625 first: verify (runner, judge), merge, log, clean up. Then launch T628, after it T626a and T629.
 2. Resume or relaunch the device steps in the order above as the gate allows (`-CostGB 9` for an emulator, 11 for a `check`); verify and merge each.
-3. T634: judge the corrections, merge, and put its building task (`t634-build-task.md`, or the agent's last report) in the board's queue for a later wave.
-4. The rest in the board's launch order. T644 finds its cause before it mends anything; T643 is dropped second if the wave runs long; T630b only when every core task is merged or in verification.
-5. At each merge cut what the task covers from its Later line (T637: T583a's second line; T639: the `UnsupportedOperationException` lines of T573c and T571; T631: the route steps; T627: T574).
-6. The closing sweep, v0.1.63-alpha, the close; then a triage with the scan (predictions are due since 2026-12-01).
+3. The rest in the board's launch order. T644 finds its cause before it mends anything; T643 is dropped second if the wave runs long; T630b only when every core task is merged or in verification.
+4. At each merge cut what the task covers from its Later line (T637: T583a's second line; T639: the `UnsupportedOperationException` lines of T573c and T571; T631: the route steps; T627: T574).
+5. The closing sweep, v0.1.63-alpha, the close; then a triage with the scan (predictions are due since 2026-12-01).
 
 ## For the owner
 
