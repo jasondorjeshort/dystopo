@@ -132,6 +132,25 @@ class PanoramaCommandTest {
         assertEquals(null, without.scene.ground)
     }
 
+    /** T604: an observer standing in a lake 400 m round: the water runs to the picture's bottom edge, at the level and tilted down. */
+    @Test
+    fun t604WaterUnderTheViewerIsDrawnToTheBottomEdge() {
+        val terrain = PanoramaGolden.terrain()
+        val kept = LayeredSkyline.sweep(terrain, PanoramaGolden.LAT, PanoramaGolden.LON, LayeredSkyline.ranges(PanoramaGolden.RANGE_M), 0.5, 1.7, record = true)
+        val m = WebMercator.metersPerPixel(PanoramaGolden.LAT, 0, 1)
+        val x0 = WebMercator.lonToX(PanoramaGolden.LON, 0)
+        val y0 = WebMercator.latToY(PanoramaGolden.LAT, 0)
+        val spans = SkyGround.spans(kept.ground!!, { x, y, _ -> if (kotlin.math.hypot((x - x0) * m, (y - y0) * m) <= 400) GroundClass.LAKE else null })
+        assertEquals(720, spans.spans.count { it.lowDeg == -90.0 })
+        for (aim in listOf(PanoramaAim(0.0, 0.0, 60.0), PanoramaAim(0.0, -40.0, 60.0), PanoramaAim.follow(0.0, -20.0, 30.0, 60.0))) {
+            val img = PanoramaRender.draw(aim, 540.0, 540.0, 1.5, kept, emptyList(), ground = spans).image
+            for (x in listOf(5, 135, 270, 400)) {
+                val c = img.getRGB(x, 538)
+                assertTrue((c and 0xff) - ((c shr 16) and 0xff) > 25, "tilt ${aim.tiltDeg} roll ${aim.rollDeg}: blue at $x, got ${Integer.toHexString(c)}")
+            }
+        }
+    }
+
     private val strict = Tolerance(maxMeanAbs = 0.25, pixelThreshold = 12, maxDifferingFraction = 0.002)
     private val labels = Tolerance(maxMeanAbs = 12.0, pixelThreshold = 12, maxDifferingFraction = 0.30)
 

@@ -219,7 +219,10 @@ looks up the water between the sample before it and itself across the bin's widt
 ray saw it (the sample before the rise was the rise before, and water no higher than the land either side could clear the
 line of sight over it, `SkyGround.waterSeen`); `along.skippedHidden` counts the rises looked up at their point only. An
 ocean rise more than `sea.toleranceM` (2 m) from 0 m is land (`sea.aboveTolerance`; `sea.byHeightM` buckets the ocean
-rises by their distance from 0 m). The reference marches each bin's centre line
+rises by their distance from 0 m). T604: `straightDown` counts the bearings whose water runs from straight down (the
+observer in or over water). T623: `aboveEye` has the rises read as water more than `toleranceM` (2 m) above the eye and
+`dropped` as land, those `cut` (water found along the step, ended at its own height below the far bank), `byHeightM` (the
+water rises by their height above the eye, before the rule), `spansOverLevel` (0) and `highestDeg` (the highest water drawn). The reference marches each bin's centre line
 only, so its `share` falls where the lookup finds a lake beside the ray (Rainier's summit: 0.13).
 
 Measured (T545, the PC, Copernicus via `best`, 100 km, 0.5 degree): the record's write against the sweep's time (twenty

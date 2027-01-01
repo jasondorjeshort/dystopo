@@ -454,4 +454,147 @@ class SkyGroundTest {
         assertEquals(5000.0 / 1.02, SkyGround.sampleBeforeM(r, 5000.0), 1e-9)
         assertEquals(100.0 - r.minStepM, SkyGround.sampleBeforeM(r, 100.0), 1e-9)
     }
+
+    // ---- T604: the ground from the observer's feet to the first rise ----
+
+    private val allBins = IntArray(360) { it }
+
+    private fun flat(h: Double) = TerrainFixture(lat, lon) { _, _ -> h }
+
+    /** Spans and reference of [f] with [c], the reference checked to hold the same first span toward [bin]. */
+    private fun both(f: TerrainFixture, c: SkyGround.Classes, bin: Int, agrees: Boolean = true): SkyGround.Spans {
+        val r = assertNotNull(sweep(f, 6000.0).ground)
+        val s = SkyGround.spans(r, c)
+        val ref = SkyGround.reference(terrain(f, 6000.0), r, 6000.0, allBins, c)
+        val a = spansIn(s, bin).firstOrNull()
+        val b = spansIn(ref, bin).firstOrNull()
+        assertEquals(a?.cls, b?.cls, "the reference's class toward $bin")
+        if (a != null && b != null) assertEquals(a.lowDeg, b.lowDeg, 0.5, "the reference's low angle toward $bin")
+        if (agrees) assertEquals(0, SkyGround.agree(s, ref, allBins, r.minStepM).binsOff)
+        return s
+    }
+
+    @Test
+    fun t604AViewerOnTheSeaSeesWaterFromStraightDown() {
+        val s = both(flat(0.0), classes { _, _ -> GroundClass.OCEAN }, 90)
+        assertEquals(360, s.spans.size, "one span a bin")
+        for (sp in s.spans) {
+            assertEquals(GroundClass.OCEAN, sp.cls)
+            assertEquals(-90.0, sp.lowDeg, 1e-9)
+            assertTrue(sp.highDeg < 0 && sp.highDeg > -0.1, "to the sea's horizon: ${sp.highDeg}")
+        }
+    }
+
+    @Test
+    fun t604AViewerInALakeSeesItFromStraightDownToItsShore() {
+        val lake = disc(0.0, 0.0, 1000.0)
+        val s = both(flat(100.0), classes { e, n -> if (lake(e, n)) GroundClass.LAKE else null }, 90)
+        val east = spansIn(s, 90).single()
+        assertEquals(-90.0, east.lowDeg, 1e-9)
+        assertEquals(1000.0, east.farM, 30.0)
+        // A lake that ends within the first cell ends at its shore (8 m out).
+        val small = disc(0.0, 0.0, 8.0)
+        val pond = spansIn(both(flat(100.0), classes { e, n -> if (small(e, n)) GroundClass.POND else null }, 90), 90).single()
+        assertEquals(-90.0, pond.lowDeg, 1e-9)
+        assertEquals(atan(-1.7 / 8) / deg, pond.highDeg, 0.1)
+    }
+
+    @Test
+    fun t604OnABeachTheWaterBeginsAtItsShore() {
+        val s = both(flat(1.0), classes { e, _ -> if (e >= 5) GroundClass.OCEAN else null }, 90)
+        val east = spansIn(s, 90).single()
+        assertEquals(atan(-1.7 / 5) / deg, east.lowDeg, 0.1)
+        assertEquals(5.0, east.distanceM, 0.1)
+        assertTrue(spansIn(s, 270).isEmpty(), "land behind")
+    }
+
+    @Test
+    fun t604OnLandWithNoWaterNearNothingChanges() {
+        assertTrue(both(flat(100.0), classes { _, _ -> null }, 90).spans.isEmpty())
+        // A lake from 500 m on: its low angle the rise before it, as before.
+        val s = both(flat(100.0), classes { e, _ -> if (e >= 500) GroundClass.LAKE else null }, 90)
+        assertEquals(atan(-1.7 / 500) / deg, spansIn(s, 90).single().lowDeg, 0.02)
+        // Water only between two ends of land, inside the first cell: land.
+        assertTrue(spansIn(both(flat(100.0), classes { e, _ -> if (e in 8.0..14.0) GroundClass.POND else null }, 90), 90).isEmpty())
+    }
+
+    @Test
+    fun t604ASeaRockIsLandDownToTheSeasHeight() {
+        // A rock 10 m high whose east side falls 0.6 m a metre to the sea under the viewer, the ocean polygon over all of it.
+        val f = TerrainFixture(lat, lon) { e, _ -> if (e < 0) 10.0 else max(0.0, 10 - 0.6 * e) }
+        // The rock's edge lies inside the first cell, where the reference's finer steps see another slope: no count of bins.
+        val s = both(f, classes { _, _ -> GroundClass.OCEAN }, 90, agrees = false)
+        val sp = spansIn(s, 90).single()
+        assertTrue(sp.lowDeg > -60, "the rock under the viewer is land: ${sp.lowDeg}")
+        assertTrue(sp.distanceM in 5.0..24.0, "the sea begins at the rock's foot: ${sp.distanceM}")
+        assertTrue(spansIn(s, 270).isEmpty(), "the rock itself is land")
+    }
+
+    // ---- T623: no water above the eye's level ----
+
+    /** Flat ground at 100 m; a slope from 2,000 m to a bench at 300 m (2,400 to 2,900 m east), a wall behind it. */
+    private fun bench() = TerrainFixture(lat, lon) { e, _ ->
+        when {
+            e < 2000 -> 100.0
+            e < 2400 -> 100.0 + (e - 2000) / 2
+            e < 2900 -> 300.0
+            else -> 300.0 + (e - 2900)
+        }
+    }
+
+    private val benchLake = classes { e, n -> if (e in 2370.0..2900.0 && n in -400.0..400.0) GroundClass.LAKE else null }
+
+    @Test
+    fun t623ALakeOnABenchAboveTheViewerGivesNoSpan() {
+        val r = assertNotNull(sweep(bench(), 6000.0).ground)
+        assertTrue((0 until r.rises(90)).any { r.riseDistanceM(90, it) in 2370f..2900f }, "a rise stands in the lake")
+        val s = SkyGround.spans(r, benchLake)
+        assertTrue(s.spans.isEmpty(), "no water above the eye: ${s.spans.map { Triple(it.bin, it.lowDeg, it.highDeg) }}")
+        assertTrue(s.aboveEye > 0, "counted")
+        assertEquals(s.aboveEye, s.waterByHeightOverEye.last(), "all more than 50 m above the eye")
+        assertTrue(SkyGround.reference(terrain(bench(), 6000.0), r, 6000.0, allBins, benchLake).spans.isEmpty(), "nor in the reference")
+    }
+
+    @Test
+    fun t623TheSameLakeFromAboveItIsASpan() {
+        val r = assertNotNull(sweep(bench(), 6000.0, eye = 500.0).ground)
+        val sp = spansIn(SkyGround.spans(r, benchLake), 90, GroundClass.LAKE).single()
+        assertTrue(sp.highDeg < 0)
+        assertEquals(2370.0, sp.distanceM, 60.0)
+        assertEquals(2900.0, sp.farM, 60.0)
+    }
+
+    @Test
+    fun t623ANarrowLakeBelowTheEyeEndsAtTheWaterNotAtTheFarBank() {
+        // The eye 50 m above flat ground; a lake 30 m wide just before a bank that rises 1 in 1 past the eye's level.
+        val r0 = assertNotNull(sweep(flat(100.0), 6000.0, eye = 50.0).ground)
+        // It lies between two of the sweep's samples (60 m apart there), so no sample falls in it.
+        val k = (0 until r0.rises(90)).first { r0.riseDistanceM(90, it) > 3000 }
+        val before = r0.riseDistanceM(90, k).toDouble()
+        val f = TerrainFixture(lat, lon) { e, _ -> if (e < before + 30) 100.0 else 100.0 + 6 * (e - before - 30) }
+        val r = assertNotNull(sweep(f, 6000.0, eye = 50.0).ground)
+        val src = tiles(listOf(mapOf("class" to Value.StringValue("lake")) to listOf(before + 2 to -200.0, before + 28 to -200.0, before + 28 to 200.0, before + 2 to 200.0)))
+        val s = SkyGround.spans(r, TileClasses(src, lat, 6000.0))
+        val sp = spansIn(s, 90, GroundClass.LAKE).single()
+        assertTrue(sp.highDeg < 0, "below the eye's level: ${sp.highDeg}")
+        assertEquals(atan(-50.0 / before) / deg, sp.highDeg, 0.06)
+        assertTrue(sp.highDeg > sp.lowDeg)
+        assertTrue(s.alongCut > 0, "counted")
+        assertEquals(0, s.aboveEye)
+    }
+
+    @Test
+    fun t623AViewerOnALakesShoreKeepsTheLakeTheElevationReadsAboveTheEye() {
+        // The lake from 40 m out, its elevation read as rising: 100 m at the viewer's shore, 1.5 m above the eye at the far one.
+        val eye = 1.7
+        val f = TerrainFixture(lat, lon) { e, _ -> if (e < 40) 100.0 else 100.0 + minOf(1.0, (e - 40) / 1460) * (eye + 1.5) }
+        val r = assertNotNull(sweep(f, 6000.0, eye).ground)
+        val lake = classes { e, n -> if (e in 40.0..1500.0 && n in -700.0..700.0) GroundClass.LAKE else null }
+        val s = SkyGround.spans(r, lake)
+        val sp = spansIn(s, 90, GroundClass.LAKE).single()
+        assertEquals(0, s.aboveEye)
+        assertEquals(1500.0, sp.farM, 40.0)
+        // Kept, and drawn up to the eye's level at most.
+        assertTrue(sp.highDeg <= 0 && sp.highDeg > -0.05, "up to the level: ${sp.highDeg}")
+    }
 }

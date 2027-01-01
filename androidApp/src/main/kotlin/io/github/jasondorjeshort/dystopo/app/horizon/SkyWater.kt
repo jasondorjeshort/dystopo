@@ -206,6 +206,9 @@ object SkyWater {
             "nearestKmByClass" to s?.spans?.groupBy { it.cls.key }?.mapValues { (_, l) -> r1(l.minOf { it.distanceM } / 1000) },
             "farthestKmByClass" to s?.spans?.groupBy { it.cls.key }?.mapValues { (_, l) -> r1(l.maxOf { it.farM } / 1000) },
             "drawn" to drawn,
+            // T604: the bearings whose water runs from straight down (the place in or over water); T623: the rises above the eye read as land.
+            "straightDown" to s?.spans?.filter { it.cls.water && it.lowDeg <= -90.0 }?.distinctBy { it.bin }?.size,
+            "aboveEye" to s?.aboveEye,
             "rangeKm" to w?.rangeM?.let { r1(it / 1000) },
             "record" to w?.record?.let { r -> linkedMapOf("stepDeg" to r.stepDeg, "bins" to r.bins, "rises" to r.totalRises, "candidates" to r.totalCandidates, "bytes" to r.bytes) },
             "ms" to w?.let { linkedMapOf("total" to it.ms, "lookup" to r1(it.lookupMs), "read" to r1(it.readMs), "decode" to r1(it.decodeMs), "afterRead" to r1(it.afterReadMs), "lineMs" to FALLBACK_LINE_MS) },

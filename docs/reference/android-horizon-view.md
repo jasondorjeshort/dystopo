@@ -717,8 +717,14 @@ ADR 0087's shared half; the phone's half is T546's (next section), the setting T
   to the style by `SkyGroundTest`.
 - **Known limits.** Water narrower than a step (2 percent of the distance) is hit or missed bin by bin: of the water
   polygons in sight within 30 km, no span touched 61 to 86 percent at the public places measured (mostly under 600 m
-  wide): ADR 0087's trigger for "any water since the sample before" (a few percent) is passed. The ground nearer than the first sample (one
-  cell) is land.
+  wide): ADR 0087's trigger for "any water since the sample before" (a few percent) is passed.
+- **The ground at your feet** (T604). The ground nearer than a bin's first rise (one elevation cell, 5 to 30 m) is classed by
+  its two ends, the observer's own point and the first rise: water at both runs from straight down (-90 degrees); where
+  only one is water the shore is found by halving the stretch with the class lookup, its height taken as straight between
+  the ends; land at both stays land (a pond wholly inside the cell is not seen). The height rules (the ocean's 2 m, none
+  above the eye) hold there too, so a sea rock is land down to its foot; the record keeps the ground's height under the
+  observer for it (`GroundRecord.groundM`). `PanoramaScene.groundQuads` cuts a span at the lens, off the view, where it
+  runs behind it, instead of dropping it.
 
 ## Water on the phone (T546)
 
@@ -746,7 +752,11 @@ KDoc in `PanoramaRoutes.kt` and `HorizonRoutes.kt`; shared `horizon/SkyGround.kt
 - **Only where it is seen** (T551, ADR 0087 items 4 and 5). The step behind a rise is read only when the ray saw it: the
   sample before was the rise before, and of the step only where water no higher than the land at either end could clear
   the line of sight over the rise before (`SkyGround.waterSeen`: none above the eye's level; from just past the rise before
-  when looking down). A rise whose sample before lay hidden (behind a ridge) is looked up at its own point only: the record
+  when looking down). T623: no water stands above the eye's level. A rise whose own point is water more than 2 m above the
+  eye is land (`SkyGround.EYE_TOLERANCE_M`, for the elevation's error at a shore, measured at `lake-louise`: 33 of the
+  lake's rises above the eye read within 2 m of it, 7 from there to 10 m); what the 2 m keep is drawn up to the level only. Water
+  found along the step ends at the height it is seen at, not at the far bank. Rivers follow the rule too, so a steep river
+  seen from below is land. A rise whose sample before lay hidden (behind a ridge) is looked up at its own point only: the record
   keeps no hidden sample's height, so it cannot place where the line of sight meets the ground. An ocean rise more than 2 m
   from 0 m is land (rock under the ocean polygon; the DEM's sea reads within 2 m at 96.5 to 99.8 percent of the ocean rises
   at `cannon-beach`, `table-mountain` and `fiordland`, the next metre 0.06 to 0.16 percent). Measured (100 km, untouched to
@@ -796,7 +806,11 @@ sweep may reboot its emulator before it). On the debug build with the Rainier pa
 the Panorama aimed at the lakes 15 to 19 km out (bearing 72, tilt -6, 30 degrees across; frame
 `sky-water-panorama-summit`) and the Horizon view (`sky-water-horizon-summit`); above the pond on the park's north-west
 side, the Panorama aimed at it (298, -4, 40; `sky-water-panorama-pond`), then `water=0` there
-(`sky-water-panorama-off`). Each view's `water` must show spans and quads drawn (`off`: reason `off`, none drawn). Nothing
+(`sky-water-panorama-off`). T604: on the sea 1.3 km off the coast under Table Mountain (-33.95, 18.362; past the pack, so
+the direct sources read online, View range 30 km, the server put back after), the Panorama level toward the land (90, 0, 60;
+`sky-water-panorama-sea`) and the Horizon view looking down (`down=1`; `sky-water-horizon-sea-down`), each with water from
+straight down in every bearing (`water.straightDown`). Each view's `water` must show spans and quads drawn (`off`: reason
+`off`, none drawn). Nothing
 in it follows the clock or an earlier step: the Sun, Satellites, Towns and the camera off, Flights hidden while Flight
 tracking is on, the night style off, Drag, North up, the view range 100 km, `water=1&classes=water&tint=reset`, the places
 through `POST /horizon/ui` (no fix); all put back after.

@@ -40,7 +40,8 @@ enum class GroundClass(val key: String, val water: Boolean) {
  *   without data whose ground at 0 m would have been seen) under an ocean polygon are merged in as rises at 0 m, the later
  *   rises they cover dropped, the rest dropped (they stay no data).
  * - **Spans**: consecutive rises of one class merge into a [Span] (its bin, its angles from the rise before to its last
- *   rise, its class and first distance). The ground nearer than a bin's first rise is land.
+ *   rise, its class and first distance). T604: the ground nearer than a bin's first rise has its class too ([near]).
+ * - **Water only below the eye** (T623): water the eye looks up at is land ([EYE_TOLERANCE_M]).
  * - **The table** ([TABLE]): each class's colour and opacity, the map style's fills (`style/DefaultOsmStyle.kt`: `water`,
  *   `wood`, `wetland`, `rock`, `glacier`), guarded by `SkyGroundTest`'s parity check.
  */
@@ -129,6 +130,15 @@ object SkyGround {
          * water there could clear the line of sight: [waterSeen]), looked up at their point only.
          */
         val alongSkippedHidden: Int = 0,
+        /** T623: the rises read as water at their own point whose ground lies more than [EYE_TOLERANCE_M] above the eye: read as land. */
+        val aboveEye: Int = 0,
+        /** T623: the rises whose water, found since the sample before, was cut below the rise (its far bank stands above the water). */
+        val alongCut: Int = 0,
+        /**
+         * T623: the rises read as water at their own point, before the rule, by their ground's height above the eye: one count
+         * for each bucket of [EYE_HEIGHT_EDGES_M] (at or below the eye, between each two edges, above the last).
+         */
+        val waterByHeightOverEye: IntArray = IntArray(EYE_HEIGHT_EDGES_M.size + 1),
     ) {
         /** The share of the sea samples in sight that came as data, not NaN (ADR 0087's prediction: at least 0.9 by the sea). */
         val oceanDataShare: Double? get() = (oceanRises + oceanCandidates).takeIf { it > 0 }?.let { oceanRises.toDouble() / it }
@@ -177,6 +187,84 @@ object SkyGround {
         return k
     }
 
+    /**
+     * T623: a rise whose own point is water is land when its ground lies more than this above the eye: a level sheet of
+     * water is never seen from below it. The tolerance is for the elevation data's error at a lake's shore. Measured at `lake-louise` (`devtool panorama --water`,
+     * `aboveEye.byHeightM`; a viewer on the east shore, a few metres above the lake): of the lake's rises above the eye 33
+     * read up to 2 m above it, one the next metre and 6 from 3 to 10 m (the steep shore under the lake's polygon), so the
+     * lake's own reading ends at 2 m. What the tolerance keeps is drawn up to the eye's level only ([topOf]), so no water
+     * stands above the level whatever the error.
+     */
+    const val EYE_TOLERANCE_M = 2.0
+
+    /** T623: the edges (metres above the eye) of [Spans.waterByHeightOverEye]'s buckets. */
+    val EYE_HEIGHT_EDGES_M = doubleArrayOf(0.0, 0.5, 1.0, 2.0, 3.0, 5.0, 10.0, 50.0)
+
+    private fun eyeBucket(over: Double): Int {
+        var k = 0
+        while (k < EYE_HEIGHT_EDGES_M.size && over > EYE_HEIGHT_EDGES_M[k]) k++
+        return k
+    }
+
+    /** Whether ground [h] metres high holds no water for an eye at [eyeM]: more than [EYE_TOLERANCE_M] above it (T623). */
+    private fun overEye(h: Double, eyeM: Double): Boolean = h > eyeM + EYE_TOLERANCE_M
+
+    /** What [cls] at ground [h] metres high is under the height rules: T551's for the ocean, T623's for all water; null for land. */
+    private fun held(cls: GroundClass?, h: Double, eyeM: Double): GroundClass? = when {
+        cls == null || !cls.water -> cls
+        cls == GroundClass.OCEAN && abs(h) > SEA_LEVEL_TOLERANCE_M -> null
+        overEye(h, eyeM) -> null
+        else -> cls
+    }
+
+    /**
+     * T623: the tangent a class is seen up to at a rise ([s] m, tangent [t]): the rise's own, but water the elevation reads
+     * above the eye (within [EYE_TOLERANCE_M]) only up to the eye's level.
+     */
+    private fun topOf(record: GroundRecord, cls: GroundClass?, s: Double, t: Double): Double =
+        if (cls?.water != true || record.heightM(s, t) <= record.eyeM) t else min(t, -Horizon.dropM(s, record.k) / s)
+
+    /**
+     * T623: the tangent of the highest water that [waterSeen] admits between [a0] and [a1] metres: water at the lower of the
+     * two rises' heights [hmin], at its farthest there (or at its own horizon, where nearer).
+     */
+    private fun waterTop(record: GroundRecord, hmin: Double, a0: Double, a1: Double): Double {
+        val c = Horizon.dropM(1.0, record.k)
+        val x = (if (c > 0) kotlin.math.sqrt(max(0.0, record.eyeM - hmin) / c) else a1).coerceIn(a0, a1)
+        return (hmin - record.eyeM) / x - c * x
+    }
+
+    /**
+     * T604: the ground from the observer's feet to a bin's first rise. [feet] its class straight down (null: land); where the
+     * first rise's class is another, [shoreM] is where the one ends ([shoreT] its tangent); equal classes leave [shoreM] 0.
+     */
+    private class Near(val feet: GroundClass?, val shoreM: Double, val shoreT: Double)
+
+    /** The halvings of the stretch to the first rise that find its shore: a cell of 30 m to half a millimetre. */
+    private const val SHORE_HALVINGS = 16
+
+    /**
+     * T604: the stretch from the observer's feet to the first rise of [bin] ([s] m, tangent [t], class [cls] under the height
+     * rules). Its height is taken as straight between [GroundRecord.groundM] and the rise's (the sweep's own view of the
+     * ground between two samples), and a class along it is held to the same height rules ([held]). The same class at both
+     * ends runs through; land at both ends stays land; else the stretch is halved on the class at the feet to find where
+     * that one ends.
+     */
+    private fun near(record: GroundRecord, classes: Classes, bin: Int, s: Double, t: Double, cls: GroundClass?): Near {
+        val h1 = record.heightM(s, t)
+        fun h(x: Double) = record.groundM + (h1 - record.groundM) * x / s
+        fun at(x: Double) = held(classes.classAt(record.x(bin, x), record.y(bin, x), x), h(x), record.eyeM)
+        val feet = at(0.0)
+        if (feet == cls) return Near(feet, 0.0, Double.NEGATIVE_INFINITY)
+        var lo = 0.0
+        var hi = s
+        repeat(SHORE_HALVINGS) {
+            val mid = (lo + hi) / 2
+            if (at(mid) == feet) lo = mid else hi = mid
+        }
+        return Near(feet, hi, min(t, (h(hi) - Horizon.dropM(hi, record.k) - record.eyeM) / hi))
+    }
+
     private const val DEG = PI / 180
 
     /**
@@ -200,6 +288,8 @@ object SkyGround {
         val hmin = min(record.heightM(s0, t0), record.heightM(s, t))
         // g(x) = a - t0 x - c x^2 (concave): positive between its roots.
         val a = hmin - record.eyeM
+        // T623: never from below, however thin the sliver a float's rounding would leave.
+        if (a > 0) return false
         val c = Horizon.dropM(1.0, record.k)
         var lo: Double
         var hi: Double
@@ -207,7 +297,7 @@ object SkyGround {
             when {
                 t0 > 0 -> { lo = Double.NEGATIVE_INFINITY; hi = a / t0 }
                 t0 < 0 -> { lo = a / t0; hi = Double.POSITIVE_INFINITY }
-                else -> if (a > 0) { lo = Double.NEGATIVE_INFINITY; hi = Double.POSITIVE_INFINITY } else return false
+                else -> return false
             }
         } else {
             // The roots of c x^2 + t0 x - a = 0, in the form that keeps its precision when c is tiny.
@@ -242,6 +332,16 @@ object SkyGround {
      * record cannot place (it keeps no hidden sample's height), so the rise is looked up at its own point only: the stretch
      * may be all hidden ground (a lake at the foot of the slope that rises into view). And a rise read as ocean is ocean only
      * within [SEA_LEVEL_TOLERANCE_M] of 0 m; rock the ocean polygon covers (a sea stack) is land.
+     *
+     * T604: the ground from the observer's feet to the first rise (one elevation cell out) is classed by its two ends
+     * ([near]): water from straight down (-90 degrees) where the observer stands in or over water, its shore found between
+     * the ends where only one is water. A bin whose first samples have no data keeps its first rise's own angle.
+     *
+     * T623: a rise whose own point is water more than [EYE_TOLERANCE_M] above the eye is land ([Spans.aboveEye]), the first
+     * one too, and its step is not looked up: looking up at a lake on a bench shows its lip, not its surface. Water found
+     * along the step is below the eye by [waterSeen]; its span ends at the height where that water is seen ([waterTop]), not
+     * at the rise, which may be a far bank above the eye ([Spans.alongCut]). Every water class follows the rule, rivers too:
+     * a river falling steeply toward the viewer could be seen from below, and is left out with the rest.
      */
     fun spans(record: GroundRecord, classes: Classes, along: Boolean = true): Spans {
         val started = TimeSource.Monotonic.markNow()
@@ -257,6 +357,9 @@ object SkyGround {
         var alongLookups = 0
         var alongSkipped = 0
         var oceanAbove = 0
+        var aboveEye = 0
+        var alongCut = 0
+        val overEyeBy = IntArray(EYE_HEIGHT_EDGES_M.size + 1)
         val oceanByHeight = IntArray(OCEAN_HEIGHT_EDGES_M.size + 1)
         val quad = DoubleArray(8)
         val seen = DoubleArray(2)
@@ -277,7 +380,6 @@ object SkyGround {
             var j = 0
             var best = Double.NEGATIVE_INFINITY
             var prevT = Double.NaN
-            // T551: the observer, so the first sample's stretch (from the observer's feet) counts as seen.
             var prevS = 0.0
             var prevWater = false
             var cur: GroundClass? = null
@@ -287,7 +389,8 @@ object SkyGround {
             var lastD = 0.0
             fun close() {
                 val c = cur ?: return
-                out += Span(bin, atan(lowT) / DEG, atan(highT) / DEG, c, firstD, lastD)
+                // T623: water wholly above the eye's level (inside the tolerance) holds no angle.
+                if (highT >= lowT) out += Span(bin, atan(lowT) / DEG, atan(highT) / DEG, c, firstD, lastD)
                 cur = null
             }
             while (i < n || j < m) {
@@ -295,6 +398,9 @@ object SkyGround {
                 val s: Double
                 val t: Double
                 val cls: GroundClass?
+                // The tangent the class is seen up to: the rise's, or less (T623).
+                var top: Double
+                var fromStep = false
                 if (takeRise) {
                     s = record.riseDistanceM(bin, i).toDouble()
                     t = record.riseTangent(bin, i).toDouble()
@@ -303,16 +409,19 @@ object SkyGround {
                     if (t < best) { hidden++; continue }
                     var c = classes.classAt(record.x0 + ux * s, record.y0 + uy * s, s)
                     var fromAlong = false
-                    if (along && (c == null || !c.water)) {
+                    top = t
+                    val h = record.heightM(s, t)
+                    val high = c?.water == true && overEye(h, record.eyeM)
+                    if (c?.water == true) overEyeBy[eyeBucket(h - record.eyeM)]++
+                    // The first rise's stretch, from the observer's feet, is [near]'s (T604).
+                    if (along && !prevT.isNaN() && (c == null || !c.water)) {
                         val s0 = sampleBeforeM(record, s)
                         // T551: the stretch since the sample before was seen only when that sample was the rise before,
                         // and only where water no higher than the land at either end could clear the line over it.
                         if (prevS < s0 * 0.999 - 1) {
                             alongSkipped++
                         } else if (!prevWater) {
-                            // The whole step unless [waterSeen] narrows it (the first rise: the ground from the observer's feet).
-                            seen[0] = s0; seen[1] = s
-                            if (!prevT.isNaN() && !waterSeen(record, prevS, prevT, s, t, seen)) {
+                            if (!waterSeen(record, prevS, prevT, s, t, seen)) {
                                 alongSkipped++
                             } else {
                                 // T546: any water in the stretch, across the bin; not when the rise before was water already
@@ -324,26 +433,32 @@ object SkyGround {
                                 quad[4] = record.x0 + rx * a1; quad[5] = record.y0 + ry * a1
                                 quad[6] = record.x0 + lx * a1; quad[7] = record.y0 + ly * a1
                                 alongLookups++
-                                classes.waterIn(quad, s)?.let { w -> c = w; fromAlong = true }
+                                classes.waterIn(quad, s)?.let { w ->
+                                    c = w
+                                    fromAlong = true
+                                    top = min(t, waterTop(record, min(record.heightM(prevS, prevT), h), a0, a1))
+                                }
                             }
                         }
                     }
                     if (c == GroundClass.OCEAN) {
-                        val h = record.heightM(s, t)
                         oceanRises++
                         oceanByHeight[heightBucket(h)]++
                         // T551: ocean only near 0 m; rock under the ocean polygon is land.
                         if (abs(h) <= SEA_LEVEL_TOLERANCE_M) oceanAt0++ else { c = null; oceanAbove++; fromAlong = false }
                     }
-                    if (fromAlong) alongHits++
+                    if (high && c != null) { c = null; aboveEye++ }
+                    fromStep = fromAlong
+                    if (fromAlong) alongHits++ else top = topOf(record, c, s, t)
                     cls = c
                 } else {
                     s = record.candidateDistanceM(bin, j).toDouble()
                     t = record.candidateTangent(bin, j).toDouble()
                     j++
                     if (t <= best) { dropped++; continue }
-                    if (classes.classAt(record.x0 + ux * s, record.y0 + uy * s, s) != GroundClass.OCEAN) { dropped++; continue }
+                    if (classes.classAt(record.x0 + ux * s, record.y0 + uy * s, s) != GroundClass.OCEAN || overEye(0.0, record.eyeM)) { dropped++; continue }
                     cls = GroundClass.OCEAN
+                    top = topOf(record, cls, s, t)
                     merged++
                     oceanCandidates++
                 }
@@ -351,19 +466,26 @@ object SkyGround {
                 prevS = s
                 prevWater = cls?.water == true
                 if (cls != null) byClass[cls] = (byClass[cls] ?: 0) + 1
+                // T604: the ground nearer than the first rise; not across samples without data.
+                val first = if (prevT.isNaN() && s <= record.minStepM * 1.001) near(record, classes, bin, s, t, cls) else null
+                if (first?.feet != null && first.shoreM > 0) {
+                    out += Span(bin, -90.0, atan(topOf(record, first.feet, first.shoreM, first.shoreT)) / DEG, first.feet, 0.0, first.shoreM)
+                }
                 if (cls != null && cls == cur) {
-                    highT = t
+                    highT = max(highT, top)
                     lastD = s
                 } else {
                     close()
                     if (cls != null) {
                         cur = cls
-                        lowT = if (prevT.isNaN()) t else prevT
-                        highT = t
-                        firstD = s
+                        lowT = first?.shoreT ?: if (prevT.isNaN()) t else prevT
+                        highT = top
+                        firstD = first?.shoreM ?: s
                         lastD = s
                     }
                 }
+                // T623: the bank above the water is land; the next rise's water starts a span of its own.
+                if (fromStep && top < t) { alongCut++; close() }
                 prevT = t
             }
             close()
@@ -372,7 +494,7 @@ object SkyGround {
         return Spans(
             record.stepDeg, record.bins, out, record.totalRises, hidden, merged, dropped, byClass, oceanRises, oceanAt0, oceanCandidates, ms,
             alongHits = alongHits, alongLookups = alongLookups, oceanAboveTolerance = oceanAbove, oceanByHeight = oceanByHeight,
-            alongSkippedHidden = alongSkipped,
+            alongSkippedHidden = alongSkipped, aboveEye = aboveEye, alongCut = alongCut, waterByHeightOverEye = overEyeBy,
         )
     }
 
@@ -384,7 +506,8 @@ object SkyGround {
      * steps of [growth] of the distance (at least an eighth of a cell of the first layer, from one cell out), with no skipping, no crest climb and no
      * early exit before the ground could no longer be seen; every sample with data above the running maximum is looked up
      * in [classes], and a sample without data counts as ground at 0 m (raising the maximum) only where [classes] says
-     * ocean. The same rule for spans as [spans]. Slow (some 5,000 samples a ray to 100 km); `devtool panorama --reference`.
+     * ocean. The same rules for spans as [spans]: the ground nearer than one cell only raises the maximum and takes its class
+     * from its two ends (T604, [near]), and water above the eye is land (T623). Slow (some 5,000 samples a ray to 100 km); `devtool panorama --reference`.
      */
     fun reference(terrain: Terrain, record: GroundRecord, rangeM: Double, bins: IntArray, classes: Classes, growth: Double = REFERENCE_GROWTH): Spans {
         val started = TimeSource.Monotonic.markNow()
@@ -398,6 +521,7 @@ object SkyGround {
         var oceanRises = 0
         var oceanAt0 = 0
         var oceanNaN = 0
+        var aboveEye = 0
         val seen = HashMap<Int, DoubleArray>()
         for (bin in bins) {
             val trace = ArrayList<Double>()
@@ -413,13 +537,14 @@ object SkyGround {
             var lastD = 0.0
             fun close() {
                 val c = cur ?: return
-                out += Span(bin, atan(lowT) / DEG, atan(highT) / DEG, c, firstD, lastD)
+                if (highT >= lowT) out += Span(bin, atan(lowT) / DEG, atan(highT) / DEG, c, firstD, lastD)
                 cur = null
             }
             // In steps down to an eighth of a cell (the crest climb's finest), so the reference is finer than the record near
-            // too; the ground nearer than the sweep's first sample (one cell) only raises the maximum: it is land to both.
+            // too; the ground nearer than the sweep's first sample (one cell) only raises the maximum (T604: its class is [near]'s).
             val minStep = mpp / 8
             var s = minStep
+            var gap = false
             while (s <= rangeM) {
                 val drop = Horizon.dropM(s, record.k)
                 if ((top - drop) / s <= best) break
@@ -435,10 +560,13 @@ object SkyGround {
                 }
                 if (t > best) {
                     var cls = classes.classAt(record.x(bin, s), record.y(bin, s), s)
-                    if (nan && cls != GroundClass.OCEAN) { s += step; continue }
+                    if (nan && (cls != GroundClass.OCEAN || overEye(0.0, record.eyeM))) { gap = true; s += step; continue }
                     // T551: as [spans], ocean only within the tolerance of 0 m.
                     var rock = false
                     if (cls == GroundClass.OCEAN && !nan && abs(v) > SEA_LEVEL_TOLERANCE_M) { cls = null; rock = true }
+                    // T623: as [spans], no water above the eye.
+                    if (cls?.water == true && overEye(if (nan) 0.0 else v, record.eyeM)) { cls = null; aboveEye++ }
+                    val top = topOf(record, cls, s, t)
                     rises++
                     trace += s
                     trace += t
@@ -451,16 +579,20 @@ object SkyGround {
                     }
                     best = t
                     if (cls != null) byClass[cls] = (byClass[cls] ?: 0) + 1
+                    val first = if (prevT.isNaN() && !gap) near(record, classes, bin, s, t, cls) else null
+                    if (first?.feet != null && first.shoreM > 0) {
+                        out += Span(bin, -90.0, atan(topOf(record, first.feet, first.shoreM, first.shoreT)) / DEG, first.feet, 0.0, first.shoreM)
+                    }
                     if (cls != null && cls == cur) {
-                        highT = t
+                        highT = max(highT, top)
                         lastD = s
                     } else {
                         close()
                         if (cls != null) {
                             cur = cls
-                            lowT = if (prevT.isNaN()) t else prevT
-                            highT = t
-                            firstD = s
+                            lowT = first?.shoreT ?: if (prevT.isNaN()) t else prevT
+                            highT = top
+                            firstD = first?.shoreM ?: s
                             lastD = s
                         }
                     }
@@ -472,7 +604,7 @@ object SkyGround {
             seen[bin] = trace.toDoubleArray()
         }
         val ms = started.elapsedNow().inWholeMicroseconds / 1000.0
-        return Spans(record.stepDeg, record.bins, out, rises, 0, oceanNaN, 0, byClass, oceanRises, oceanAt0, oceanNaN, ms, seen)
+        return Spans(record.stepDeg, record.bins, out, rises, 0, oceanNaN, 0, byClass, oceanRises, oceanAt0, oceanNaN, ms, seen, aboveEye = aboveEye)
     }
 
     /**

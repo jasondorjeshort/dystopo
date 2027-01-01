@@ -562,10 +562,12 @@ class HorizonProfile(
  *
  * [eyeM] and [k] are the sweep's (a rise's height is `t s + drop(s) + eye`); the ground point of a rise is where the sweep
  * sampled it, [x] and [y] in Web Mercator world units (0 to 1) from the observer ([lat], [lon]) at the sweep's scale.
+ * T604: [groundM] is the ground's height under the observer (the sweep's own, [HorizonProfile.groundM]), for the ground
+ * nearer than a bin's first rise.
  * Written by one sweep in bin order ([begin], [end]); read-only after.
  */
 class GroundRecord internal constructor(
-    val bins: Int, val eyeM: Double, val k: Double, val lat: Double, val lon: Double, zoom: Int, tileSize: Int,
+    val bins: Int, val eyeM: Double, val k: Double, val lat: Double, val lon: Double, zoom: Int, tileSize: Int, val groundM: Double,
 ) {
     // Room for 64 rises a bin before growing (a summit's or a raised eye's bins hold some 40 to 310 at 100 km).
     private var dist = FloatArray(maxOf(1024, 64 * bins))
@@ -951,7 +953,7 @@ object Horizon {
         val angle = DoubleArray(n)
         val dist = DoubleArray(n)
         val reached = DoubleArray(n)
-        val seen = if (record) GroundRecord(n, eye, k, lat, lon, terrain.zoom, terrain.tileSize) else null
+        val seen = if (record) GroundRecord(n, eye, k, lat, lon, terrain.zoom, terrain.tileSize, ground) else null
         var empty = 0
         for (i in 0 until n) {
             val b = i * 360.0 / n * DEG

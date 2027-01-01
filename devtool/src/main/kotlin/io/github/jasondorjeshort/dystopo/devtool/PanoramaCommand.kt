@@ -757,6 +757,15 @@ object PanoramaWater {
             "risesHidden" to spans.risesHidden, "candidatesMerged" to spans.candidatesMerged, "candidatesDropped" to spans.candidatesDropped,
             // T546: any water since the sample before (ADR 0087, Deferred): the lookups made and the rises they made water.
             "along" to linkedMapOf("lookups" to spans.alongLookups, "risesMadeWater" to spans.alongHits, "skippedHidden" to spans.alongSkippedHidden),
+            // T623: water above the eye is land: the rises dropped, those whose water was cut below its far bank, the highest water drawn.
+            "aboveEye" to linkedMapOf(
+                "toleranceM" to SkyGround.EYE_TOLERANCE_M, "dropped" to spans.aboveEye, "cut" to spans.alongCut,
+                "byHeightM" to SkyGround.EYE_HEIGHT_EDGES_M.let { e ->
+                    (0..e.size).associate { k -> (if (k == 0) "<=0" else if (k == e.size) ">${e[k - 1]}" else "${e[k - 1]}-${e[k]}") to spans.waterByHeightOverEye[k] }
+                },
+                "spansOverLevel" to spans.spans.count { it.cls.water && it.highDeg > 0 },
+                "highestDeg" to spans.spans.filter { it.cls.water }.maxOfOrNull { it.highDeg }?.let(::r3),
+            ),
             "sea" to linkedMapOf(
                 "oceanRises" to spans.oceanRises, "at0m" to spans.oceanRisesAt0, "noDataMerged" to spans.oceanCandidates,
                 "dataShare" to spans.oceanDataShare?.let(::r3),
@@ -767,6 +776,8 @@ object PanoramaWater {
                 },
             ),
             "spans" to spans.spans.size,
+            // T604: the bearings whose water runs from straight down (the observer in or over water).
+            "straightDown" to spans.spans.filter { it.cls.water && it.lowDeg <= -90.0 }.distinctBy { it.bin }.size,
             "spansByClass" to spans.spans.groupingBy { it.cls.key }.eachCount(),
             "farthestKmByClass" to spans.spans.groupBy { it.cls.key }.mapValues { (_, l) -> r1(l.maxOf { it.farM } / 1000) },
             "nearestKmByClass" to spans.spans.groupBy { it.cls.key }.mapValues { (_, l) -> r1(l.minOf { it.distanceM } / 1000) },

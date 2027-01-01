@@ -107,7 +107,8 @@ import io.github.jasondorjeshort.dystopo.horizon.SkyView
  *   while "1x" does not stand).
  * - T546 (ADR 0087, water): `GET` adds `water` (`SkyWater.json`): `on`, `classes` (`water` or `all`), `reason` (`off`,
  *   `waiting`, `none`: none in sight, `noMap`: no tile where the rises fall, null with spans), `spans`, `spansByClass`,
- *   `nearestKmByClass`, `farthestKmByClass`, `drawn` (quads drawn on the last frame) and `quadsOnView`, `rangeKm`, `record`
+ *   `nearestKmByClass`, `farthestKmByClass`, `drawn` (quads drawn on the last frame) and `quadsOnView`, `straightDown` (T604: the
+ *   bearings whose water runs from straight down), `aboveEye` (T623: the rises above the eye read as land), `rangeKm`, `record`
  *   (`stepDeg`, `bins`, `rises`, `candidates`, `bytes`), `ms` (`total`, `lookup` the lookups and the merge with the tiles'
  *   first reads, `read`, `decode`, `afterRead`: the rest, ADR 0087's line `lineMs` 300), `along` (the lookups of water since
  *   the sample before and the rises they made water), `tiles` (`read`, `missing`, `lookups`, `withoutTile`), `sources` (the

@@ -2089,6 +2089,11 @@ assert ui.sky_water_faults(_w) == []
 _f = ui.sky_water_faults([dict(_w[0], water={"spans": 3, "drawn": 0}), dict(_w[1], water={"reason": None, "drawn": 2})])
 assert len(_f) == 2 and "drawn 0" in _f[0] and "reason None" in _f[1], _f
 assert ui.sky_water_value("night", False) == "off" and ui.sky_water_value("horizonSun", True) == "1" and ui.sky_water_value("viewRange", 30) == 30
+# T604: on the sea every bearing's water runs from straight down.
+_sea = {"label": "s", "want": "feet", "water": {"spans": 720, "drawn": 9, "straightDown": 720, "record": {"bins": 720}}}
+assert ui.sky_water_faults([_sea]) == []
+_f = ui.sky_water_faults([dict(_sea, water={**_sea["water"], "straightDown": 3}), dict(_sea, water={"spans": 9, "drawn": 4})])
+assert len(_f) == 2 and "3 of 720" in _f[0] and "None of None" in _f[1], _f
 print("test_android_ui (T547): ok")
 # end T547
 

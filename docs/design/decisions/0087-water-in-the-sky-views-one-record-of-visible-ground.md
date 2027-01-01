@@ -50,6 +50,10 @@ names tiles; the Horizon view calls `Horizon.sweep` once at 1 degree and is not 
    first distance). Spans are drawn after their band's ground fill and before the nearer bands' (ADR 0080 item 5), in
    both views, faded toward the land's grey, not the sky's blue; same-class spans of neighbouring bins are joined into
    quads. A class-to-colour table is data in `shared`. Water is not drawn in the camera look (it draws no fills).
+   2027-01-01 (T604, T623): the ground nearer than a bin's first rise has its class too, from straight down, its shore found
+   between the observer's point and the rise (the record gains the ground's height under the observer), and a span partly
+   behind the lens is cut, not dropped; no water stands above the eye's level (a rise whose own point is water more than 2 m
+   above the eye is land, water found along a step ends at the height it is seen at).
 6. **Data.** The `water` layer of the tiles the names read already reads, under the names purpose: no new online read,
    holding or flow (ADR 0080 item 3). Land cover (`landcover`'s classes in the same table) is decoded only under
    `classes=all`.

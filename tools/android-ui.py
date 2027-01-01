@@ -16293,6 +16293,11 @@ def _sky_water_mirrors(dev, srv, out, errors):
 SKY_WATER_SUMMIT_AIM = (72.0, -6.0, 30.0)  # from Columbia Crest (SUMMIT): lakes 15 to 19 km out, 8 to 10 degrees down
 SKY_WATER_POND = (46.9449, -121.8719)  # above a pond 0.6 km to the west-north-west, the park's north-west side
 SKY_WATER_POND_AIM = (298.0, -4.0, 40.0)
+# T604: on the sea 1.3 km off the west coast under Table Mountain (areas.json `table-mountain`), past every map on the
+# emulator: the elevation and the water are read online from the direct sources, to 30 km.
+SKY_WATER_SEA = (-33.95, 18.362)
+SKY_WATER_SEA_AIM = (90.0, 0.0, 60.0)
+SKY_WATER_SEA_RANGE = "30"
 # What the step pins, so no clock and no earlier step changes a frame: the Sun, Satellites, Towns and the camera off
 # (Flights hidden while Flight tracking is on), the map's night style off, Drag, North up, the view range 100 km, water on
 # with the water classes and the default tint; the places stand through `POST /horizon/ui` (no fix). All put back after.
@@ -16303,7 +16308,8 @@ SKY_WATER_PINS = {"viewRange": "100", "panoramaSteering": "drag", "horizonSatell
 
 def sky_water_faults(rows):
     """T547, pure (test_android_ui.py): the faults of the sky-water step's views, in order. Each row: `label`, `view`
-    (panorama or horizon), `want` (`drawn`: spans and quads drawn; `off`: reason `off`, none drawn) and the view's `water`
+    (panorama or horizon), `want` (`drawn`: spans and quads drawn; T604 `feet`: also water from straight down in every
+    bearing, `straightDown` the record's bins; `off`: reason `off`, none drawn) and the view's `water`
     (`GET /panorama` or `GET /horizon`). A list of strings."""
     faults = []
     for r in rows:
@@ -16313,6 +16319,8 @@ def sky_water_faults(rows):
                 faults.append(f"{r.get('label')}: water off reads reason {w.get('reason')!r}, drawn {w.get('drawn')}")
         elif not (w.get("spans") or 0) > 0 or not (w.get("drawn") or 0) > 0:
             faults.append(f"{r.get('label')}: water spans {w.get('spans')}, drawn {w.get('drawn')} (reason {w.get('reason')!r})")
+        elif r.get("want") == "feet" and not (w.get("straightDown") or 0) >= ((w.get("record") or {}).get("bins") or 1):  # T604
+            faults.append(f"{r.get('label')}: water from straight down in {w.get('straightDown')} of {(w.get('record') or {}).get('bins')} bearings")
     return faults
 
 
@@ -16327,7 +16335,9 @@ def sky_water_step(dev, args):
     """T547: on the debug build with the Rainier pack (the pins in SKY_WATER_PINS), water in both sky views at T546's two
     places: Columbia Crest, the Panorama aimed at the lakes 15 to 19 km out (`sky-water-panorama-summit`) and the Horizon
     view's round plot (`sky-water-horizon-summit`); above the pond on the park's north-west side, the Panorama aimed at it
-    (`sky-water-panorama-pond`), then `water=0` there (`sky-water-panorama-off`: reason `off`, nothing drawn). Each view's
+    (`sky-water-panorama-pond`), then `water=0` there (`sky-water-panorama-off`: reason `off`, nothing drawn). T604: on
+    the sea off Table Mountain (SKY_WATER_SEA, the direct sources, 30 km), the Panorama level (`sky-water-panorama-sea`) and
+    the Horizon view looking down (`sky-water-horizon-sea-down`), each with water from straight down. Each view's
     `water` read once its spans have landed (`spans` and `drawn` over 0). Always after: water on, the classes and tint
     reset, the place let go, the settings as found, the debug build stopped if it was not running."""
     t0 = time.time()
@@ -16342,7 +16352,7 @@ def sky_water_step(dev, args):
     port = args.port or _free_port()
     srv = DebugServer(port, args.serial)
     errors, rows, out = [], [], {"frames": {}}
-    before = {}
+    before, server_was = {}, None
 
     def view_water(view, timeout_s=240):
         """GET /<view> once its water has landed (spans, or a reason other than waiting) and no sweep is pending."""
@@ -16364,7 +16374,7 @@ def sky_water_step(dev, args):
         w = j.get("water") or {}
         out["frames"][label] = dev.screencap(label)[0]
         rows.append({"label": label, "view": view, "want": want,
-                     "water": {k: w.get(k) for k in ("on", "classes", "reason", "spans", "spansByClass", "nearestKmByClass", "farthestKmByClass", "drawn", "quadsOnView")},
+                     "water": {k: w.get(k) for k in ("on", "classes", "reason", "spans", "spansByClass", "nearestKmByClass", "farthestKmByClass", "drawn", "quadsOnView", "straightDown", "aboveEye", "record")},
                      "afterReadMs": (w.get("ms") or {}).get("afterRead")})
 
     def aim(a):
@@ -16396,11 +16406,29 @@ def sky_water_step(dev, args):
         look("sky-water-panorama-pond", "panorama")
         srv.call("POST", "/panorama?water=0")
         look("sky-water-panorama-off", "panorama", "off")
+        # T604: on the sea, read online as view-height's (T594); the server found is put back after.
+        srv.call("POST", "/panorama?water=1")
+        _, st_d = _get_again(srv, "/firstrun/direct")
+        server_was = {"server": (st or {}).get("server") or "", "direct": bool((st_d or {}).get("enabled"))}
+        if not _use_direct(srv):
+            errors.append("the direct sources did not come into use")
+        srv.call("POST", f"/settings?viewRange={SKY_WATER_SEA_RANGE}")
+        srv.call("POST", f"/horizon/ui?lat={SKY_WATER_SEA[0]}&lon={SKY_WATER_SEA[1]}", timeout=60)
+        srv.call("POST", "/horizon/switch?to=panorama", timeout=60)
+        aim(SKY_WATER_SEA_AIM)
+        look("sky-water-panorama-sea", "panorama", "feet")
+        srv.call("POST", "/horizon/switch?to=horizon", timeout=60)
+        srv.call("POST", "/horizon?down=1")
+        look("sky-water-horizon-sea-down", "horizon", "feet")
+        # end T604
         errors.extend(sky_water_faults(rows))
     except Exception as e:  # reported like Run.step does, after the cleanup
         errors.append(f"{type(e).__name__}: {e}")
     finally:
         try:
+            if server_was is not None:
+                _restore_server(srv, server_was)  # T604
+            srv.call("POST", "/horizon?down=auto")  # T604
             srv.call("POST", "/panorama?water=1&classes=water&tint=reset")
             srv.call("POST", "/horizon/ui?open=0")
             srv.call("POST", "/horizon/switch?to=map")

@@ -87,8 +87,9 @@ class PanoramaScene(
     /**
      * T545: the [spans] on the view: [count] quads, [corners] 8 px numbers each (low left, low right, high right, high left;
      * left and right the edges of the span's bin), [span] each quad's index in [SkyGround.Spans.spans], [layer] the
-     * [Layer.index] it is drawn after (the nearest range at or past its first distance). A span with a corner behind the
-     * viewer or wholly past one side of the view has no quad.
+     * [Layer.index] it is drawn after (the nearest range at or past its first distance). A span wholly behind the viewer or
+     * past one side of the view has no quad; T604: one partly behind is cut at the lens, each side of its bin at its own
+     * angle, well past the view's edge (a span from straight down is a triangle: its two low corners are one point).
      */
     class GroundQuads(val spans: SkyGround.Spans, val count: Int, val corners: DoubleArray, val span: IntArray, val layer: IntArray)
 
@@ -215,15 +216,33 @@ class PanoramaScene(
             val f = lens.focalPx
             val w = lens.width
             val h = lens.height
+            // T604: a span is cut where it comes nearer the lens's own plane than this (the cosine from the lens's axis): half
+            // the view's corner's, so the cut lies off the view and its corners stay within some ten widths of it.
+            val zMin = 0.5 * f / hypot(f, hypot(w, h) / 2)
+            val fwd = lens.axes.forward
+            val side = DoubleArray(2)
             var count = 0
             quad@ for (k in list.indices) {
                 val o = 8 * count
                 var minX = Double.POSITIVE_INFINITY; var maxX = Double.NEGATIVE_INFINITY
                 var minY = Double.POSITIVE_INFINITY; var maxY = Double.NEGATIVE_INFINITY
+                var behind = 0
                 for (q in 0 until 4) {
                     val d = 12 * k + 3 * q
-                    lens.toCamera(dirs[d], dirs[d + 1], dirs[d + 2], c)
-                    if (c[2] <= 1e-6) continue@quad
+                    if (fwd.e * dirs[d] + fwd.n * dirs[d + 1] + fwd.u * dirs[d + 2] < zMin) behind++
+                }
+                if (behind == 4) continue
+                for (q in 0 until 4) {
+                    if (behind == 0) {
+                        val d = 12 * k + 3 * q
+                        lens.toCamera(dirs[d], dirs[d + 1], dirs[d + 2], c)
+                    } else {
+                        // Low left, low right, high right, high left: the left edge for 0 and 3, the low angle for 0 and 1.
+                        val az = (list[k].bin + if (q == 0 || q == 3) -0.5 else 0.5) * spans.stepDeg * PI / 180
+                        if (!inFront(lens, az, list[k].lowDeg * PI / 180, list[k].highDeg * PI / 180, zMin, side)) continue@quad
+                        val el = side[if (q < 2) 0 else 1]
+                        lens.toCamera(cos(el) * sin(az), cos(el) * cos(az), sin(el), c)
+                    }
                     val x = lens.cx + f * c[0] / c[2]
                     val y = lens.cy - f * c[1] / c[2]
                     corners[o + 2 * q] = x
@@ -242,6 +261,23 @@ class PanoramaScene(
                 count++
             }
             return GroundQuads(spans, count, corners, index, layer)
+        }
+
+        /**
+         * T604: the part of the bearing [az]'s upright from [lo] to [hi] (radians of elevation) whose cosine from the lens's
+         * axis is at least [zMin], into [out]; false for none. Along an upright that cosine is R cos(el - phi), so the part is
+         * one stretch round phi.
+         */
+        private fun inFront(lens: LensView, az: Double, lo: Double, hi: Double, zMin: Double, out: DoubleArray): Boolean {
+            val fwd = lens.axes.forward
+            val level = fwd.e * sin(az) + fwd.n * cos(az)
+            val r = hypot(level, fwd.u)
+            if (r <= zMin) return false
+            val phi = atan2(fwd.u, level)
+            val half = kotlin.math.acos(zMin / r)
+            out[0] = maxOf(lo, phi - half)
+            out[1] = minOf(hi, phi + half)
+            return out[1] > out[0]
         }
 
         /**

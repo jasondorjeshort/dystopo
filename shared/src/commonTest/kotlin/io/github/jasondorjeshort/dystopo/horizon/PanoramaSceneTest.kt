@@ -352,4 +352,48 @@ class PanoramaSceneTest {
             assertTrue(s.zipWithNext().all { (a, b) -> b < a })
         }
     }
+
+    /** T604: whether ([x], [y]) lies in quad [q] of [g] (even-odd; a low side of no width is a triangle). */
+    private fun inQuad(g: PanoramaScene.GroundQuads, q: Int, x: Double, y: Double): Boolean {
+        var inside = false
+        for (i in 0 until 4) {
+            val a = 8 * q + 2 * i
+            val b = 8 * q + 2 * ((i + 1) % 4)
+            val ay = g.corners[a + 1]; val by = g.corners[b + 1]
+            if ((ay > y) != (by > y) && x < g.corners[a] + (y - ay) / (by - ay) * (g.corners[b] - g.corners[a])) inside = !inside
+        }
+        return inside
+    }
+
+    @Test
+    fun t604ASpanFromStraightDownIsCutAtTheLensNotDropped() {
+        // The sea all round, from straight down to 2 degrees below the level, in bins of a degree.
+        val sea = SkyGround.Spans(
+            1.0, 360, (0 until 360).map { SkyGround.Span(it, -90.0, -2.0, GroundClass.OCEAN, 0.0, 5000.0) },
+            0, 0, 0, 0, emptyMap(), 0, 0, 0, 0.0,
+        )
+        val aims = listOf(
+            "level" to PanoramaAim(40.0, 0.0, 60.0), "up" to PanoramaAim(40.0, 10.0, 60.0), "down" to PanoramaAim(40.0, -45.0, 60.0),
+            "wide" to PanoramaAim(40.0, -20.0, 100.0), "rolled" to PanoramaAim.follow(40.0, -10.0, 35.0, 60.0),
+            "steep" to PanoramaAim.follow(40.0, -75.0, 20.0, 90.0), "nadir" to PanoramaAim.follow(40.0, -90.0, 0.0, 60.0),
+            "upside down" to PanoramaAim.follow(40.0, -30.0, 170.0, 60.0),
+        )
+        for ((name, aim) in aims) {
+            val lens = aim.lens(w, h, dp)
+            val g = PanoramaScene.groundQuads(lens, sea, listOf(3000.0, 10_000.0))
+            for (k in 0 until 8 * g.count) assertTrue(g.corners[k].isFinite() && kotlin.math.abs(g.corners[k]) < 1e5, "$name: a corner at ${g.corners[k]}")
+            var water = 0
+            for (iy in 0..20) for (ix in 0..20) {
+                val x = 0.5 + ix * (w - 1) / 20
+                val y = 0.5 + iy * (h - 1) / 20
+                val (el, _) = lens.ray(x, y)
+                // Straight down the bins meet in a point; a pixel on a shared edge may fall to neither.
+                if (el < -89.5) continue
+                val n = (0 until g.count).count { inQuad(g, it, x, y) }
+                if (el < -2.1) { assertTrue(n >= 1, "$name: no water at ($x, $y), $el degrees"); water++ }
+                if (el > -1.9) assertEquals(0, n, "$name: water at ($x, $y), $el degrees")
+            }
+            if (name != "up") assertTrue(water > 100, "$name: $water points of water")
+        }
+    }
 }
