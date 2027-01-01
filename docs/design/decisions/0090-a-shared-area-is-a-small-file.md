@@ -20,7 +20,7 @@ exact middle, and the editor opens on the view, whose middle is the phone's posi
 has the long-pressed point as its middle, which tells the spot somebody chose. T634's rule is that no position travels.
 
 Verified: the code at d8864a69c (item 5's table; the judge's check of 91d5df51d found the view's case); sizes of the record by measurement; the
-bundled country outlines against the reader's limits; the rounding by throwaway scripts, not committed. Not verified: that messengers and mail programs
+bundled country and state outlines against the reader's limits; the rounding by throwaway scripts, not committed. Not verified: that messengers and mail programs
 carry the file and hand it to the app.
 
 ## Decision
@@ -35,19 +35,20 @@ carry the file and hand it to the app.
 
 `area` is `AreaOfInterest.json()` without its name; the zooms are the detail. Nothing else is written: no sender, phone, server, date,
 size, source or reason, no tiles, tracks or position. A test pins the key set. 2,000 points are 52 kB. **The writer keeps every limit of item 3:** it
-simplifies until the points fit, then drops its smallest rings until the rings and the bytes fit, snaps the zooms and cleans the name as the reader does, and reads its own
-bytes with the reader before it offers the file. Every bundled country fits as it is (at most 2,003 points, 141 rings, 46 kB). It is not GeoJSON (no meaning for the zooms), nor KML or GPX (no detail; a GPX opens as a route or track).
+drops its smallest rings until the rings fit and simplifies until the points and the bytes fit (either may bind first), snaps the zooms and cleans the name as the reader does, and reads its own
+bytes with the reader before it offers the file. Every bundled country and state that an area can hold (all but Antarctica)
+fits as it is and is never simplified: countries have at most 2,000 points, 141 rings and 46 kB, states 3,250 points, 154 rings and 58 kB (Nunavut). It is not GeoJSON (no meaning for the zooms), nor KML or GPX (no detail; a GPX opens as a route or track).
 
 **2. The file.** Ending `.dystopo-area`, type `application/octet-stream`. **Both are provisional until the spike** (item 7) has sent files through real
 apps. The app tells the file by its content, never by its name: text that starts with `{` is parsed and `format` decides, wherever the key stands.
 
 **3. The reader** is its own, strict where `AreaOfInterest.parse` is lenient:
 - `format`, `version` and `kind` are required and exact; a number is a number, not a string. The version is checked before the kind (ADR 0041).
-- Kinds `box` (no `bufferM`) and `polygon` (`bufferM` absent or 0 to 20,000: seven of the bundled countries carry one, their outline's tolerance, and
+- Kinds `box` (no `bufferM`) and `polygon` (`bufferM` absent or 0 to 20,000: six of the usable countries carry one, up to 12,346, and every state 7,195: their outline's tolerance, and
   `EditRules.namedOf` needs it). Every line or circle is refused, a one-point line too.
-- At most 96 KiB, 2,500 points (the closing point not counted) and 200 rings. Box sides are rounded to 7 decimals. Each ring is closed, has at least three points and stays
+- At most 96 KiB, 4,000 points (the closing point not counted) and 200 rings. Box sides are rounded to 7 decimals. Each ring is closed, has at least three points and stays
   within 180° and the latitudes web tiles reach. Rings that cross are taken, inside by even-odd as the app reads its own: the editor lets a user
-  draw one, and three bundled countries have them.
+  draw one, and three bundled countries and 105 states have them.
 - Zooms that are none of the four details become the deepest detail that is no deeper in either layer; where none is, "Main roads only".
   Never refused for that, never deeper.
 - An unknown key at the top is ignored. An unknown key inside `area` is refused as newer, with the sentence that says to update the app.
@@ -60,7 +61,8 @@ the app's own rows, the area of an imported file, or a record this app cannot re
 **5. An area placed around a point goes out as a larger box** (the owner's "1a").
 - *The mark.* A placed area is stored with `"placed": {"at": [lon, lat], "by": "position" | "point" | "unknown"}`: the point it was made around, and which of the sheet's
   three sentences is true of it. It is set once, when the area is made or its editor opens. No edit
-  of shape, size or name clears it, **also not when the user has moved every corner by hand**: the app cannot tell a nudged corner from a chosen one. An area made unplaced is
+  of shape, size or name clears it, **also not when the user has moved every corner by hand** (the coordinator's reading of the owner's "1a"): the app cannot
+  tell a nudged corner from a chosen one. An area made unplaced is
   stored with `"placed": false`. The mark is never sent and is left out of the diagnostics.
 - *Every way the app makes an area* (`areas/` unless named):
 
@@ -91,9 +93,10 @@ the app's own rows, the area of an imported file, or a record this app cannot re
   corners were pulled by amounts a reader can guess. Three scripted runs of 252,000 comparisons each with such marks gave no second box; over centred marks 101 of 11.16 million
   differed, each by the 7 decimals a shape is stored in. Tried between 70° south and north. Sharing a received box on changes nothing.
 - *What it does not hide.*
-  - **A reader who knows to the metre where the sides were put** (corners set by hand on a road or a ridge) learns how far the mark is from them: about 450 m on a side in the median
-    after one such share, 130 m after five different ones, 50 m after twenty. A guessed pull and a guessed place cannot both tell nothing; the pull is the likelier guess.
-  - The neighbourhood; what a name says; that a spot is near a square's edge, when two phones (or one after its data was cleared) share areas placed there.
+  - **A reader who knows to the metre where the sides were put** (corners set by hand on a road or a ridge) learns how far the mark is from them: about 440 m on a side in the median
+    after one such share, 120 m after five different ones, under 40 m after twenty. A guessed pull and a guessed place cannot both tell nothing; the pull is the likelier guess.
+  - The box is centred on the mark's square. So an outline drawn while the map followed the phone, and then moved far away, still tells the neighbourhood the phone was in.
+  - The neighbourhood in every other case; what a name says; that a spot is near a square's edge, when two phones (or one after its data was cleared) share areas placed there.
   - **What is not caught:** a view drawn around the phone when the app knows no position (no permission, no fix yet), or only one more than 500 m off or out of date; a view of somebody's home
     looked at from elsewhere. Those go as drawn, as does a traced route.
 
@@ -126,8 +129,8 @@ or an emulator that can run them); the record, reader and ladder in `shared` wit
 - Easier: sharing works with no server and no account; a later list or link carries the same bytes to the same reader and editor.
 - Harder: a public format to read for ever; each new way of making or editing an area must set or carry the mark, and one that forgets it sends a position.
 - Costs: the receiver of a placed area downloads more ground: a 5 km circle 1.7 times in the median, 2.2 at most; the first start's map 1.2 and 1.5; a 400 m circle
-  becomes a box of 2 to 3.5 km a side; a view's outline 1.3 to 1.5 times its own box in the median, 4.3 at the 99th percentile (half heights from 1 to 80 km). An area moved far from where it was placed goes as a large box. A removed area leaves its middle on the phone. A file cannot be taken back.
-- Rejected: a file with no larger box, or the choice on each sheet (the owner's 1a); only hand-drawn outlines (the same); refusing crossing rings (the editor draws them, and Canada has them); a grid sized by the radius (21 sizes of one circle
+  becomes a box of 2 to 3.5 km a side; a view's outline 1.3 to 1.5 times its own box in the median, up to 4.7 at the 99th percentile (half heights from 1 to 80 km). An area moved far from where it was placed goes as a large box. A removed area leaves its middle on the phone. A file cannot be taken back.
+- Rejected: a file with no larger box, or the choice on each sheet (the owner's 1a); only hand-drawn outlines (the same); refusing crossing rings (the editor draws them, and Canada and many states have them); a grid sized by the radius (21 sizes of one circle
   told the middle to 125 m in the median, 31 m at worst); measuring moved sides on the map (told it to 250 to 500 m); a live shared area, whose edits would spend or
   delete other people's maps without their act (ADR 0089 item 7); the sender's server in the record (a home server's address is private).
 - Would supersede this: the spike showing that no ending survives common messengers (links then come first), or a way found to tell the middle closer than the square.

@@ -114,10 +114,11 @@ D is refused for what it does to other people's phones; A and B are both parts o
 
 **What a reader takes.** Stricter than `AreaOfInterest.parse`, which is lenient for our own writers (it guesses a missing kind and defaults missing zooms):
 - Text that starts with `{` is parsed, and `format` decides, wherever the key stands. `format`, `version` and `kind` are required and exact; numbers are numbers.
-- Shapes: `box`, and `polygon` with `bufferM` absent or 0 to 20,000 (seven of the bundled countries carry one). **Any line or circle is refused**, a one-point line too; the app's writer never makes one (below).
-- At most 96 KiB, 2,500 points and 200 rings. Box sides are rounded to 7 decimals; each ring is closed, has three points and does not cross the 180th meridian. Rings that cross
-  are taken, inside by even-odd: the editor lets a user draw one, and Canada, Russia and the United States have them. **The writer keeps the same limits** (it simplifies, then drops its
-  smallest rings) and reads its own bytes back before it offers the file. Every bundled country fits unchanged: at most 2,003 points (Antarctica), 141 rings, 46 kB.
+- Shapes: `box`, and `polygon` with `bufferM` absent or 0 to 20,000 (six of the usable bundled countries and every state carry one). **Any line or circle is refused**, a one-point line too; the app's writer never makes one (below).
+- At most 96 KiB, 4,000 points and 200 rings. Box sides are rounded to 7 decimals; each ring is closed, has three points and does not cross the 180th meridian. Rings that cross
+  are taken, inside by even-odd: the editor lets a user draw one, and three bundled countries and 105 states have them. **The writer keeps the same limits** (it drops its smallest rings, then
+  simplifies until points and bytes fit) and reads its own bytes back before it offers the file. Every bundled country and state that an area can hold (all but Antarctica) fits
+  unchanged: countries at most 2,000 points, 141 rings, 46 kB; states 3,250 points, 154 rings, 58 kB (Nunavut).
 - Zooms that are not one of the four details become the deepest detail that is no deeper in either layer, and "Main roads only" where none is; never a refusal, never deeper.
 - An unknown key at the top is ignored. **An unknown key inside `area` is refused as newer** ("This phone runs an older Dystopo; update it to use this area."): the
   next `demMaxZoom` must not be read past. `version` rises when an older reader would misread the record.
@@ -139,7 +140,7 @@ search result's circle has the result's. So:
 - **The mark.** An area the app places is stored with `"placed": {"at": [lon, lat], "by": "position" | "point" | "unknown"}`, the point it was made around; any other with `"placed": false`. **Which ways of making an area are placed is one table, in ADR 0090
   item 5.** An outline made from the view is placed when the map follows the position or the last known position lies within 500 m of the view's middle; the mark
   is then the position, not the view's middle. Every other view goes as drawn. Every drawing starts from the view, so this is decided when the editor opens.
-- **An edit of the shape, the size or the name keeps the mark**, also when every corner was moved by hand: after one corner is moved the others still tell the middle, and the
+- **An edit of the shape, the size or the name keeps the mark**, also when every corner was moved by hand (the coordinator's reading of "1a"): after one corner is moved the others still tell the middle, and the
   app cannot tell a nudged corner from a chosen one. A record that came from a file, a list or a link is not placed: it was rounded before it left, or drawn. The mark is
   never sent and stays out of the diagnostics.
 - **Areas without either mark** (made by an older app, or sent by a nearby phone). A country or a state is recognised by its outline (`EditRules.namedOf`), is public, and goes
@@ -165,19 +166,20 @@ search result's circle has the result's. So:
   - **With a mark that is not the outline's middle** (a second script; 4,000 squares a run, 64 marks over each, outlines of 1 to 80 km half height, turned or not): set off by the layout by up to 15% of the
     outline's height, or by up to 500 m, or by the layout with one to four corners then pulled 5 m to 1.5 km. No second box in 252,000 comparisons a run, and every box held its whole outline.
   - **Where it does tell more:** a reader who knows to the metre where the sides lie on the map. The same outline around every mark of a square gave up to 28 boxes. One such share leaves ground
-    of about 450 m a side in the median, five different ones 130 m, twenty 50 m. The rule cannot be closed for a guessed pull and a guessed place at once; the pull is the likelier guess.
+    of about 440 m a side in the median, five different ones 120 m, twenty under 40 m. The rule cannot be closed for a guessed pull and a guessed place at once; the pull is the likelier guess.
   - Two earlier rules failed. The first draft's left 125 m in the median on one axis after 21 sizes, 31 m at worst. The second measured moved sides from the square, and a
     guessed pull then told the middle to 250 to 500 m; its script had not tried that (the critic's R1).
 - **The cost**, ground of the box sent against the area's own: a 5 km circle 1.7 times in the median, 2.2 at most; the first start's box (16 km a side) 1.2 and 1.5; a 20 km
   circle 1.5 and 1.6. A 400 m circle becomes a box of some 2 to 3.5 km a side. The download grows less, since it takes whole squares: for the first start's box
   the elevation squares are 1.2 times as many in the median, 2.3 at most; the map squares are the same in the median, 4 times at most. An area moved far from where it was
-  placed goes as a box that still reaches around the mark; the sheet shows it. A view's outline grows to 1.3 to 1.5 times its own box in the median, 4.3 at the 99th percentile.
+  placed goes as a box that still reaches around the mark; the sheet shows it. A view's outline grows to 1.3 to 1.5 times its own box in the median, up to 4.7 at the 99th percentile.
 - **Several areas placed at one spot**, each from its own position fix, can fall on two sides of a square's edge, which tells that the spot is near that edge. With five areas that
   is so at 2% of spots for fixes within 10 m, 17% within 100 m and 46% within 300 m. So an area placed within 500 m of an earlier placed middle takes that middle: 0%, 0% and 6%.
   - **The rule outlives a removal**: the middles are kept in a file of their own, `no_backup/placed-middles.json`, coordinates only, no name and no date. It is never sent, synced,
     backed up or carried to a new phone, and is out of the diagnostics. It goes when the app's data is cleared. The price is that a removed area leaves its middle on the phone.
   - Two phones at one spot, or one phone after its data was cleared, do not know each other's middles; that case stays.
-- **What else it does not hide:** the neighbourhood, and what the name tells. The sheet claims only what holds.
+- **What else it does not hide:** the neighbourhood, and what the name tells. The box is centred on the mark's square, so an outline drawn while the map followed the phone and then
+  moved far away still tells the neighbourhood the phone was in. The sheet claims only what holds.
 
 **The name.** Automatic names ("Around here 1 Jan", "Drawn area ...") say when somebody was there: the sheet's name field is then empty, and "Map area" goes if left so.
 
@@ -292,7 +294,7 @@ Everything but S0 and S1 waits for wave 63 to close (`AreaPicker.kt`, `AreaEdit.
 | Part | Task | Size |
 |---|---|---|
 | 1, the file | **S0, the spike**: a file through two or three messengers, a mail and a file manager, two endings and types; a 3 kB and a 69 kB `dystopo:` link from a browser and from a messenger's own browser. A phone with those apps is needed (the owner's). Settles the ending and the type | 0.5 |
-| | **S1, the record** in `shared/.../areas/`: write, the strict read, the ladder; `devtool area-share`. Tests: the exact keys; each reader rule; the script's checks as tests (every middle in a square, with one to four sides pulled 5 m to 1.5 km **from that middle's own placed sides**, gives one box, over all sizes, also with the mark off the outline's middle; every box covers its outline; the writer's file is always read by the reader, every bundled country included; the only differences allowed are distances within 2 cm of a rounding step; a second rounding changes nothing; the first start's box) | 1.0 |
+| | **S1, the record** in `shared/.../areas/`: write, the strict read, the ladder; `devtool area-share`. Tests: the exact keys; each reader rule; the script's checks as tests (every middle in a square, with one to four sides pulled 5 m to 1.5 km **from that middle's own placed sides**, gives one box, over all sizes, also with the mark off the outline's middle; every box covers its outline; the writer's file is always read by the reader, every usable bundled country and state unchanged and still recognised; the only differences allowed are distances within 2 cm of a rounding step; a second rounding changes nothing; the first start's box) | 1.0 |
 | | **S2, opening**: `OpenWith`, one entry into the editor, several rings without handles, the twins. Debug: `POST /areas/shared` | 0.8 |
 | | **S3, sharing as a file**: the mark through every row of ADR 0090's table, the kept middles, the sheet. Device: two emulators, the same name and detail and the previewed outline on the second; no request before Download | 0.9 |
 | 2, the list | **S4, the server's list**: routes, store, gate by method, keepers, `own`, the two commands, `docs/SERVER.md`. Tests as stranger, user, keeper, and on a server with no token | 1.1 |
@@ -401,4 +403,7 @@ After ADR 0090 was written (the judge's FIX on 91d5df51d, 2027-01-01). All taken
 - *"Others will not get it" had no source.* Moved to part 2.
 - *The rounding had no formula.* Given.
 - *The writer could write what its reader refuses.* The writer keeps the limits and reads its file back. Checking the bundled countries against the limits showed three more refusals, now lifted:
-  a `bufferM` (seven countries), rings that cross (three), 2,003 points (Antarctica).
+  a `bufferM`, rings that cross, and more points than the cap.
+
+The judge's second look (53abac448): the six points hold, four edits. Taken: the cap is 4,000 points, checked against every bundled country and state (Nunavut has 3,250; Antarctica fits no
+area); what a reader who knows the sides learns, on a finer grid; the 99th percentile; the neighbourhood an outline moved away still tells. The mark stays when every corner was moved.
