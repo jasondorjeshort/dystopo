@@ -189,11 +189,10 @@ object SkyGround {
 
     /**
      * T623: a rise whose own point is water is land when its ground lies more than this above the eye: a level sheet of
-     * water is never seen from below it. The tolerance is for the elevation data's error at a lake's shore. Measured at `lake-louise` (`devtool panorama --water`,
-     * `aboveEye.byHeightM`; a viewer on the east shore, a few metres above the lake): of the lake's rises above the eye 33
-     * read up to 2 m above it, one the next metre and 6 from 3 to 10 m (the steep shore under the lake's polygon), so the
-     * lake's own reading ends at 2 m. What the tolerance keeps is drawn up to the eye's level only ([topOf]), so no water
-     * stands above the level whatever the error.
+     * water is never seen from below it. The tolerance is for the elevation data's error at a lake's shore. Measured at
+     * `lake-louise` (`devtool panorama --water`, `aboveEye.byHeightM`; the viewer beside the lake): of the lake's 40 rises
+     * above the eye 33 read up to 2 m above it, one the next metre and 6 from 3 to 10 m. What the tolerance keeps is drawn up
+     * to the eye's level only ([topOf]), so no water stands above the level whatever the error.
      */
     const val EYE_TOLERANCE_M = 2.0
 

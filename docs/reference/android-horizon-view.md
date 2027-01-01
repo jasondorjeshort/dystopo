@@ -753,10 +753,11 @@ KDoc in `PanoramaRoutes.kt` and `HorizonRoutes.kt`; shared `horizon/SkyGround.kt
   sample before was the rise before, and of the step only where water no higher than the land at either end could clear
   the line of sight over the rise before (`SkyGround.waterSeen`: none above the eye's level; from just past the rise before
   when looking down). T623: no water stands above the eye's level. A rise whose own point is water more than 2 m above the
-  eye is land (`SkyGround.EYE_TOLERANCE_M`, for the elevation's error at a shore, measured at `lake-louise`: 33 of the
-  lake's rises above the eye read within 2 m of it, 7 from there to 10 m); what the 2 m keep is drawn up to the level only. Water
-  found along the step ends at the height it is seen at, not at the far bank. Rivers follow the rule too, so a steep river
-  seen from below is land. A rise whose sample before lay hidden (behind a ridge) is looked up at its own point only: the record
+  eye is land (`SkyGround.EYE_TOLERANCE_M`, for the elevation's error at a shore, measured at `lake-louise`: of the lake's
+  40 rises above the eye 33 read within 2 m of it, 7 from there to 10 m); what the 2 m keep is drawn up to the level only.
+  Water found along the step ends at the height it is seen at, not at the far bank. Rivers follow the rule too, so a steep
+  river seen from below is land. Seen at `kona-lava-plain`: ponds up the slope, some 6 degrees above the level at 99 to 105
+  degrees, were drawn before and are not now. A rise whose sample before lay hidden (behind a ridge) is looked up at its own point only: the record
   keeps no hidden sample's height, so it cannot place where the line of sight meets the ground. An ocean rise more than 2 m
   from 0 m is land (rock under the ocean polygon; the DEM's sea reads within 2 m at 96.5 to 99.8 percent of the ocean rises
   at `cannon-beach`, `table-mountain` and `fiordland`, the next metre 0.06 to 0.16 percent). Measured (100 km, untouched to
