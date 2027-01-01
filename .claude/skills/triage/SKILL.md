@@ -1,6 +1,6 @@
 ---
 name: triage
-description: Read every untriaged file in docs/ideas/ against the code it names and write one block into each — a Plan: where the work is settled and pass-sized, a Question: with a blank Answer: where a choice is the owner's. Also runs the ADR 0012 scan (fired triggers, due predictions, fitness lines). Ends with the brainstorm offer (the `brainstorm` skill). Writes no code, deletes only an idea the code already has; the coordinator requests the push.
+description: Read every untriaged file in docs/ideas/ against the code it names and write one block into each — a Plan: where the work is settled and pass-sized, a Question: with a blank Answer: where a choice is the owner's. Also runs the ADR 0012 scan (fired triggers, due predictions, fitness lines). Ends with the brainstorm offer (the `brainstorm` skill). Writes no code, deletes only an idea the code already has or the owner said no to, pushes nothing itself.
 ---
 
 # Triage
@@ -58,15 +58,13 @@ and its three blocks is `docs/ideas/README.md`; read it first.
      and leave `Answer:` blank on its own line. "Not worth building" is always a Question with a
      recommendation, never a deletion.
    - Already in the code: say so in the commit message and delete the file. This is the one
-     deletion triage makes, and it is a fact about the tree.
+     deletion steps 3 to 7 make, and it is a fact about the tree.
 6. Append the block to the end of the file, below `## Open` if present. Keep the file under the
    300-line guideline. Do not rewrite the idea above it. A block written on a file that carries `New:` lines
    takes them in and removes them, a first block included.
 7. Commit each file alone, through whoever the policy lets commit (`.claude/hooks/policy.json`;
-   in the base that is the `runner` unless the `commit` skill's brief names another), with a
-   one-line subject naming the idea and the block written; the body carries the reason a Question
-   is the owner's. Do not push from this step: once the blocks are committed (step 10's too), the
-   coordinator requests the push at once, unless a push hold stands, and a pusher agent runs it.
+   the `runner` unless the `commit` skill's brief names another), with a one-line subject naming the
+   idea and the block written; the body carries the reason a Question is the owner's. Do not push.
 8. The brainstorm offer (`brainstorm` skill), once the blocks are committed: one prompted offer per
    session. Whoever ran steps 3 to 7 lists up to nine candidates the reading suggested, one line and
    an anchor each; a subagent puts them in its report, since only the coordinator can ask the owner.
@@ -77,11 +75,16 @@ and its three blocks is `docs/ideas/README.md`; read it first.
    recorded at rest, added as entries, and left unanswered, and the candidates themselves (one line
    and an anchor each), when a subagent ran the triage.
 10. The coordinator turns each answered Question of step 3 (not an offer Question) into the block
-    its answer settles, replacing the Question and taking in any `New:` lines, one commit per file:
-    a `Plan:` when the answer settles the work; a `Waits:` quoting the owner's words with `(the
-    owner, <date>)` when it defers; the file deleted when the answer is a no, the words quoted in
-    the commit message. An answer that settles nothing gets a new Question naming what is still
-    open. Never a subagent: a `Waits:` and a no are the owner's (`.claude/rules/docs.md`, Queues).
+    its answer settles, replacing the Question and taking in any `New:` lines, one commit per file,
+    made as in step 7: a `Plan:` when the answer settles the work; a `Waits:` quoting the owner's
+    words with `(the owner, <date>)` when it defers; the file deleted when the answer is a no, the
+    words quoted in the commit message. An answer that settles nothing gets a new Question naming
+    what is still open. Never a subagent: a `Waits:` and a no are the owner's (`.claude/rules/docs.md`, Queues).
+11. The push, after every triage, answered Questions or none. When no block is left to commit, the
+    coordinator asks the owner for the push at once, naming any outgoing commit that is not this
+    triage's, unless the project's git section already grants the push; the pusher is briefed with
+    the owner's words quoted (the answer, or the grant), after the review has read the commits
+    (`commit` skill, Pushing).
 
 ## Bounds
 
