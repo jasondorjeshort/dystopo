@@ -4533,8 +4533,9 @@ def step_asks(ctx):
 # end T573c
 
 # T625
-OLD_SIZE = 40_000  # the bytes of a map tile, so that one tap brings 1,250
-OLD_M, OLD_WIDER_M = 14_000, range(20_000, 36_000, 1_000)  # the circle whose tiles are made old, and those tried for the wider one
+OLD_SIZE = 2_000  # the bytes of a map tile: the taps go by the tiles, 85 of a z11 square
+OLD_SQUARES, OLD_WIDER = (6, 5), 13  # the z11 squares, east by north, whose tiles are made old in one tap; how many north once widened: two taps, and three with the old ones
+OLD_AT, OLD_VIEW = (46.55, -121.70), (46.55, -121.70, 5.9)  # the middle of its southern side, south of the public Rainier; the camera that has the wider one above the card
 OLD_SAID = re.compile(r"so it takes about (\d+) taps\. ")
 
 
@@ -4551,7 +4552,7 @@ def old_problems(o):
         bad.append(f"{o['said']} taps said and {len(o['taps'])} used: {o['taps']}")
     if o["again"]:
         bad.append(f"{o['again']} tiles asked for that were on the phone")
-    if o["state"] != "Saved" or not o["newer"]["after"]:
+    if o["state"] != "Update available" or not o["newer"]["after"]:
         bad.append(f"after them the row says {o['state']!r}, and {o['newer']['after']} blocks are old")
     u = o["update"]
     if u["lacks"] or u["newer"] or u["state"] != "Saved":
@@ -4559,32 +4560,47 @@ def old_problems(o):
     return ["old tiles: " + b for b in bad]
 
 
+def squares_ring(at, east, north):
+    """A rectangle's corners (lat, lon) inside the outer ones of [east] by [north] z11 squares, the southernmost row through [at], which is in the middle
+    from west to east: north-west, north-east, south-east, south-west."""
+    n = 1 << 11
+    x = math.floor((at[1] + 180) / 360 * n) - east // 2
+    y = math.floor((1 - math.asinh(math.tan(math.radians(at[0]))) / math.pi) / 2 * n)
+    p = lambda px, py: (round(math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * py / n)))), 6), round(px / n * 360 - 180, 6))
+    west, far, top, foot = x + 0.3, x + east - 0.3, y - north + 1.3, y + 0.7
+    return [p(west, top), p(far, top), p(far, foot), p(west, foot)]
+
+
 def edit_old(ctx, frames):
-    """T625: a circle around the public Rainier from the stand-in of the public source, whose map tiles are then made old; they have no version. Widened it
-    asks for the new ground alone, in as many taps as the card said, Save and Continue; "Download again" then asks for the old ones."""
+    """T625: a rectangle around the public Rainier from the stand-in of the public source, whose map tiles are then made old; they have no version. Its
+    northern corners dragged on, it asks for the new ground alone, in as many taps as the card said, Save and Continue; Update then asks for the old ones."""
     newer = lambda area: ctx.ask(f"/areas/cells?id={urllib.parse.quote(area)}", timeout=120)["standing"]["newer"]
+    act = lambda area, action: ctx.ask(f"/areas/rows/action?id=area:{area}&action={urllib.parse.quote(action)}", "POST", 120)
     ctx.clear()
     with StandIn(ctx, OLD_SIZE) as at:
-        q = f"around={GRANT_AT[0]},{GRANT_AT[1]}&radiusM={OLD_M}&detail=medium&name=T625%20old"
+        ring = ";".join("%s,%s" % p for p in squares_ring(OLD_AT, *OLD_SQUARES))
+        q = f"ring={urllib.parse.quote(ring)}&minZoom=8&maxZoom=14&demMaxZoom=8&name=T625%20old"  # the stand-in has no elevation to give
         area = ctx.ask("/areas/download?parts=before&made=1&state=partial&" + q, "POST", 120)["id"]
         ctx.ask(f"/areas/{area}/retry", "POST", 120)
         ctx.whole(area, "the area whose tiles get old")
         row_built(ctx, area)
         aged = ctx.ask(f"/areas/fixture/older?id={urllib.parse.quote(area)}&blocks=1000&version=none", "POST", 300)["blocks"]
         o = {"size": at.made.size, "aged": len(aged), "newer": {"before": newer(area)}}
-        ctx.ask(f"/areas/rows/action?id=area:{area}&action={urllib.parse.quote('Edit shape')}", "POST", 120)
-        ctx.ask("/areas/picker?wait=60000", timeout=120)
+        act(area, "Edit shape")
+        j = ctx.ask("/areas/picker?wait=60000", timeout=120)
         had = on_phone(ctx)
         o["held"] = len(had)
-        for radius in OLD_WIDER_M:
-            j = ctx.ask(f"/areas/picker?radiusM={radius}&wait=60000", "POST", 120)
-            n = j["editing"]["downloadMapTiles"]
-            if taps_for(n, o["size"]) == 2 and taps_for(n + len(had), o["size"]) > 2:
-                break
-        time.sleep(2)  # the new circle drawn
+        ctx.ask(f"/camera?lat={OLD_VIEW[0]}&lon={OLD_VIEW[1]}&zoom={OLD_VIEW[2]}", "POST")
+        ctx.still()
+        corners = j["drawing"]["ring"]
+        top = squares_ring(OLD_AT, OLD_SQUARES[0], OLD_WIDER)[:2]
+        for i in sorted(range(len(corners)), key=lambda i: -corners[i][0])[:2]:
+            to = min(top, key=lambda p: abs(p[1] - corners[i][1]))
+            j = ctx.ask(f"/areas/draw/touch?op=drag&index={i}&to={to[0]},{to[1]}&wait=60000", "POST", 120)
+        ctx.still()
         frames.append(ctx.window("edit-old-widened"))
         said = OLD_SAID.search(j["tapsLine"] or "")
-        o.update(radiusM=radius, said=int(said[1]) if said else None, tapsLine=j["tapsLine"], shown={k: j["editing"].get(k) for k in ("downloadTiles", "downloadMapTiles", "downloadBytes", "renewsTiles", "renewsLine")})
+        o.update(said=int(said[1]) if said else None, tapsLine=j["tapsLine"], shown={k: j["editing"].get(k) for k in ("downloadTiles", "downloadMapTiles", "downloadBytes", "renewsTiles", "renewsLine")})
         at.log(clear=True)
         area = ctx.ask("/areas/picker/download", "POST", 600)["id"]
         at.settled(area)
@@ -4593,14 +4609,20 @@ def edit_old(ctx, frames):
         ctx.ask(f"/areas/ui?show=true&detail=area:{area}", "POST")
         time.sleep(1.5)
         frames.append(ctx.window("edit-old-continue"))
+        while "Continue" in row_of(ctx, area)["actions"] and len(o["taps"]) < 5:  # not [continued]: with its old tiles the finished row never says "Saved"
+            have = on_phone(ctx)
+            at.log(clear=True)
+            act(area, "Continue")
+            at.settled(area)
+            got = at.asked()
+            o.update(taps=o["taps"] + [got["asked"]], again=o["again"] + len(got["tiles"] & have), state=row_built(ctx, area))
+        time.sleep(1.5)
+        frames.append(ctx.window("edit-old-saved"))
         ctx.ask("/packs/ui?show=false", "POST")
-        if o["state"] != "Saved":
-            rest = continued(ctx, at, area)
-            o.update(taps=o["taps"] + rest["taps"], again=o["again"] + rest["again"], state=rest["state"])
         o["newer"]["after"] = newer(area)
         o["row"] = row_of(ctx, area)
         at.log(clear=True)
-        ctx.ask(f"/areas/rows/action?id=area:{area}&action={urllib.parse.quote('Download again')}", "POST", 120)
+        act(area, "Update")
         at.settled(area)
         # the blocks made old: z11 with the zooms under it, and the overview's single tiles
         old = {"/".join(k.split("/")[1:]) for k in aged}
@@ -4610,7 +4632,7 @@ def edit_old(ctx, frames):
             d = max(z - 11, 0)
             return f"{z - d}/{x >> d}/{y >> d}" in old
         asked = at.asked()["tiles"]
-        o["update"] = {"asked": len(asked), "lacks": len([t for t in had if was_aged(t) and t not in asked]), "newer": newer(area), "state": row_built(ctx, area)}
+        o["update"] = {"asked": len(asked), "lacks": len([t for t in had if was_aged(t) and t not in asked]), "newer": newer(area), "state": row_built(ctx, area), "actions": row_of(ctx, area)["actions"]}
     ctx.clear()
     return o
 # end T625

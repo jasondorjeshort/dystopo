@@ -514,18 +514,23 @@ class EditShape(unittest.TestCase):
             self.assertTrue(any(says in b for b in bad), (of, more, bad))
         self.assertEqual(len(part.edit_shape_problems({**self.GOOD, "guard": {**self.GUARD, "waited": {**self.REST, "came": 4}}})), 1)
 
-    OLD = {"size": 40_000, "aged": 9, "held": 800, "newer": {"before": 11, "after": 11}, "said": 2, "taps": [1250, 700], "again": 0, "state": "Saved",
-           "shown": {"downloadMapTiles": 1950, "renewsTiles": 0, "renewsLine": None}, "update": {"asked": 780, "lacks": 0, "newer": 0, "state": "Saved"}}
+    OLD = {"size": 2_000, "aged": 30, "held": 2560, "newer": {"before": 11, "after": 11}, "said": 2, "taps": [3000, 1090], "again": 0, "state": "Update available",
+           "shown": {"downloadMapTiles": 4090, "renewsTiles": 0, "renewsLine": None}, "update": {"asked": 2550, "lacks": 0, "newer": 0, "state": "Saved"}}
 
     def test_tiles_that_are_only_old(self):
         """T625"""
         self.assertEqual(part.old_problems(self.OLD), [])
-        for more, says in (({"taps": [1250, 1250, 250]}, "2 taps said and 3 used"), ({"again": 800}, "800 tiles asked for that were"), ({"held": 100}, "proves nothing"), ({"said": None}, "proves nothing"), ({"aged": 0}, "0 blocks made old"),
-                           ({"shown": {**self.OLD["shown"], "renewsTiles": 800, "renewsLine": "Includes 800"}}, "Includes 800"), ({"state": "Update available"}, "after them the row"),
+        for more, says in (({"taps": [3000, 3000, 640]}, "2 taps said and 3 used"), ({"again": 800}, "800 tiles asked for that were"), ({"held": 100}, "proves nothing"), ({"said": None}, "proves nothing"), ({"aged": 0}, "0 blocks made old"),
+                           ({"shown": {**self.OLD["shown"], "renewsTiles": 800, "renewsLine": "Includes 800"}}, "Includes 800"), ({"state": "Saved"}, "after them the row"),
                            ({"newer": {"before": 11, "after": 0}}, "0 blocks are old"), ({"update": {**self.OLD["update"], "lacks": 3}}, "the update")):
             bad = part.old_problems({**self.OLD, **more})
             self.assertTrue(any(says in b for b in bad), (more, bad))
         self.assertEqual(len(part.edit_shape_problems({**self.GOOD, "old": {**self.OLD, "again": 1}})), 1)
+        square = lambda p: (math.floor((p[1] + 180) / 360 * 2048), math.floor((1 - math.asinh(math.tan(math.radians(p[0]))) / math.pi) / 2 * 2048))
+        (x0, y0), (x1, _), (_, y1), south_west = map(square, part.squares_ring(part.OLD_AT, *part.OLD_SQUARES))
+        self.assertEqual((x1 - x0 + 1, y1 - y0 + 1, south_west), (*part.OLD_SQUARES, (x0, y1)))
+        top = square(part.squares_ring(part.OLD_AT, part.OLD_SQUARES[0], part.OLD_WIDER)[0])
+        self.assertEqual((top[0], y1 - top[1] + 1), (x0, part.OLD_WIDER))
 
     def test_a_larger_tile_is_the_same_picture(self):
         """T619"""
