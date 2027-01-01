@@ -1,13 +1,14 @@
 # Wave 63
 
-Updated: 2027-01-01, at commit c32defeea, by the wave 63 session (main session, second clone)
-Summary: active; fixes seen on the phone, elevation call-outs, volume keys, the map data's age; T634 merged, eight branches built
+Updated: 2027-01-01, at commit 7a7a0a067, by the wave 63 session (main session, second clone)
+Summary: active; fixes seen on the phone, elevation call-outs, volume keys, map age; T634 and T624 merged, seven branches built
 Resume: the wave 63 section of `docs/TASKS.md`, `docs/reference/machines.md` (the second PC), the `wave` and `brief` skills; on this PC `out/w63/` of the second clone (gitignored: `brief-common.md`, premise checks, surveys, both critics)
 
 ## Now
 
-- `main` is this wave's (no hold); T634 (ADR 0090, design only) is merged. The weekly meter read 14 at 11:50. The PC's memory is the limit: two heavy lanes at most, and the gate read "hold" most of the morning.
-- **Agents at work when this was written:** T625 (8b6ace2f1, device steps on its emulator), T632a (4cd6e01da, no report yet), T624 (374ccc78a, no report yet).
+- `main` is this wave's (no hold); T634 (ADR 0090, design only) and T624 are merged. The weekly meter read 14 at 11:50. The PC's memory is the limit: two heavy lanes at most, and the gate read "hold" most of the morning.
+- The PC restarted without a shutdown at 12:18 on 2027-01-01 (cause unknown: no blue screen, 13 GB free and the processor at 95 to 99 % for four minutes before); no commit was lost.
+- **Agents at work when this was written:** T625 (8b6ace2f1: verified but for `edit-sizes`, where circle `flat` read 0 tiles fetched of 1,060; its writer looks for the cause), T632a (4cd6e01da, its device proof and two recordings).
 - **Coded and pushed, `check` green, device steps left** (none verified; each needs a rebase as the others merge, since most touch `tools/areas-part.py` or `tools/sweep.ps1`):
   - T638 (ce2d7e4a1): `area-readers` and its neighbour, `picks.looks`, its finding set to resolved, the measured seconds in `tools/sweep.ps1`.
   - T637 (9d259d6df): `areas-part.py --steps area-readers,route-pieces`, the frame `credit-part-download`.
