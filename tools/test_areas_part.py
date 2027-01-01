@@ -107,6 +107,12 @@ class AreaReaders(unittest.TestCase):
         self.assertEqual(len(part.card_problems({**now, "waterMarkers": 0})), 1)
         self.assertEqual(len(part.card_problems({**now, "summary": part.NOT_MAPPED, "drawnSummary": part.NOT_MAPPED, "count": 0, "waterMarkers": 0})), 1)
 
+    def test_the_first_start_card_over_a_stopped_download(self):  # T637
+        gone = {"mapHolds": {"areas": 1}, "mapMessage": "none", "cardVisible": False}
+        self.assertEqual(part.part_card_problems(gone), [])
+        self.assertEqual(len(part.part_card_problems({"mapHolds": {"areas": 0}, "mapMessage": "nothingHeld", "cardVisible": True})), 2)
+        self.assertEqual(len(part.part_card_problems({**gone, "cardVisible": None})), 1)
+
     def test_credits(self):
         cases = {"area": {"line": "\u00a9 OpenStreetMap contributors", "drawsOsm": True}, "overview": {"line": "Natural Earth", "drawsOsm": False}}
         self.assertEqual(part.credit_problems(cases), [])

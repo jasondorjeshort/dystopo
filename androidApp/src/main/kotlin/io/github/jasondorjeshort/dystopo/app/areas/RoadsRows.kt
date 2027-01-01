@@ -82,21 +82,21 @@ object RoadsRows {
     fun sizeOf(code: String): Pair<Int, Long>? = sizeByCode[code] ?: Countries.byCode(code)?.let { RoadsLayer.roadsArea(it) }?.let { RoadsLayer.estimate(it) }?.also { sizeByCode[code] = it }
 
     /**
-     * The areas the offers come from: the user's areas kept as tiles (whole or in part), not a roads row, not a sky view's read, not
-     * at z7 alone (a "Main roads only" area holds its own roads).
+     * The areas the offers come from: the user's areas kept as tiles (whole or in part, [Areas.holds]), not a roads row, not a sky view's read, not
+     * at z7 alone (a "Main roads only" area holds its own roads), and not one whose [first] download is at work.
      */
-    fun holders(records: List<Areas.Record>): List<Areas.Record> = records.filter { r ->
+    fun holders(records: List<Areas.Record>, first: (Areas.Record) -> Boolean = Areas::firstUnderWay): List<Areas.Record> = records.filter { r ->
         r.pack == null && r.opaque == null && r.area.shape !is AreaShape.Box && !RoadsLayer.roadsOnly(r.area) &&
-            !Areas.peakNames(r) && (Areas.keptWhole(r) || r.heldInPart || r.state == "partial" && r.bytes > 0)
+            !Areas.peakNames(r) && (Areas.keptWhole(r) || Areas.holds(r) && !first(r))
     }
 
     /**
-     * Whether the main roads that [r] holds make long routes: [Areas.keptWhole], or, T575, what is here of an unfinished area ([Areas.heldInParts])
+     * Whether the main roads that [r] holds make long routes: [Areas.keptWhole], or, T575, what is here of an unfinished area ([Areas.holds], also of one the user stopped)
      * that is no country's roads row: a "Main roads only" area that was made larger keeps its routes until the rest has
      * come; not a sky view's read; at z7 among its held zooms, so the roads rows and the areas at z7 alone.
      */
     fun feeds(r: Areas.Record): Boolean =
-        r.pack == null && r.opaque == null && !Areas.peakNames(r) && (Areas.keptWhole(r) || Areas.heldInParts(r) && (r.heldInPart || countryOf(r) == null)) &&
+        r.pack == null && r.opaque == null && !Areas.peakNames(r) && (Areas.keptWhole(r) || Areas.holds(r) && (r.heldInPart || countryOf(r) == null)) &&
             r.heldArea.osmZooms()?.contains(RoadsLayer.ZOOM) == true
 
     /** The roads rows among [records], with their countries. */

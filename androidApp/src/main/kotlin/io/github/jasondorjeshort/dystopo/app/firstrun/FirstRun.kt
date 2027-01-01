@@ -225,8 +225,8 @@ object FirstRun {
 
     private fun areaUnderWay(): Boolean = areaId?.let { Areas.get(it) }?.let { firstMap(it).downloading } == true
 
-    /** The areas of tiles that are on their way to be a map of this phone, or failed to be one (T590b: the card's own also with a part saved): with no map held, the first map is among them. */
-    private fun waiting(): List<Areas.Record> = Areas.list.filter { it.pack == null && it.opaque == null && drawsMap(it) && (!MapMessage.heldArea(it) || MapMessage.unfinishedInPart(it, AreaDownload::isUnderWay) && it.id in own) }
+    /** The areas of tiles that are on their way to be a map of this phone, or failed to be one (T590b: the card's own also with a part saved, T637: and while it is tried again): with no map held, the first map is among them. */
+    private fun waiting(): List<Areas.Record> = Areas.list.filter { it.pack == null && it.opaque == null && drawsMap(it) && (!MapMessage.heldArea(it) || MapMessage.open(it, AreaDownload::isUnderWay) && it.id in own) }
 
     private fun firstMap(r: Areas.Record): FirstMap {
         val job = AreaDownload.job?.takeIf { it.id == r.id && it.running }

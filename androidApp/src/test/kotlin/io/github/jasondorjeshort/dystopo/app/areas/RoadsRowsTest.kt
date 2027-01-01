@@ -31,7 +31,7 @@ class RoadsRowsTest {
     )
 
     private fun rec(a: AreaOfInterest, name: String = a.name ?: a.id, state: String = "done", bytes: Long = 30_000_000) =
-        Areas.Record(id = a.id, name = name, area = a, createdAt = 10, state = state, source = "x", bytes = bytes, estimateBytes = bytes, tiles = 331)
+        Areas.Record(id = a.id, name = name, area = a, createdAt = 10, state = state, source = "x", bytes = bytes, estimateBytes = bytes, tiles = if (bytes > 0) 331 else 0)
 
     @Test
     fun aRoadsRowIsToldByItsIdAndNoOtherAreaIs() {
@@ -54,7 +54,8 @@ class RoadsRowsTest {
         assertTrue(usOffer.bytes in 26_000_000L..45_000_000L, "${usOffer.bytes}")
         // Once the US row is on the phone (in any state) only Canada is offered; an area still downloading offers nothing.
         assertEquals(listOf("CAN"), RoadsRows.offers(listOf(rec(paradise), rec(glacier), rec(usRoads, us.name, state = "pending"))).map { it.country })
-        assertEquals(emptyList(), RoadsRows.offers(listOf(rec(paradise, state = "downloading"))))
+        assertEquals(emptyList(), RoadsRows.offers(listOf(rec(paradise, state = "downloading", bytes = 0))))
+        assertEquals(emptyList(), RoadsRows.holders(listOf(rec(paradise, state = "downloading")), first = { true }), "its first download brings them")
         // The rows themselves and the areas at z7 alone offer nothing.
         assertEquals(emptyList(), RoadsRows.offers(listOf(rec(usRoads, us.name))))
     }
@@ -103,9 +104,14 @@ class RoadsRowsTest {
     @Test
     fun anAreaHeldInPartIsOfferedItsRoads() {
         val part = rec(paradise, "Paradise", state = "partial")
-        assertEquals(emptyList(), RoadsRows.holders(listOf(part.copy(bytes = 0))))
+        assertEquals(emptyList(), RoadsRows.holders(listOf(part.copy(bytes = 0, tiles = 0))))
         assertEquals(listOf(part.id), RoadsRows.holders(listOf(part.copy(bytes = 0, heldInPart = true))).map { it.id })
         assertEquals(listOf(part.id), RoadsRows.holders(listOf(part)).map { it.id }, "and so is one of today's that stopped halfway")
+        // T637: whatever its download does
+        for (s in listOf("cancelled", "downloading", "pending")) {
+            assertEquals(listOf(part.id), RoadsRows.holders(listOf(part.copy(state = s))).map { it.id }, s)
+            assertEquals(emptyList(), RoadsRows.holders(listOf(part.copy(state = s, bytes = 0, tiles = 0))), s)
+        }
     }
 
     /** T583a: "Edit shape" made a "Main roads only" area larger: long routes go over the roads it holds while the rest waits, and while it is fetched. */
@@ -115,10 +121,13 @@ class RoadsRowsTest {
         assertTrue(RoadsRows.feeds(roads))
         assertTrue(RoadsRows.feeds(roads.copy(state = "partial")))
         assertTrue(RoadsRows.feeds(roads.copy(state = "downloading")), "its pass runs")
-        assertFalse(RoadsRows.feeds(roads.copy(state = "downloading", bytes = 0)), "a new area holds nothing yet")
-        assertFalse(RoadsRows.feeds(roads.copy(state = "pending", bytes = 0)))
+        assertTrue(RoadsRows.feeds(roads.copy(state = "cancelled", cancelled = true)), "T637: the user stopped it")
+        assertTrue(RoadsRows.feeds(roads.copy(state = "pending")), "T637: it waits")
+        assertFalse(RoadsRows.feeds(roads.copy(state = "cancelled", cancelled = true, bytes = 0, tiles = 0)))
+        assertFalse(RoadsRows.feeds(roads.copy(state = "downloading", bytes = 0, tiles = 0)), "a new area holds nothing yet")
+        assertFalse(RoadsRows.feeds(roads.copy(state = "pending", bytes = 0, tiles = 0)))
         assertFalse(RoadsRows.feeds(rec(paradise, state = "downloading")), "no main roads of its own")
-        for (s in listOf("partial", "downloading")) assertFalse(RoadsRows.feeds(rec(usRoads, us.name, state = s)), "a country's roads count once they are whole: $s")
+        for (s in listOf("partial", "downloading", "cancelled", "pending")) assertFalse(RoadsRows.feeds(rec(usRoads, us.name, state = s)), "a country's roads count once they are whole: $s")
         assertTrue(RoadsRows.feeds(rec(usRoads, us.name)))
     }
 

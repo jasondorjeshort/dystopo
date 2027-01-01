@@ -869,10 +869,17 @@ object Areas : VersionPins {
     fun keptWhole(r: Record): Boolean = r.pack == null && r.opaque == null && (r.state == "done" || r.raise != null || AreaDownload.updatingElevation(r.id))
 
     /**
-     * T583a: [r] is not finished and keeps what it holds: a part that an older app saved, or an area that waits for the rest or whose
-     * download runs ([unfinished]) with something of it on the phone. A new area that holds nothing yet is not one.
+     * T637: something of [r] is on the phone, by what its record says it holds and whatever its download does: finished, running, waiting, stopped
+     * or cancelled. Where the record leaves it open (a cursor, of an app before the blocks) it holds something. Not for what goes on by
+     * itself, which is [unfinished]'s question. Pure, tested.
      */
-    fun heldInParts(r: Record): Boolean = r.pack == null && r.opaque == null && (r.heldInPart || unfinished(r) && r.bytes > 0)
+    fun holds(r: Record): Boolean = r.state == "done" || r.bytes > 0 || r.tiles > 0 || r.cursor != null || r.heldInPart
+
+    /**
+     * T637: the download at work on [r] is its first. Its record then looks like that of an area that goes on or was made larger, but it is no map yet
+     * (T332: the first-run card shows its progress), and the roads that came with its tap are not offered (T434).
+     */
+    fun firstUnderWay(r: Record): Boolean = r.state == "downloading" && AreaDownload.job?.let { it.id == r.id && it.running && it.isNew } == true
 
     /**
      * T403: [r] keeps an online read of peak names (`OnlinePeaks.isPeakRecord`): a row of its own kind, listed in Offline maps

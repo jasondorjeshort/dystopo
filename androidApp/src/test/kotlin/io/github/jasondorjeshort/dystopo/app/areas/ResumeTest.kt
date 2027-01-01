@@ -88,6 +88,16 @@ class ResumeTest {
         assertEquals(RESUME_STOPPED, last.error)
     }
 
+    /** T637: a cancelled area with something saved is a map of the phone, and still goes on by its own tap alone. */
+    @Test
+    fun aCancelledAreaThatHoldsSomethingIsNotResumedByItself() {
+        val r = record("c", "cancelled", cancelled = true).copy(bytes = 1_000_000L, tiles = 40)
+        assertTrue(io.github.jasondorjeshort.dystopo.app.firstrun.MapMessage.heldArea(r))
+        assertFalse(unfinished(r))
+        for (present in listOf(true, false)) decide(listOf(r), null, 1_000L, 2048, userPresent = present).let { assertNull(it.start); assertTrue(it.unfinished.isEmpty()) }
+        assertFalse(goesOn(r, 2048))
+    }
+
     @Test
     fun theCheckStartsTheOldestReadyAreaAndLeavesTheRest() {
         val now = 1_000_000L

@@ -1,5 +1,6 @@
 package io.github.jasondorjeshort.dystopo.app.firstrun
 
+import io.github.jasondorjeshort.dystopo.app.areas.Areas
 import io.github.jasondorjeshort.dystopo.app.areas.AutoResume
 import io.github.jasondorjeshort.dystopo.app.areas.RESUME_INTERRUPTED
 import io.github.jasondorjeshort.dystopo.app.areas.RESUME_PAUSED
@@ -73,30 +74,36 @@ enum class MapMessage(val code: String, val firstRun: Boolean, val hidesControls
             io.github.jasondorjeshort.dystopo.app.online.OnlineTiles.WIDER,
         )
 
-        /** Pure, tested: a downloaded area counts once it holds tiles: done, or stopped part way (an area that became a pack is a region). */
-        fun heldArea(state: String, isPack: Boolean, empty: Boolean = false): Boolean = !isPack && (state == "done" || state == "partial" && !empty)
+        /**
+         * T637: a downloaded area counts once something of it is on the phone ([Areas.holds]), also while it goes on, waits or was cancelled. Not one whose
+         * [first] download is at work, nor one that an older app left as failed: the card speaks of them. An area that became a pack is a region. Pure, tested.
+         */
+        fun heldArea(r: Areas.Record, first: Boolean = Areas.firstUnderWay(r)): Boolean = r.pack == null && !first && r.state !in FAILED && Areas.holds(r)
 
-        /** [r] by its record. One that stopped before anything of it was saved is no map; where the record leaves that open (a build before the blocks) it is one. */
-        fun heldArea(r: io.github.jasondorjeshort.dystopo.app.areas.Areas.Record): Boolean =
-            heldArea(r.state, r.pack != null, empty = r.bytes == 0L && r.tiles == 0 && r.cursor == null && !r.heldInPart)
+        /** T637: what an older app wrote of a download that failed or was refused; today's stay "partial". */
+        private val FAILED = setOf("failed", "refused")
 
         /**
          * T590b (the owner, 2026-12-30): no area of [records] is whole, and one that the card started ([own], read only when it matters) downloads or
          * stopped with an error, tapped again or not ([unfinishedInPart]). Tiles from merely looking at the map count as saved, so without this the card left at nearly
          * every failure, and nothing on the map said so. An area cancelled, or cut short by the app's end or the background, is not meant. Pure, tested.
          */
-        internal fun firstUnfinished(records: List<io.github.jasondorjeshort.dystopo.app.areas.Areas.Record>, tapped: (String) -> Boolean, own: () -> Set<String>): Boolean {
+        internal fun firstUnfinished(records: List<Areas.Record>, tapped: (String) -> Boolean, own: () -> Set<String>): Boolean {
             if (records.any { it.isWhole || it.raise != null }) return false // while detail is added the old one is whole
-            val open = records.filter { !it.cancelled && (it.state == "pending" || it.state == "downloading" || unfinishedInPart(it, tapped)) }
+            val open = records.filter { open(it, tapped) }
             return open.isNotEmpty() && own().let { ids -> open.any { it.id in ids } }
         }
 
+        /** T637: [r] is to be a map still: it waits, downloads or [unfinishedInPart]. The card, where it is the card's own, stays for it and speaks of it. Pure, tested. */
+        internal fun open(r: Areas.Record, tapped: (String) -> Boolean): Boolean =
+            !r.cancelled && (r.state == "pending" || r.state == "downloading" || unfinishedInPart(r, tapped))
+
         /** T590b: [r] failed with a part saved, or that was tapped again and its download has not begun ([tapped]: of its id; the tap clears the error). Pure, tested. */
-        internal fun unfinishedInPart(r: io.github.jasondorjeshort.dystopo.app.areas.Areas.Record, tapped: (String) -> Boolean): Boolean =
+        internal fun unfinishedInPart(r: Areas.Record, tapped: (String) -> Boolean): Boolean =
             failedInPart(r) || r.state == "partial" && !r.cancelled && r.error == null && tapped(r.id)
 
         /** T590b: [r] has a part of its tiles and stopped with an error; its limit of tiles for one tap is none. Pure, tested. */
-        internal fun failedInPart(r: io.github.jasondorjeshort.dystopo.app.areas.Areas.Record): Boolean =
+        internal fun failedInPart(r: Areas.Record): Boolean =
             r.state == "partial" && !r.cancelled && r.error != null && r.error != RESUME_INTERRUPTED && r.error != RESUME_PAUSED && r.autoResume?.stopped != AutoResume.STOP_CAP
     }
 }

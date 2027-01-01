@@ -1,5 +1,7 @@
 package io.github.jasondorjeshort.dystopo.app.firstrun
 
+import io.github.jasondorjeshort.dystopo.app.areas.Areas
+import io.github.jasondorjeshort.dystopo.app.areas.DownloadCursor
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -97,14 +99,22 @@ class MapMessageTest {
         assertFalse(MapMessage.covers(listOf(rainier), PackBounds(178.0, -20.0, -178.0, -15.0)))
     }
 
+    private fun area(state: String, bytes: Long = 0L) =
+        Areas.Record(id = "a", name = "Paradise", area = aroundMeArea(paradise, "Paradise"), createdAt = 1L, state = state, bytes = bytes)
+
+    /** T637: what an area holds decides, not how its download stands; one that failed keeps the card as before (T332). */
     @Test
     fun whichAreasCount() {
-        assertTrue(MapMessage.heldArea("done", isPack = false))
-        assertTrue(MapMessage.heldArea("partial", isPack = false))
-        assertFalse(MapMessage.heldArea("partial", isPack = false, empty = true)) // stopped before anything came
-        assertFalse(MapMessage.heldArea("tiles", isPack = false)) // still downloading: the card's progress line says so
-        assertFalse(MapMessage.heldArea("failed", isPack = false))
-        assertFalse(MapMessage.heldArea("cancelled", isPack = false))
-        assertFalse(MapMessage.heldArea("done", isPack = true)) // a pack area is a region, counted there
+        for (s in listOf("partial", "cancelled", "downloading", "pending")) {
+            assertTrue(MapMessage.heldArea(area(s, bytes = 1L)), s)
+            assertTrue(MapMessage.heldArea(area(s).copy(tiles = 1)), s)
+            assertTrue(MapMessage.heldArea(area(s).copy(heldInPart = true)), s)
+            assertTrue(MapMessage.heldArea(area(s).copy(cursor = DownloadCursor(null))), s)
+            assertFalse(MapMessage.heldArea(area(s)), "$s before anything came")
+        }
+        assertFalse(MapMessage.heldArea(area("downloading", bytes = 1L), first = true)) // its first download: the card shows its progress
+        assertTrue(MapMessage.heldArea(area("done")))
+        assertFalse(MapMessage.heldArea(area("failed", bytes = 1L)))
+        assertFalse(MapMessage.heldArea(area("done", bytes = 1L).copy(pack = "rainier"))) // a pack area is a region, counted there
     }
 }

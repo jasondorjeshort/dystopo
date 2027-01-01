@@ -163,6 +163,8 @@ class FirstRunChoicesTest {
         assertTrue(shows(record("partial", RESUME_STOPPED, bytes = mb)))
         assertTrue(shows(record("downloading", bytes = mb))) // tried again
         assertTrue(shows(record("pending", bytes = mb)))
+        for (s in listOf("downloading", "pending")) assertTrue(MapMessage.open(record(s, bytes = mb)) { false }, "T637: the card's line speaks of it: $s")
+        assertFalse(MapMessage.open(record("cancelled", bytes = mb).copy(cancelled = true)) { true })
         assertTrue(shows(failed, failed.copy(id = "b"))) // another part of a map is no whole one
 
         assertFalse(shows(failed, own = emptySet())) // not from the card

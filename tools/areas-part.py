@@ -867,6 +867,16 @@ def card_problems(card):
     return out
 
 
+def part_card_problems(first):
+    """T637: what is wrong with GET /firstrun over an area whose first download was stopped, offline and with no other map."""
+    bad = []
+    if not (first.get("mapHolds") or {}).get("areas"):
+        bad.append(f"part-download: the stopped area does not count as held: {first.get('mapHolds')}")
+    if first.get("mapMessage") != "none" or first.get("cardVisible") is not False:
+        bad.append(f"part-download: the first-start card shows: {first.get('mapMessage')}, card {first.get('cardVisible')}")
+    return bad
+
+
 def credit_problems(cases):
     """The credit line of each case that draws OpenStreetMap's data must name it. A case that says whose copies its view is drawn
     from (`of`: the start of their names, "" for any that is no map's) must have such ones: with none the line would go by what the
@@ -1004,6 +1014,10 @@ def step_area_readers(ctx):
         fx.network(dev, False)
         look(READERS, 11)
         credit("part-download", of=key)
+        # T637: the stopped download left a map, so the first-start card that stands over an empty phone is gone.
+        first = ctx.ask("/firstrun")
+        credits["part-download"]["firstRun"] = {k: first.get(k) for k in ("mapMessage", "cardVisible", "mapHolds")}
+        bad.extend(part_card_problems(first))
         fx.network(dev, True)
         ctx.ready()
         ctx.ask(f"/areas/{area}/retry", "POST", 120)
