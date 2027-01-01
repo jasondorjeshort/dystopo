@@ -72,6 +72,9 @@ Routing, search, Met and deletes keep the block's pick. A cut and join at the bo
   and 3. Where it would be worse the ground keeps its age, and the row shows it with "Update from <the source>".
 - *Newer* means a later data date, announced by a server or carried by the public host's build name; versions of two
   sources are never compared; without a date, fetched-at under ADR 0060's ages (30 days map, 365 elevation).
+  Amended 2026-12-31 (T626a, the coordinator; the owner's idea of 2026-12-29): the public host's build name is kept with each saved block and
+  shown as the map data's age, but a later build alone is never "newer": most of its tiles are the same bytes, and asking costs the free host a
+  request each. For the public map fetched-at and the 30 days decide; a server's announced data date still counts as before.
 - *Protected:* blocks and trunk files from any archive unpacked on the phone (an imported file, a pack), from a peer where the source has no such dataset, or of a pack still mounted, for as long
   as their own area holds them; when that area goes and another still wants the ground, they become ordinary and the
   confirmation says so.
