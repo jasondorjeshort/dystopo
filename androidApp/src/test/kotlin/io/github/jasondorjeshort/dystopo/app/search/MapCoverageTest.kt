@@ -47,9 +47,10 @@ class MapCoverageTest {
         assertNull(MapCoverage.searchSentence(MapCoverage.VECTOR, 3))
         assertEquals("no-match", MapCoverage.searchReason(MapCoverage.VECTOR, 0))
         assertEquals("No places match", MapCoverage.searchSentence(MapCoverage.VECTOR, 0))
-        // Hits of a map elsewhere do not hide why nothing here is searched.
+        // Hits of a map elsewhere: the reason still says that nothing here is searched, the box lets them speak (T639).
         assertEquals("tiles-only", MapCoverage.searchReason(MapCoverage.TILES_ONLY, 2))
-        assertEquals("Search needs an offline map or a downloaded area here; this view has map tiles only", MapCoverage.searchSentence(MapCoverage.TILES_ONLY, 2)) // T377
+        assertEquals("Search needs an offline map or a downloaded area here; this view has map tiles only", MapCoverage.searchSentence(MapCoverage.TILES_ONLY, 0)) // T377
+        assertNull(MapCoverage.searchSentence(MapCoverage.TILES_ONLY, 2))
         assertEquals("no-map", MapCoverage.searchReason(MapCoverage.NO_MAP, 0))
         assertEquals("No map data here to search", MapCoverage.searchSentence(MapCoverage.NO_MAP, 0))
     }

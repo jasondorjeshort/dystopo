@@ -998,11 +998,11 @@ enum class MapCoverage(val code: String) {
          */
         fun forRoute(c: MapCoverage, areaCovers: Boolean, roads: Boolean = true): MapCoverage = if (areaCovers) VECTOR else if (c == VECTOR && !roads) TILES_ONLY else c
 
-        /** Pure, tested: the search box's sentence for [c] with [hits] results (null: the results speak for themselves). */
+        /** Pure, tested: the search box's sentence for [c] with [hits] results (null: the results speak for themselves; T639: also where no map covers the view). */
         fun searchSentence(c: MapCoverage, hits: Int): String? = when (c) {
             VECTOR -> if (hits > 0) null else SEARCH_NO_MATCH
-            TILES_ONLY -> SEARCH_TILES_ONLY
-            NO_MAP -> SEARCH_NO_MAP
+            TILES_ONLY -> if (hits > 0) null else SEARCH_TILES_ONLY
+            NO_MAP -> if (hits > 0) null else SEARCH_NO_MAP
             LOOKING -> SEARCH_LOOKING
         }
     }

@@ -46,6 +46,17 @@ class SearchCoverageTest {
         assertEquals(MapCoverage.VECTOR, MapCoverage.forSearch(MapCoverage.VECTOR, areaCovers = false, looking = true))
     }
 
+    /** T639: results speak for themselves: no word of a missing map above them; that an area is still looked at stays, as more may come. */
+    @Test
+    fun aMissingMapIsNotNamedAboveResults() {
+        assertNull(MapCoverage.searchSentence(MapCoverage.TILES_ONLY, 3))
+        assertNull(MapCoverage.searchSentence(MapCoverage.NO_MAP, 3))
+        assertEquals(SEARCH_LOOKING, MapCoverage.searchSentence(MapCoverage.LOOKING, 3))
+        assertEquals(SEARCH_TILES_ONLY, MapCoverage.searchSentence(MapCoverage.TILES_ONLY, 0))
+        assertEquals(SEARCH_NO_MAP, MapCoverage.searchSentence(MapCoverage.NO_MAP, 0))
+        assertEquals(SEARCH_LOOKING, MapCoverage.searchSentence(MapCoverage.LOOKING, 0))
+    }
+
     /**
      * T391 (the closing sweep of wave 49, `features` search-tiles): with the pack off and the server unreachable the source
      * word at a place inside an area kept as tiles was `none`, so a route there read `no-map`; the area makes it `tiles-only`

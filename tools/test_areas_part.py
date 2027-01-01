@@ -940,11 +940,15 @@ class RoutePieces(unittest.TestCase):
             ({"zooms": {"W": 14, "E": 14}}, "deepest zooms"), ({"twice": ["Paradise"]}, "listed twice")))
 
     def test_what_the_search_box_gets_wrong(self):
-        good = {"rest": {"hits": "Paradise", "reads": 0}, "during": {"hits": "Longmire"}, "full": {"failed": 1, "files": 2, "shards": 0, "top": "Longmire", "tmp": [], "after": {"files": 0, "failed": 0}},
+        tiles, none = "Search needs an offline map or a downloaded area here; this view has map tiles only", "No map data here to search"
+        good = {"rest": {"hits": "Paradise", "reads": 0, "says": None}, "during": {"hits": "Longmire", "says": "Looking for places in the downloaded areas..."},
+                "frame": {"hits": "Longmire", "says": "Indexing places 40%"}, "full": {"failed": 1, "files": 2, "shards": 0, "top": "Longmire", "tmp": [], "after": {"files": 0, "failed": 0}},
                 "memory": {"fewer": 1, "files": 2, "after": {"fewer": 0, "files": 0}}, "damaged": {"rebuilt": 1, "top": "Longmire"},
                 "restart": {"rebuilt": 0, "blocksCounted": 0, "cutShort": False, "top": "Longmire"}}
         self.reds(part.box_problems, good, (
-            ({"rest": {"hits": "Paradise", "reads": 5}}, "5 indexes read"), ({"rest": {"hits": None, "reads": 0}}, "the box shows None"), ({"during": {"hits": None}}, "no hit while"),
+            ({"rest": {**good["rest"], "reads": 5}}, "5 indexes read"), ({"rest": {**good["rest"], "hits": None}}, "the box shows None"), ({"during": {"hits": None, "says": tiles}}, "no hit while"),
+            ({"rest": {**good["rest"], "says": tiles}}, "rest: above its results"), ({"during": {"hits": "Longmire", "says": none}}, "during: above its results"),
+            ({"frame": {"hits": "Longmire", "says": tiles}}, "frame: above its results"), ({"frame": {"hits": None, "says": None}}, "no results in the box as its frame"),
             ({"full": {**good["full"], "files": 1}}, "a full storage"), ({"full": {**good["full"], "failed": 0}}, "a full storage"), ({"full": {**good["full"], "tmp": ["files/search/shards/8-41-90-search.idx.tmp"]}}, "parts of files"), ({"full": {**good["full"], "after": {"files": 0, "failed": 1}}}, "room again"),
             ({"memory": {**good["memory"], "files": 0}}, "0 old files"), ({"memory": {**good["memory"], "after": {"fewer": 1, "files": 0}}}, "memory again"),
             ({"damaged": {"rebuilt": 0, "top": None}}, "damaged"), ({"restart": {**good["restart"], "cutShort": True}}, "after a start"), ({"restart": {**good["restart"], "blocksCounted": 9}}, "after a start")))
