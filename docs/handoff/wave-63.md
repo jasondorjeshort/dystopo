@@ -9,7 +9,7 @@ Resume: the wave 63 section of `docs/TASKS.md`, `docs/reference/machines.md` (th
 - Wave 62 is closed and its base update is in; `main` is this wave's.
 - Coded, pushed, `check` green, device steps still to run, then verification: `task/T604` (with T623), `task/T625`, `task/T630a`, `task/T637`, `task/T638`, `task/T639`. Each agent's report lists its device steps.
 - In work: T624, T632a.
-- T634: proposal 0090 is reviewed twice (`task/T634`) and waits for the owner's answer to its question 1 (how an area placed around a point is shared); then the ADR.
+- T634: proposal 0090 is reviewed twice (`task/T634`) and has the owner's answer to its question 1 (2027-01-01: 1a, an area placed around a point is shared as a larger box); the ADR for part 1, the file, is being written.
 - T628, then T626a, start once T625 is merged.
 
 ## Next
@@ -22,7 +22,6 @@ Resume: the wave 63 section of `docs/TASKS.md`, `docs/reference/machines.md` (th
 
 ## For the owner
 
-- Asked, no answer yet: T634's question 1, and whether T608 joins this wave.
 - To send when they like: the letter to the map host (`docs/operator/2026-12-22-send-the-letter-to-the-map-host.md`); no bulk read of its planet file until it answers.
 - Issue #39 stays open until a long route build has run on their phone. `task/T412` and `task/T402` stay unmerged on purpose.
 
