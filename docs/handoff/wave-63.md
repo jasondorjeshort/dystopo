@@ -14,6 +14,7 @@ Resume: the wave 63 section of `docs/TASKS.md`, `docs/reference/machines.md` (th
   - T639 (eba19b827): `search-box` with `search-detail`, the frame `search-box-building`, `GET /debug/startup` on API 35; the step must not pass with coverage `looking` or `vector`.
   - T604 with T623 (ff175cf74): `sky-water` with `horizon-down`, the frames `sky-water-panorama-sea` and `sky-water-horizon-sea-down` looked at for hairline seams, the seconds of `features-sky`. Water still lost below the eye is at most about 0.2 px: accepted.
   - T630a (79a44d478): `silent-server` red on an old build and green here (frame `silent-server-waiting`), `pieces-plan`, `pieces-waits`, the `works` leg on both.
+- Task worktrees are registered to the main checkout: a cleanup runs `tools\worktree-remove.ps1` and `git branch -d` from there, not from the second clone.
 
 ## Next
 
