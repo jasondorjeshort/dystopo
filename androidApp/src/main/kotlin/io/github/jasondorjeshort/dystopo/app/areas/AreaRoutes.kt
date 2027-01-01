@@ -261,7 +261,9 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   that tile is read from now with no network: `source`, `version`, `current`, `key`, `schema`). Debug builds:
  *   `POST /areas/fixture/older?id=<area>&blocks=<n>` writes the first n of the area's blocks again as version "0", long ago, and puts "0" in the record, as an
  *   Update cut short leaves an area; `POST /areas/fixture/cells?id=<area>&fail=<n>` does so with n map blocks and holds them back, as if three
- *   runs had failed on them. Both answer `blocks`, `older` and what `GET` says; 409 where no block is here as the source has it. `GET /areas/resume`
+ *   runs had failed on them. T625: `older?...&version=none` ages n
+ *   map blocks of a source that names no version of its map (the public one) and leaves them without one: old by age alone; the record stays as it is (`older` null).
+ *   Each of the three answers `blocks`, `older` and what `GET` says; 409 where no block is here as the source has it. `GET /areas/resume`
  *   has `chain.refusals` (each record whose download Android refused the foreground: `id`, `name`, `state`, `refusedAt`; it finishes once the
  *   app is opened); a record's `autoResume` carries `foregroundRefusedAt` while set.
  * - T443j (ADR 0071, the ledger's first build on a large store): `ledger.state` reads `building` while the ledger is built from the
@@ -874,7 +876,7 @@ private fun standingRoutes(r: Request): Response? {
             if (r.query["forget"] == "1") AreaCounts.forget()
             mapOf("holdMs" to AreaCounts.holdMs)
         }
-        "POST" to "/areas/fixture/older" -> makeOlder(id(), count("blocks"), heldBack = false)
+        "POST" to "/areas/fixture/older" -> makeOlder(id(), count("blocks"), heldBack = false, ageAlone = when (val v = r.query["version"]) { null -> false; "none" -> true; else -> throw IllegalArgumentException("version=none, not '$v'") })
         else -> return null
     })
 }
@@ -954,19 +956,23 @@ private fun servedJson(tile: String): Map<String, Any?> {
 /**
  * The first [n] of area [id]'s blocks that are here as the source has them now, written again as version "0", from before the age at which any
  * copy is old: an Update cut short leaves an area so. [heldBack]: map blocks alone, and three runs failed to renew them.
+ * T625: [ageAlone]: map blocks alone, of a source that names no version of its map: they stay without one, and only their age says anything.
  */
-private fun makeOlder(id: String, n: Int, heldBack: Boolean): Map<String, Any?> {
+private fun makeOlder(id: String, n: Int, heldBack: Boolean, ageAlone: Boolean = false): Map<String, Any?> {
     if (Areas.get(id) == null) throw NoSuchElementException("no area '$id'")
     val service = OnlineService.get()
     val source = service.fetcher?.sourceList?.firstOrNull() ?: throw IllegalStateException("no online source in use")
-    val here = AreaLoop.blocksOf(id).asSequence().filter { !heldBack || it.key.layer == BlockLayer.MAP }
+    val here = AreaLoop.blocksOf(id).asSequence().filter { !heldBack && !ageAlone || it.key.layer == BlockLayer.MAP }
         .mapNotNull { b -> service.blocks.copies(b.key).firstOrNull { !it.inTrunkFile && it.copyName == source.prefix(b.key.layer.route) } }.take(n).toList()
     check(here.isNotEmpty()) { "the area has no block as the source has it now" }
+    check(!ageAlone || here.all { BlockGather.metaOf(it.copyName).version.name == null }) { "the source names a version of its map" }
     for (h in here) {
         val c = service.blocks.content(h) ?: throw IllegalStateException("the block ${h.id} cannot be read")
         val at = System.currentTimeMillis() - h.layer.maxAgeMs - 86_400_000L
-        service.blocks.commit(BlockContent(h.key, BlockGather.metaOf(source.prefixAt(h.layer.route, "0")), at, c.tiles, c.rank.takeIf { h.layer != BlockLayer.MAP }), frees = listOf(h.id))
+        if (ageAlone) service.blocks.delete(h.id) // or the new one is dated after it
+        service.blocks.commit(BlockContent(h.key, if (ageAlone) h.meta else BlockGather.metaOf(source.prefixAt(h.layer.route, "0")), at, c.tiles, c.rank.takeIf { h.layer != BlockLayer.MAP }), frees = listOf(h.id))
     }
+    if (ageAlone) return linkedMapOf<String, Any?>("blocks" to here.map { it.key.toString() }, "older" to null) + standingJson(id, null)
     // As a record is until its Update has all: at the version before.
     val old = here.mapNotNullTo(HashSet()) { OnlineFetcher.VERSION_OF[it.layer.route] }.associateWith { "0" }
     Areas.update(id) { it.copy(versions = it.versions + (source.key to it.versions[source.key].orEmpty() + old)) }

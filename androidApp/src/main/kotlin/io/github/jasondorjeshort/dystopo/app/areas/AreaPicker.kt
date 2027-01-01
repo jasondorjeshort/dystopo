@@ -762,7 +762,11 @@ internal fun fetchNow(area: AreaOfInterest, held: Boolean = true): AreaFetch {
     val ask = AreaAsk.of(area)
     val own = AreaLoop.asked(ask)
     val whole = areaFetch(own, null)
-    return if (!held || whole.tiles > AreaPicker.HELD_TILES) whole else areaFetch(own, AreaLoop.cost(ask))
+    return if (!held || whole.tiles > AreaPicker.HELD_TILES) whole else {
+        // T625: as the tap would: a new area takes what is only old by age as it is.
+        val r = recordFor(Areas.all(), area)
+        areaFetch(own, AreaLoop.cost(ask, update = if (r == null) false else if (AreaLoop.isUpdating(r.id)) true else null))
+    }
 }
 
 /**

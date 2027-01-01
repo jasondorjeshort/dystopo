@@ -265,6 +265,25 @@ class BlockPlanTest {
         assertEquals(BlockState.STALE, p.state(k))
     }
 
+    /** T625: a block that only its age makes stale says so; one of which the source names a newer version, or a later date, does not. */
+    @Test
+    fun whatIsOldByItsAgeAloneSaysSo() {
+        val p = phone()
+        val k = p.block()
+        fun need(here: BlockVersion, offers: BlockVersion, days: Long, depth: Int = 14): Pair<BlockState, Boolean> {
+            p.hold(k, BlockCopy("b", "s", depth, 1, here, p.now - days * day))
+            return BlockPlan(p.wantedNow(), 1, p.now, { p.held[it].orEmpty() }, { SourceOffer("s", offers, 1) }).needTo(k, 14).let { it.state to it.byAge }
+        }
+        val none = BlockVersion()
+        assertEquals(BlockState.STALE to true, need(none, none, 31))
+        assertEquals(BlockState.MET to false, need(none, none, 29))
+        assertEquals(BlockState.STALE to false, need(BlockVersion("v1"), BlockVersion("v2"), 31))
+        assertEquals(BlockState.STALE to true, need(none, BlockVersion("v2"), 31), "from before the source named any: whether that is older nobody knows")
+        assertEquals(BlockState.STALE to false, need(BlockVersion("v1", 900 * day), BlockVersion("v2", 940 * day), 1))
+        assertEquals(BlockState.MET to false, need(BlockVersion("v1"), BlockVersion("v1"), 400))
+        assertEquals(BlockState.MISSING to false, need(none, none, 31, depth = 12))
+    }
+
     /** T586. */
     @Test
     fun aPhoneNearbyIsAskedForWhatIsMissingAlone() {

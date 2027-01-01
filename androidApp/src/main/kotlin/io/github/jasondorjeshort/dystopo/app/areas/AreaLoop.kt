@@ -67,7 +67,7 @@ internal object AreaLoop {
     private val jobs = LoopJobs(progress, Around)
     private val pace = Pace(later = { at -> ResumeCheck.schedule(at, System.currentTimeMillis()) })
     private val maps = LoopMaps(::mounted, ::grounds)
-    private val taps by lazy { LoopTaps(Areas.loopBook, App, records) { id, by, with -> loop.tap(id, by, with) } }
+    private val taps by lazy { LoopTaps(Areas.loopBook, App, records) { id, by, with, update -> loop.tap(id, by, with, update) } }
 
     /** For a full phone, tiles that were only looked at make room; not while their index is still read, which would keep the list waiting. */
     private val releases by lazy {
@@ -93,9 +93,10 @@ internal object AreaLoop {
     /**
      * The user, or the app ([by]), asks for [area]; what [AreaDownload.start] answers. A new area is on the list at once and brings the roads for long
      * routes of its countries, if the user asked for it: they come [with] it and spend its grant. [of]: the ask is that row's own; once that row has
-     * left the list it starts nothing, and says so.
+     * left the list it starts nothing, and says so. T625: [update]: it is an Update's tap, which renews also what is only old by age; false: one that brings
+     * what is lacking alone, as a Save does and any tap on a new area; null: as the last one that did not get done, or where nothing is lacking.
      */
-    fun start(area: AreaOfInterest, name: String?, tripId: String?, contours: Boolean, by: Asks.By, with: String? = null, of: String? = null): Map<String, Any?> {
+    fun start(area: AreaOfInterest, name: String?, tripId: String?, contours: Boolean, by: Asks.By, with: String? = null, of: String? = null, update: Boolean? = null): Map<String, Any?> {
         val fetcher = service.fetcher ?: throw IllegalStateException(AreaDownload.NO_SOURCE)
         var old: Areas.Record? = null
         val now = System.currentTimeMillis()
@@ -108,7 +109,7 @@ internal object AreaLoop {
         }
         val first = made(Areas.all())
         gate.tapped()
-        val r = taps.start(first, by, counted = service.cache.ready && !AreaDownload.onMainThread(), with = with, there = old != null, made = ::made)
+        val r = taps.start(first, by, counted = service.cache.ready && !AreaDownload.onMainThread(), with = with, there = old != null, update = update, made = ::made)
         Log.i(TAG, "area ${r.name}: asked for by the ${by.key}")
         if (by == Asks.By.USER) {
             handOver(AreaDownload.TRIGGER_USER, r)
@@ -250,7 +251,10 @@ internal object AreaLoop {
 
     /** The blocks that [ask] means of the source in use, and what a pass over them would bring now ([Reconciler.cost]: not on a thread that draws). */
     fun asked(ask: AreaAsk): BlockSet = loop.asked(ask)
-    fun cost(ask: AreaAsk, instead: String? = null): LoopApp.Cost = loop.cost(ask, instead)
+    fun cost(ask: AreaAsk, instead: String? = null, update: Boolean? = null): LoopApp.Cost = loop.cost(ask, instead, update)
+
+    /** T625: an Update of [id] is not done ([Asks.isUpdating]): what its next tap goes on with. */
+    fun isUpdating(id: String): Boolean = asks.isUpdating(id)
 
     /** T575: whether something that [ask] asks for is not on the phone ([Reconciler.lacks]). */
     fun lacks(ask: AreaAsk): Boolean = loop.lacks(ask)
@@ -380,7 +384,7 @@ internal object AreaLoop {
         override fun files(id: String): BlockSet? = MapFiles.blocksOf(id) // T585
         override val budgetMb: Long get() = AppSettings.pinnedCacheMb
         override val pinnedBytes: Long get() = Areas.budgetBytes()
-        override fun cost(r: Areas.Record): LoopApp.Cost = keptAsk(r)?.let { loop.cost(it) } ?: LoopApp.Cost(0L)
+        override fun cost(r: Areas.Record, update: Boolean?): LoopApp.Cost = keptAsk(r)?.let { loop.cost(it, update = update ?: if (isUpdating(r.id)) true else null) } ?: LoopApp.Cost(0L)
         override fun held(r: Areas.Record) = loop.standing(r.id).let { LoopApp.Held(Areas.countBytes(r) ?: r.bytes, it?.tilesHeld?.toInt() ?: 0, it?.tilesDone?.toInt() ?: 0, it?.bytesLeft ?: 0L) }
 
         override val server: String? get() = service.fetcher?.server

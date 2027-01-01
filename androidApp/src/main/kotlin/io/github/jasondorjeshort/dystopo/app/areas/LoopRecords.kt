@@ -48,7 +48,7 @@ internal interface LoopApp {
     val pinnedBytes: Long
 
     /** What a pass over [r] would bring. */
-    fun cost(r: Areas.Record): Cost
+    fun cost(r: Areas.Record, update: Boolean? = null): Cost
 
     /** What of [r] is on the phone. */
     fun held(r: Areas.Record): Held
@@ -154,7 +154,7 @@ internal class LoopRecords(
     override fun began(area: LoopArea, tap: Asks.Tap?, cause: Reconciler.Cause): Boolean {
         val r = record(area.id) ?: return false
         val auto = area.done && tap == null
-        val cost = app.cost(r)
+        val cost = app.cost(r, tap?.update ?: area.done) // T625: without a tap a finished area is refreshed, an unfinished one only gets what it lacks
         val why = refusal(r, cost)
         if (why != null) {
             if (auto) return false

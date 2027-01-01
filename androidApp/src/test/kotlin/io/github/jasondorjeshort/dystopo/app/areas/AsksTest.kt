@@ -52,6 +52,43 @@ class AsksTest {
         assertEquals(listOf(3_000L, 4_000L), asks().all.map { it.atMs })
     }
 
+    /** T625: an Update that its tap did not get done is known until it is done, tapped for something else, or cancelled. */
+    @Test
+    fun anUpdateThatIsNotDoneIsRemembered() {
+        fun after(vararg steps: (Asks) -> Unit): Boolean {
+            file.delete()
+            for (s in steps) s(asks()) // each in a new process
+            return asks().isUpdating("a")
+        }
+        val update = { x: Asks -> x.tap("a", update = true); Unit }
+        val spent = { x: Asks -> assertTrue(x.drop("a", x.of("a"), unfinished = true)) }
+        assertFalse(after({ x -> x.tap("a") }))
+        assertFalse(after({ x -> x.tap("a", update = false) }, spent))
+        assertTrue(after(update))
+        assertTrue(after(update, spent))
+        assertTrue(after(update, { x -> x.drop("a", x.of("a")) }), "the area is whole, as it was all the time")
+        assertTrue(after(update, spent, { x -> x.tap("a") }, spent), "Continue goes on with it, as often as it takes")
+        assertFalse(after(update, spent, { x -> x.tap("a", update = false) }), "a Save")
+        assertFalse(after(update, spent, { x -> x.tap("a", update = false) }, spent))
+        assertFalse(after(update, { x -> x.drop("a", x.of("a"), done = true) }))
+        assertFalse(after(update, spent, { x -> x.end("a") }))
+        assertFalse(after(update, { x -> x.end("a") }))
+        assertFalse(after(update, spent, { x -> x.rename("a", "b"); assertTrue(asks().isUpdating("b")) }))
+    }
+
+    /** T625: the taps of a build that renewed with every tap renew as they did. */
+    @Test
+    fun aTapOfABuildBeforeUpdatesIsAnUpdates() {
+        file.writeText("""{"version":1,"taps":[{"area":"a","at":1,"by":"user","spent":{"$host":[5,10,10]}}],"ended":{"row":"b"}}""")
+        val x = asks()
+        assertTrue(x.of("a")!!.update)
+        assertEquals(5, x.of("a")!!.spent.getValue(host).tiles)
+        assertTrue(x.hasEnded("row"))
+        assertFalse(x.isUpdating("other"))
+        x.tap("other", update = false) // the file is written anew
+        assertEquals(listOf(true, false), listOf("a", "other").map { asks().of(it)!!.update })
+    }
+
     @Test
     fun aFileThatCannotBeReadIsNoTap() {
         asks().tap("a")

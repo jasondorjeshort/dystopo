@@ -87,7 +87,7 @@ class EditShapeTest {
         val requests = ArrayList<BlockGather.Tile>()
         var label = ""
 
-        /** What the source has now. */
+        /** What the source has now; empty: it names none, and its tiles are old by age alone (T625). */
         var version = "v1"
 
         /** The list as the disk has it. */
@@ -119,7 +119,7 @@ class EditShapeTest {
         val releases = ReleaseLog(File(at, "releases"), list, now = { clock }, step = { s, _ -> hook("log ${s.name}") })
         private val src = object : LoopSource {
             override val public = false
-            override fun copyOf(layer: BlockLayer) = "home/${layer.route}@$version"
+            override fun copyOf(layer: BlockLayer) = "home/${layer.route}" + if (version.isEmpty()) "" else "@$version"
             override fun ready() = true
             override fun get(t: BlockGather.Tile): Fetch {
                 clock += 10
@@ -236,7 +236,7 @@ class EditShapeTest {
 
         /** Every tile that the list wants is on the phone, in a block or loose. */
         fun assertAllHere() {
-            val lacks = wants().walk().flatMap { (k, depth) -> buildList { BlockTiles.forEach(k, depth) { z, x, y -> if (!held.has("home/${k.layer.route}@$version", z, x, y, k.layer.ext)) add("${k.layer.route}/$z/$x/$y") } } }.toList()
+            val lacks = wants().walk().flatMap { (k, depth) -> buildList { BlockTiles.forEach(k, depth) { z, x, y -> if (!held.has(src.copyOf(k.layer), z, x, y, k.layer.ext)) add("${k.layer.route}/$z/$x/$y") } } }.toList()
             assertTrue(lacks.isEmpty(), "$label: ${lacks.size} tiles that are wanted are gone: ${lacks.take(4)}")
         }
 
@@ -311,6 +311,23 @@ class EditShapeTest {
         assertEquals(d.requests.size.toLong(), d.cost.downloads.tiles)
         fun line(n: Long) = EditCost(AreaFetch(5_000, 1, 5_000, 0, true, renews = n), 0L).renewsLine
         assertEquals(listOf(null, "Includes 1 tile that replaces an older one on this phone.", "Includes 1,240 tiles that replace older ones on this phone."), listOf(line(0), line(1), line(1_240)))
+    }
+
+    /** T625: what is only old by age stays as it is, and the card counts none of it. */
+    @Test
+    fun aWiderShapeLeavesTheTilesThatAreOnlyOld() {
+        val ph = Phone()
+        ph.version = ""
+        val r = ph.add(one())
+        val had = ph.store.all().filter { !it.isTrunkFile }.map { it.key }.toSet()
+        ph.clock += 400L * 24 * 3600 * 1000 // the map's 30 days and the elevation's 365 are over
+        val d = ph.edit(r, poly(330.3, 720.3, 331.7, 720.7))
+        assertTrue(d.requests.isNotEmpty())
+        assertEquals(emptyList(), d.requests.filter { it.key in had }.map { it.path })
+        assertNull(d.cost.renewsLine)
+        assertEquals("done", d.record.state)
+        ph.assertAsShown(d)
+        ph.assertHeldIsWanted()
     }
 
     @Test

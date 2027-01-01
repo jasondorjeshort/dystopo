@@ -43,7 +43,7 @@ class RecordIdTest {
         val book = LoopRecordsTest.Book().also { it.all = listOf(row) }
         val tapped = ArrayList<String>()
         val asks = Asks(File.createTempFile("asks", ".json").also { it.delete(); it.deleteOnExit() }, now = { 9L })
-        val taps = LoopTaps(book, LoopRecordsTest.App(book), LoopRecords(book, LoopRecordsTest.App(book), asks) { 9L }) { id, _, _ -> tapped.add(id) }
+        val taps = LoopTaps(book, LoopRecordsTest.App(book), LoopRecords(book, LoopRecordsTest.App(book), asks) { 9L }) { id, _, _, _ -> tapped.add(id) }
         taps.start(askedRecord(recordFor(book.all, row.area, row.id), row.area, row.name, "home", 9L))
         assertEquals(listOf(row.id), book.all.map { it.id }, "one row, the one that was there")
         assertEquals(listOf(row.id), tapped)

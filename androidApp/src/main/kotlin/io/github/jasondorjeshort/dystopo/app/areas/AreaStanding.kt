@@ -65,8 +65,8 @@ class AreaStanding(
     )
 
     companion object {
-        /** Of the blocks [own] by [plan]; [size]: the bytes of a block's tiles in the store, 0 where a map has them, said to the count of the sizes too ([sizeOf]); [ground]: the tiles it reaches itself; [there]: how many of these tiles of a missing block are on the phone already; [known]: whether they show what is newer, asked last; [kept]: an older block for which the source has nothing newer after all (T583b), which counts as current. */
-        fun of(own: BlockSet, plan: BlockPlan, there: (BlockNeed, BlockTiles) -> Int, heldBack: (BlockKey) -> Boolean, ground: (BlockNeed) -> BlockTiles, known: () -> Boolean, speaks: Boolean, size: (BlockNeed, TileSizes.Held) -> Long = { _, _ -> 0L }, kept: (BlockKey) -> Boolean = { false }): AreaStanding {
+        /** Of the blocks [own] by [plan]; [size]: the bytes of a block's tiles in the store, 0 where a map has them, said to the count of the sizes too ([sizeOf]); [ground]: the tiles it reaches itself; [there]: how many of these tiles of a missing block are on the phone already; [known]: whether they show what is newer, asked last; [kept]: an older block for which the source has nothing newer after all (T583b), which counts as current; T625: [renews]: whether the tap under way, or the next one, renews the blocks that are only old by age; if not, they are [newer] and nothing of them is still to come; null: only where no block is missing. */
+        fun of(own: BlockSet, plan: BlockPlan, there: (BlockNeed, BlockTiles) -> Int, heldBack: (BlockKey) -> Boolean, ground: (BlockNeed) -> BlockTiles, known: () -> Boolean, speaks: Boolean, size: (BlockNeed, TileSizes.Held) -> Long = { _, _ -> 0L }, kept: (BlockKey) -> Boolean = { false }, renews: Boolean? = true): AreaStanding {
             var blocks = 0
             var missing = 0
             var lacking = 0
@@ -82,9 +82,14 @@ class AreaStanding(
             val sizes = TileSizes.Held()
             var savedAll = 0L
             var savedHere = 0L
+            // T625: of the blocks that are only old by age, as [mapLeft], [left], [replaced] and [done].
+            var oldMap = 0L
+            val oldLeft = LongArray(BlockLayer.entries.size)
+            var oldReplaced = 0L
+            var oldTiles = 0L
             val newerIn = HashSet<BlockLayer>()
             for ((key, depth) in own.walk()) {
-                val need = plan.needTo(key, depth).let { if (it.state == BlockState.STALE && kept(key)) it.copy(state = BlockState.MET) else it }
+                val need = plan.needTo(key, depth).let { if (it.state == BlockState.STALE && kept(key)) it.copy(state = BlockState.MET, byAge = false) else it }
                 val all = BlockTiles.whole(key, need.depth)
                 val n = all.count
                 val some = if (need.state == BlockState.MISSING) there(need, all) else n
@@ -93,10 +98,10 @@ class AreaStanding(
                 savedHere += if (need.state != BlockState.MISSING) asked.count else if (asked === all) some else there(need, asked)
                 val come = if (need.state == BlockState.MISSING) n - some else if (need.state == BlockState.MET) 0 else n
                 if (come > 0) {
-                    if (key.layer == BlockLayer.MAP) mapLeft += come
-                    left[key.layer.ordinal] += BlockRefreshPlan.estimate(need) * come / n
+                    if (key.layer == BlockLayer.MAP) { if (need.byAge) oldMap += come else mapLeft += come }
+                    (if (need.byAge) oldLeft else left)[key.layer.ordinal] += BlockRefreshPlan.estimate(need) * come / n
                 }
-                if (need.state != BlockState.MISSING) size(need, sizes).let { if (come > 0) replaced += it }
+                if (need.state != BlockState.MISSING) size(need, sizes).let { if (come > 0) { if (need.byAge) oldReplaced += it else replaced += it } }
                 if (some < n) {
                     val itsOwn = ground(need)
                     if (itsOwn.count == 0 || there(need, itsOwn) == itsOwn.count) {
@@ -113,7 +118,7 @@ class AreaStanding(
                 if (need.state != BlockState.MET && heldBack(key)) back++
                 when (need.state) {
                     BlockState.MET -> { has += n; done += n }
-                    BlockState.STALE, BlockState.BETTER -> { newer++; newerIn += key.layer; has += n }
+                    BlockState.STALE, BlockState.BETTER -> { newer++; newerIn += key.layer; has += n; if (need.byAge) oldTiles += n }
                     BlockState.MISSING -> {
                         missing++
                         if (some < n) lacking++
@@ -122,6 +127,11 @@ class AreaStanding(
                     }
                 }
             }
+            if (renews ?: (missing == 0)) {
+                mapLeft += oldMap
+                for (i in left.indices) left[i] += oldLeft[i]
+                replaced += oldReplaced
+            } else done += oldTiles
             val by = sizes.sizes()
             val bytes = BlockLayer.entries.associateWith { by.of(it, left[it.ordinal]) }
             return AreaStanding(blocks, missing, lacking, newer, back, tiles, has, done, newerIn.takeIf { known() }, speaks, edges, mapLeft, bytes.getValue(BlockLayer.MAP), if (savedAll == 0L) null else savedHere.toDouble() / savedAll, bytesLeft = (bytes.values.sum() - replaced).coerceAtLeast(0L))
