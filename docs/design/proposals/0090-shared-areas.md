@@ -1,11 +1,11 @@
 # 0090. Shared areas: one small record that a server lists, a link opens or a file carries
 
 Date: 2027-01-01
-Status: under review
+Status: reviewed; waits for the owner's answer to question 1
 
 Task T634, design only. Idea: `docs/ideas/2026-12-29-an-area-can-be-shared-by-name-from-a-server-or-a-person.md`. Read against `main` at
 2bc3d5c51. T608 (what a public server tells strangers) had no branch on the remote that day; this is read against its board entry (section 10).
-Revised the same day on the critic's 23 objections (last section; the review is the coordinator's).
+Revised the same day after both rounds of the critic (`0090-critic-review.md`; the answers are the last section).
 
 ## Question
 
@@ -91,9 +91,11 @@ Exit cost: every follower's area must be turned into an ordinary one. Moving par
 
 ## Recommendation: C, the file first
 
-It works between two people with no server, gives the owner's server list, and reuses what exists: `AreaOfInterest`, the editor, `OpenWith`, later T67's links.
-D is refused for what it does to other people's phones; A and B are both parts of C. **The order is part of the recommendation:** the record and the file, then the
-server's list, then links. Links are the dearest part and the least widely useful (they need a server the internet reaches), and nothing in the record depends on them.
+**What is recommended for building now is part 1 alone: the record and the file** (section 9, S0 to S3). The server's list and the links are described so
+that the record need not change for them; each is decided later, on its own: the list on the owner's answers to questions 3 to 5, the links when their trigger fires.
+
+C works between two people with no server, leaves room for the owner's server list, and reuses what exists: `AreaOfInterest`, the editor, `OpenWith`, later T67's links.
+D is refused for what it does to other people's phones; A and B are both parts of C. Links are the dearest part and the least widely useful (they need a server the internet reaches), and nothing in the record depends on them.
 
 ### 1. The record
 
@@ -131,28 +133,41 @@ the route, which has a link of its own), the app's own rows, an area of an impor
 
 The app made the middle of a circle and of the first start's box, often from where the phone was. So:
 
-- **The mark.** An area the app places (the first start's, "Download around here", a circle around a search result) is stored with `"placed": [lon, lat, half side]`,
-  its original middle and size. **An edit of the shape, the size or the name keeps it**: after one corner is moved the other three still give the middle. Only an outline
-  drawn from nothing is stored as not placed. An area without either mark (made by an older app, or sent by a nearby phone) counts as placed, with the middle and size of its box,
-  written down once. A record that came from a file, a list or a link is not placed: it was rounded before it left. The mark is never sent and stays out of the diagnostics.
-- **The share of a placed area is a box of whole steps of one fixed ladder**, whatever its shape, around the smallest square of the ladder that the rules
-  allow. Circles therefore arrive as boxes.
+- **The mark.** An area the app places (the first start's, "Download around here", a circle around a search result) is stored with `"placed": [lon, lat]`, its
+  original middle. **An edit of the shape, the size or the name keeps it**: after one corner is moved the other three still give the middle. Only an outline drawn from
+  nothing is stored as not placed. A record that came from a file, a list or a link is not placed either: it was rounded before it left. The mark is never sent and
+  stays out of the diagnostics.
+- **Areas without either mark** (made by an older app, or sent by a nearby phone). A country or a state is recognised by its outline (`EditRules.namedOf`), is public, and goes
+  as it is. Any other counts as placed, with the middle of its box, written down once: the app cannot know whether an old polygon was drawn by hand or is an
+  edited first map. The sheet says that in its own sentence (section 7) and offers "Draw it again".
+- **The share of a placed area is a box of whole steps of one fixed ladder**, whatever its shape, around a square of the ladder. **Every circle therefore arrives as a box.**
   - The ladder is the map's own squares in Web Mercator, each zoom's square cut in four by the next, so the grids are nested exactly.
-  - The square is the one that holds the original middle, at the deepest zoom where its side is at least 1 km on the ground and at least a sixteenth of the area's half side.
-  - The box has that square's middle as its own. Its half width and half height are rounded up to a quarter of the square. A side never moved counts as the
-    half side from **any** place in the square; a side moved by hand is measured from the square's middle, never from the area's.
-  - Every scale is taken at the edge of the zoom 8 square around, never at the middle itself; so nothing in the answer depends on where in the square the middle is.
+  - Each side of the area counts by its **distance from the original middle**, in metres on the ground, rounded up by up to 10 m; **never by its place on the map**, moved by hand or not.
+  - The square is the one that holds the original middle, at the deepest zoom where its side is at least 1 km on the ground and at least a sixteenth of the largest distance.
+  - The box has that square's middle as its own. Its half width is the larger of the west and east distances, taken from **any** place in the square (half a square more),
+    rounded up to a quarter of the square; its half height likewise.
+  - Every scale is taken at the edge of the zoom 8 square around, never at the middle itself. So the answer depends on the square and the distances alone.
   - A box that already lies on the ladder is left as it is.
-- **Checked with a throwaway script** (seeded; 3,000 places between 72° south and north, 620 sizes each from 100 m to 80 km, with up to three sides
-  moved in or out to places the reader is taken to know; 1.86 million shares). Each share was made again from six other middles in the same smallest square, its four corners among them: **no share differed**. So all of them
-  together say which smallest square it is and nothing closer: **at worst a square with sides of 1.0 to 2.0 km**. Sharing a share on, twice: no change. Every box held its
-  whole area. The first draft's rule, tried the same way, left 125 m in the median on one axis after 21 sizes, and 31 m at worst.
+- **Checked with a throwaway script** (seeded; 3,000 places between 72° south and north, 620 sizes each from 100 m to 80 km; 1.86 million shares, 1.49 million of
+  them with one to four sides pulled in or out, by 5 m to 1.5 km, from where that middle had placed them). Each share was made again from six other middles in the same smallest square, its
+  four corners among them, each with its own sides and the same pulls.
+  - **101 of 11.16 million comparisons differed (1 in 110,000)**, each where the 7 decimals in which a shape is stored (1.4 cm at most here) tipped a distance over a rounding step.
+  - The critic's cases, 64 middles over one square, one to four sides out by 5, 100, 400 and 1,500 m at four sizes: one box in each of 96,000 squares, whether the sides were
+    pulled by the same metres or by the same stretch of the map.
+  - So the shares of one middle, at all sizes and after any such edits, say which smallest square it is in: **a square with sides of 1.0 to 2.0 km**. Sharing a share on, twice: no
+    change. Every box held its whole area.
+  - Two earlier rules failed. The first draft's left 125 m in the median on one axis after 21 sizes, 31 m at worst. The second measured moved sides from the square, and a
+    guessed pull then told the middle to 250 to 500 m; its script had not tried that (the critic's R1).
 - **The cost**, ground of the box sent against the area's own: a 5 km circle 1.7 times in the median, 2.2 at most; the first start's box (16 km a side) 1.2 and 1.5; a 20 km
   circle 1.5 and 1.6. A 400 m circle becomes a box of some 2 to 3.5 km a side. The download grows less, since it takes whole squares: for the first start's box
-  the elevation squares are 1.2 times as many in the median, 2.0 at most; the map squares are the same in the median, 3 times at most.
-- **What it does not hide.** The neighbourhood. Two areas placed at one spot by two fixes 10 m apart can fall on two sides of a square's edge (2% of spots for five areas), which tells that the
-  spot is near that edge; so an area placed within 500 m of a placed one that is still on the phone takes its middle. The name, and a side
-  moved by hand, tell what they tell by themselves. The sheet claims only what holds.
+  the elevation squares are 1.2 times as many in the median, 2.3 at most; the map squares are the same in the median, 4 times at most. An area moved far from where it was
+  placed goes as a box that still reaches around the old middle; the sheet shows it, and drawing it again avoids it.
+- **Several areas placed at one spot**, each from its own position fix, can fall on two sides of a square's edge, which tells that the spot is near that edge. With five areas that
+  is so at 2% of spots for fixes within 10 m, 17% within 100 m and 46% within 300 m. So an area placed within 500 m of an earlier placed middle takes that middle: 0%, 0% and 6%.
+  - **The rule outlives a removal**: the middles are kept in a file of their own, `no_backup/placed-middles.json`, coordinates only, no name and no date. It is never sent, synced,
+    backed up or carried to a new phone, and is out of the diagnostics. It goes when the app's data is cleared. The price is that a removed area leaves its middle on the phone.
+  - Two phones at one spot, or one phone after its data was cleared, do not know each other's middles; that case stays.
+- **What else it does not hide:** the neighbourhood, and what the name tells. The sheet claims only what holds.
 
 **The name.** Automatic names ("Around here 1 Jan", "Drawn area ...") say when somebody was there: the sheet's name field is then empty, and "Map area" goes if left so.
 
@@ -224,7 +239,8 @@ point a phone at their server and see every tile it asks for).
 | 1 | Row action, sheet title | Share · Share this area |
 | 1 | Sheet | Sends the name, the outline and the detail. No maps, tracks or location are sent. Whoever opens it downloads the map from their own source. |
 | 1 | Sheet | An outline can show where you live, or the way you are going. |
-| 1 | Placed area | This area was placed around a point. A larger box is sent, so the exact point is not in it. The neighborhood still shows. |
+| 1 | Placed area | This area was placed around a point. A larger box is sent, so it does not show the exact point. The neighborhood still shows. |
+| 1 | Older area | This area was made by an earlier version, which did not note how it was placed. A larger box is sent. To send the outline itself, draw it again. · Draw it again |
 | 1 | Button, under it | Send as a file · A file cannot be taken back. |
 | 1 | Own data | maps.example.org has its own elevation here. Others get what their own source has. |
 | 1 | Editor, opened from a share | Shared area |
@@ -246,7 +262,7 @@ point a phone at their server and see every tile it asks for).
 
 | Who | What happens |
 |---|---|
-| Areas already on the phone | Count as placed until drawn anew (section 2); nothing else changes. |
+| Areas already on the phone | Countries and states go as they are. The rest count as placed until drawn again, and the sheet says why (section 2). Nothing else changes. |
 | A phone with maps from the catalogue | Nothing: they are areas already (T585, T589). No tie is made. |
 | A catalogue download under way when its downloader goes | Becomes an area of that map's box; its half file is deleted only after the area is on the list. |
 | A new app, an older server (404), or a new one whose list was never written (`kept` false) | The app shows the `/catalog` entries as areas (name, box, full detail), so an upgrade takes nothing away. One small reader stays, no downloader. |
@@ -256,15 +272,17 @@ point a phone at their server and see every tile it asks for).
 
 ### 9. Build tasks, for later waves (sizes in passes)
 
+**Only part 1 is proposed for building.** Parts 2 and 3 are sketches with sizes, each decided later.
+
 Everything but S0 and S1 waits for wave 63 to close (`AreaPicker.kt`, `AreaEdit.kt`, `OfflineMapList.kt`, `Areas.kt`); S4 and S7 also for T608 (`Gate.kt`, `ShareLinks.kt`, `SyncRoutes.kt`,
 `LiveTiles.kt`, `docs/SERVER.md`).
 
 | Part | Task | Size |
 |---|---|---|
 | 1, the file | **S0, the spike**: a file through two or three messengers, a mail and a file manager, two endings and types; a 3 kB and a 69 kB `dystopo:` link from a browser and from a messenger's own browser. A phone with those apps is needed (the owner's). Settles the ending and the type | 0.5 |
-| | **S1, the record** in `shared/.../areas/`: write, the strict read, the ladder; `devtool area-share`. Tests: the exact keys; each reader rule; the script's checks as tests (any middle in a square gives one answer over all sizes and single-corner edits; a second rounding changes nothing; the first start's box) | 1.0 |
+| | **S1, the record** in `shared/.../areas/`: write, the strict read, the ladder; `devtool area-share`. Tests: the exact keys; each reader rule; the script's checks as tests (every middle in a square, with one to four sides pulled 5 m to 1.5 km **from that middle's own placed sides**, gives one box, over all sizes; the only differences allowed are distances within 2 cm of a rounding step; a second rounding changes nothing; the first start's box) | 1.0 |
 | | **S2, opening**: `OpenWith`, one entry into the editor, several rings without handles, the twins. Debug: `POST /areas/shared` | 0.8 |
-| | **S3, sharing as a file**: the mark through every way an area is made and edited, the sheet. Device: two emulators, the same name and detail and the previewed outline on the second; no request before Download | 0.9 |
+| | **S3, sharing as a file**: the mark through every way an area is made and edited, the kept middles, the sheet. Device: two emulators, the same name and detail and the previewed outline on the second; no request before Download | 0.9 |
 | 2, the list | **S4, the server's list**: routes, store, gate by method, keepers, `own`, the two commands, `docs/SERVER.md`. Tests as stranger, user, keeper, and on a server with no token | 1.1 |
 | | **S5, the list on the phone**: "From server" and "Choose from server" over it, "Add to the list" (only where source and sync server are one), the tie, changed, withdrawn, the catalogue fallback | 1.3 |
 | | **S6, the old flow goes**, a release after S5: `PackCatalogClient`'s downloads, `PackDownloader`, `CatalogOverlay`; the download under way moved | 0.7 |
@@ -286,7 +304,8 @@ outlines (trigger: a user has one).
 In the order in which they block building. Only the first is needed for the first part, the file.
 
 1. **An area placed around a point (the first map, "Download around here") has that point as its middle. How is it shared?** Needed for the file: yes.
-   (a) As a larger box: the exact point is not in it, only a square of 1 to 2 km. A 5 km circle covers about 1.7 times the ground, 2.2 at most; the first map 1.2, 1.5 at most (recommended).
+   (a) As a larger box, which tells only a square of 1 to 2 km around the point. Every circle arrives as a box. A 5 km circle covers about 1.7 times the ground, 2.2 at most; the
+   first map 1.2, 1.5 at most; a small one grows most: a 400 m circle becomes a box of 2 to 3.5 km a side (recommended).
    (b) Chosen on the sheet each time: the larger box unless you pick "Exactly as drawn".
    (c) Not at all; only outlines drawn by hand can be shared.
 2. **"Share with a nearby phone" already sends areas exactly, with names, trip corridors too, to a phone that has the code. What should it do?** Needed for the file: no.
@@ -319,16 +338,16 @@ In the order in which they block building. Only the first is needed for the firs
 - **Not known, S0 decides:** that any messenger keeps the file's ending and hands it to the app; that a browser, or a messenger's own browser, passes a long `dystopo:` link.
 - The ladder's figures come from `out/scratch/ladder.js` in the task's worktree, not committed; S1 writes its checks as tests in `shared`.
 - `Want` writes unknown keys back (`Want.kt`, `extra`). That `placed` and `from` survive `rekey` (`AreaEdit.kt`, `Areas.kt`), and that `from` goes where it must, is not followed yet: S3, S5.
-- Every way an area is made sets one of the two marks: the first start, a circle, a drawn polygon, a country, a trip, a file, a nearby phone. S3 lists them.
+- Every way an area is made sets one of the two marks: the first start, a circle, a drawn polygon, a trip, a file, a nearby phone (a country needs none). S3 lists them.
 - Prior art: the absence of a documented app that shares an offline outline is from one search pass, not proof.
 
 ## Critic's objections and responses
 
-The critic (2027-01-01): accept after edits; 2 blocking, 9 serious, 12 minor. The coordinator ruled on 1 to 10. None is rejected.
+The critic (2027-01-01, `0090-critic-review.md`), round 1: accept after edits; 2 blocking, 9 serious, 12 minor. The coordinator ruled on 1 to 10. None is rejected.
 
 1. *Rounding falls to a second radius, and is no fixed point* (blocking). Accepted: nested ladder, smallest square 1 km, scales never taken at the middle; checked by script (section 2).
-2. *An edited box goes out exactly* (blocking). Accepted, stricter than asked: the mark never goes by editing, since a corner moved a little still tells. The rounded box stands on the
-   original middle's square, and moved sides are measured from that square.
+2. *An edited box goes out exactly* (blocking). Accepted, stricter than asked: the mark never goes by editing, since a corner moved a little still tells. The rounded box
+   stands on the original middle's square (the sides: R1).
 3. *Corridors, traced polygons, the nearby path.* Accepted: section 1 says all three; the reader refuses every line; question 2.
 4. *Everyone is keeper without a token.* Accepted: loopback or the command only (section 4).
 5. *No phone can list with `users`.* Accepted: `areas.keepers`, and question 4 says it.
@@ -350,3 +369,13 @@ The critic (2027-01-01): accept after edits; 2 blocking, 9 serious, 12 minor. Th
 21. *The keeper can read shared outlines.* Accepted (section 5).
 22. *`format` as the first key.* Accepted: parsed when the text starts with `{`.
 23. *Two `/areas`.* Accepted (section 4).
+
+Round 2: accept after one more edit; 1 serious, 4 minor. All accepted.
+
+- R1. *A side moved by hand tells where the middle lies in its square* (serious). Accepted: every side counts by its distance from the original middle. The script pulls
+  sides from each middle's own, and S1's test does the same (sections 2 and 9).
+- R2. *Several fixes near one spot.* Accepted: the 500 m rule outlives a removal, two phones are named, and the script compares squares at 10, 100 and 300 m.
+- R3. *Older drawn areas and countries.* Accepted: countries go as they are; the rest get a true sentence and "Draw it again". Not "the editor", since an edit keeps the mark.
+- R4. *Question 1 lacks its dearest case.* Accepted: the 400 m circle, and every circle arriving as a box.
+- R5. *"The exact point is not in it".* Accepted: "it does not show the exact point".
+- The recommendation commits to part 1 alone; the list and the links are decided later.

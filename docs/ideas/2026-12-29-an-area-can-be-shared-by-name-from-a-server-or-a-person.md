@@ -34,5 +34,5 @@ Plan:
 - Verify: an area made on a server and one shared from a phone arrive on a second phone with the same name, outline and detail; a link
   taken back answers no more; no share sends tiles, tracks or a position.
 
-2027-01-01 (T634): the proposal is written, `docs/design/proposals/0090-shared-areas.md`, and revised after the critic; the owner's answers and the ADR come next.
-Nothing is built. Its section 9 cuts the work into three parts: the file first, the server's list, then links.
+2027-01-01 (T634): the proposal is written, `docs/design/proposals/0090-shared-areas.md`, and reviewed twice; the owner's answer to
+its question 1 and the ADR come next. Nothing is built. It proposes the file first; the server's list and links are decided later.
