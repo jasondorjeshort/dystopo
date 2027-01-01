@@ -1,24 +1,20 @@
 # Map downloads
 
-Updated: 2026-12-31, at commit 022a5e9a9, by D62 (main session, first checkout)
-Summary: active; ADR 0089's map downloads; wave 62's closing sweep is red, two fixes in flight, then v0.1.62-alpha
-Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task.md` (first section), the `wave`, `sweep` and `release` skills, wave 62 in `docs/TASKS.md` (its plan: `docs/tasks/wave-61.md`); on the first PC first `out/wave61-state.md` (gitignored, serves wave 62 too; read its last lines first)
+Updated: 2026-12-31, at commit 4c950d9df, by D62 (main session, first checkout)
+Summary: active; ADR 0089's map downloads; wave 62's sweep is green by a rerun and a ruling, hand checks run, then v0.1.62-alpha
+Resume: ADR 0089, `docs/reference/machines.md`, the `wave`, `sweep` and `release` skills, wave 62 in `docs/TASKS.md` (its plan: `docs/tasks/wave-61.md`); on the first PC first `out/wave61-state.md` (gitignored, serves wave 62 too; read its last lines first)
 
 ## Now
 
-- Every task of wave 62 is merged. The whole closing sweep (`out/sweep-20261230-w62`, commit 022a5e9a9) ended product-red: `check`, `startup`, `areas`, `features-routes`, `upgrade`. The rest is green, `pieces-plan` and `joined` included; its sheets are read and hold nothing back. `hold/main` stands (D62's), kept through the release.
-- `task/T635` (766360ff9, pushed; `features-routes`, `upgrade`), in flight: both reds are the sweep tools' fault, no map lost or damaged by the app was found. A phone cut off lost the list of the maps set aside; `packs-full` left 233 MB free. Mended; not yet reported: both parts whole on its head, and CI.
-- `task/T636` (4e97023f4, not pushed; `areas`, `check`), in flight: `refresh-difference` and the unit test `AreaStandingTest` read as the step's and the test's fault; it has commits for those and for `list-states` (Remove said 4.6 MB and freed 4.3 MB), whose cause it has not reported. It touches app code (`AreaStanding.kt`, the timer as a parameter).
-- `startup`, ruled by hand, no blocker: `packs` 180 ms of 130, `tiles` 102 of 78, `pending` 52 of 43; for wave 63 (the board's Later).
+- T635 and T636 are merged. The counted rerun (`out/sweep-20261231-w62-rerun`, 4c950d9df) and the quiet repeats count as green; `startup`'s three stages are ruled by hand (the log entry of 2026-12-31). `hold/main` stands (D62's), kept through the release.
+- In flight, a Sonnet agent, no code: the update from v0.1.60 (`out/sweep-20261231-w62-from60`), what `packs-rebuilt` proves, a two-phone run with v0.1.61 beside it, and the finding of a route build with 0 pieces. `nav-landscape`, `summit-log` and `edit-shape` were green in the rerun.
 
 ## Next
 
-1. Take the reports of T635 and T636 (a session that lost the agents finds the work in the two worktrees). Each gets a runner and a judge, then the merge sequence; the hold is lifted for each push of `main` and set again.
-2. The counted rerun on the new `main`: `python -I tools/sweep-parts.py --range 022a5e9a9..<main> --red check,startup,areas,features-routes,upgrade --rerun-of out/sweep-20261230-w62` gives the command. The areas steps need `out/areas-cache` (`python -I tools/areas-cache.py check`).
-3. By hand: the update from v0.1.60, a graph rebuild on a device, a two-phone run (`tools/android-two-phones.py`, 21 GB free), `nav-landscape`, `summit-log`, the checks in the board's Later that were made weaker, and `edit-shape`.
-4. Release v0.1.62-alpha (`release` skill). Notes: the Status lines of T586, T587, T587b and wave 62's tasks.
-5. The close (`wave` skill): the records, `tools/startup-judged.json`, the reds traced to their tasks, the update from the base (Hatchery `main` 8ff857e held both carry-backs), T595's follow-ups carried back, the brainstorm offer. T608 (another session's) stays off `main` until the alpha is out.
-6. Wave 63 is preplanned on the board (T604 with T623, T624 to T634); before launch: the alpha's bugs, each entry re-read, the surveys, the critic. Triage (the scan): predictions are due since 2026-12-01 (`docs/ideas/2026-12-11-adr-predictions-due-checklist.md`).
+1. Read that agent's report. A red of the app is mended first; a step's or the machine's goes to Later.
+2. Release v0.1.62-alpha (`release` skill). Notes: the Status lines of T586, T587, T587b and wave 62's tasks. The release sweep folder is the closing sweep's, with the rerun named.
+3. The close (`wave` skill): the records, `tools/startup-judged.json`, the reds traced to their tasks (none to the app), the update from the base (Hatchery `main` 8ff857e held both carry-backs), T595's follow-ups carried back, the brainstorm offer. T608 (another session's) stays off `main` until the alpha is out.
+4. Wave 63 is preplanned on the board (T604 with T623, T624 to T634); before launch: the alpha's bugs, each entry re-read, the surveys, the critic, the checks in the board's Later that were made weaker. Triage (the scan): predictions are due since 2026-12-01 (`docs/ideas/2026-12-11-adr-predictions-due-checklist.md`).
 
 ## For the owner
 
@@ -31,4 +27,4 @@ Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task
 
 - `docs/findings/2026-12-29-a-route-build-with-0-pieces-after-a-whole-refresh.md`: a step before the release if there is room.
 - `docs/findings/2026-12-29-the-download-percent-stood-still-for-24-s.md`: a second red of `list-opens` is looked at in the app, not in the limit.
-- Wave 63: `docs/findings/2026-12-29-no-tile-was-answered-for-11-s-after-a-cold-start-offline.md`, `docs/findings/2026-12-29-contour-lines-vanish-along-a-kept-trip-without-elevation.md`, `docs/findings/2026-12-27-a-route-card-can-keep-a-preparing-line-with-nothing-at-work.md`.
+- Wave 63: `docs/findings/2026-12-31-the-start-is-slower-in-three-stages.md`, `docs/findings/2026-12-29-no-tile-was-answered-for-11-s-after-a-cold-start-offline.md`, `docs/findings/2026-12-29-contour-lines-vanish-along-a-kept-trip-without-elevation.md`, `docs/findings/2026-12-27-a-route-card-can-keep-a-preparing-line-with-nothing-at-work.md`.
