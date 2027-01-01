@@ -1,19 +1,19 @@
 # Wave 63
 
-Updated: 2027-01-01, at commit 8faec7f3b, by the wave 63 session (main session, second clone)
+Updated: 2027-01-01, at commit 35d89e54f, by the wave 63 session (main session, second clone)
 Summary: active; fixes seen on the phone, elevation call-outs, volume keys, the map data's age; planned and criticised, launching
 Resume: the wave 63 section of `docs/TASKS.md`, `docs/reference/machines.md` (the second PC), the `wave` and `brief` skills; on this PC `out/w63/` of the second clone (gitignored: the premise checks, surveys, critic, `brief-common.md`)
 
 ## Now
 
-- v0.1.62-alpha is published (2027-01-01). D62's close of wave 62 is running: wave 62's section and Later in `docs/TASKS.md` are D62's until its last close commit.
-- Launching T625, T638 and T634.
+- v0.1.62-alpha is published (2027-01-01) and wave 62 is closed. Still to come from D62: the base update (`task/hatchery-8ff857e`), which touches none of this wave's files.
+- T634 is being written (branch `task/T634`; the critic comes after it). T625 and T638 launch when the PC's load gate passes. No emulator before the owner has answered about the screen recorder.
 
 ## Next
 
 1. Launch by the board's order, two heavy lanes at most, `tools/pc-load.ps1 -Gate` before each.
 2. T626a and T626b are core (the owner, 2026-12-31: "Both this wave is good."). The reserve T630b only when every core task is merged or in verification.
-3. After D62's close: strike the Later lines this wave's tasks cover.
+3. At each merge: cut what the task covers from its Later line (T637: T583a's second line; T631: the route steps; T627: T574).
 4. The closing sweep, v0.1.63-alpha, the close.
 
 ## For the owner
