@@ -255,6 +255,7 @@ object NavSession {
             headingSource = null
         }
         NavSpeech.begin() // T126: a fresh spoken list; the engine is made on the first line
+        io.github.jasondorjeshort.dystopo.app.readout.LiveReadout.serviceChanged() // T632a
         startWater(path) // T187
         startShade(path) // T194
         // T193: the end's terrain sunset starts sweeping now, so it is usually back by the first fix (T276: not without the clock).
@@ -430,6 +431,7 @@ object NavSession {
         turnClock = null
         NavSpeech.end() // T126: the text-to-speech engine is released
         NavShade.end() // T194
+        io.github.jasondorjeshort.dystopo.app.readout.LiveReadout.serviceChanged() // T632a
         app.map.cameraMode = CameraMode.FREE
         main.removeCallbacks(ticker)
         main.post {
@@ -481,6 +483,7 @@ object NavSession {
             io.github.jasondorjeshort.dystopo.app.Position.offer(loc, "nav") // T429: the one position hears navigation's GPS too
             val fix = GpsLocationSource.toFix(loc)
             io.github.jasondorjeshort.dystopo.app.LastFix.record(fix) // T162's last fix, from navigation's own listener (T163)
+            io.github.jasondorjeshort.dystopo.app.readout.LiveReadout.onServiceFix(fix, io.github.jasondorjeshort.dystopo.app.readout.ReadoutFeed.From.NAVIGATION) // T632a: the height with the screen off
             val course = if (loc.hasBearing() && loc.hasSpeed() && loc.speed > 0.7f) loc.bearing.toDouble() else null
             worker.execute { onFix(fix, "gps", gpsCourse = course) }
         }

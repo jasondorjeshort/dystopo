@@ -12,6 +12,9 @@ import io.github.jasondorjeshort.dystopo.app.tracking.GpsLocationSource
 import io.github.jasondorjeshort.dystopo.app.tracking.Tracking
 import io.github.jasondorjeshort.dystopo.model.ActivityProfile
 import io.github.jasondorjeshort.dystopo.model.ElevationSource
+import io.github.jasondorjeshort.dystopo.readout.CallOut
+import io.github.jasondorjeshort.dystopo.readout.CallOutLine
+import io.github.jasondorjeshort.dystopo.readout.CallOutStep
 import io.github.jasondorjeshort.dystopo.readout.KnownHeights
 import io.github.jasondorjeshort.dystopo.readout.PressureSample
 import io.github.jasondorjeshort.dystopo.readout.PressureSampleSource
@@ -97,6 +100,15 @@ import java.util.concurrent.TimeUnit
  * came for [PRESSURE_FRESH_MS]. The entry is drawn only on a phone with a barometer or while a replay feeds a pressure
  * column ([pressureDrawn]). A magnetic course reads the WMM's declination at [lastFix] ([ReadoutText.declination]).
  * `GET /readout` › `bar` lists the entries shown (`entries`, `drawn`, `dropped`), `extended`, `course` and `pressure`.
+ *
+ * T632a, the height with the screen off: the map's listener stops with the screen, so nothing above reaches the estimator
+ * then. While somebody asks for the height ([followHeight], a [HeightReason]) and a track records or navigation runs, the
+ * recorder's and navigation's own GPS fixes ([onServiceFix]) and the barometer ([Barometer.Reason.HEIGHT]) feed the same
+ * estimator, in front too, each fix once ([ReadoutFeed]); the ground is then read held (no fetch with the screen off), and the
+ * station's pressure is not fetched. At every input the height ([ReadoutEstimator.height], not the bar's entry, which the
+ * user may hide) goes through each asker's [CallOut]. With nobody asking, nothing of this runs.
+ * `GET /readout` › `height` ([heightJson]); `POST /readout/follow` asks for a test. An injected fix reaches the estimator
+ * with the screen off by its own way, so only a real one (`adb emu geo fix`) tests this.
  */
 object LiveReadout {
     const val TAG = "DystopoReadout"
@@ -169,10 +181,103 @@ object LiveReadout {
         val flag = ClockLog.onFix(l, now, wall)
         if (flag?.off == true) bump("fixesFlaggedUsed")
         val fix = GpsLocationSource.toFix(l, provider)
-        val stamp = l.elapsedRealtimeNanos / 1_000_000
-        bump("mapFixes")
-        post { feedFix(fix.copy(time = clock.deviceFix(stamp, now, wall)), now) }
+        feedDevice(ReadoutFeed.From.MAP, fix, now, wall)
     }
+
+    /**
+     * T632a: a GPS fix the recorder or navigation heard ([from], any thread), taken only while somebody asks for the
+     * height. Their network fixes are not offered: one has no height, and the gap it would close is a real one.
+     */
+    fun onServiceFix(fix: LocationFix, from: ReadoutFeed.From) {
+        if (!feed.wanted(from)) return
+        val now = SystemClock.elapsedRealtime()
+        if (DystopoApp.instance.map.injectedLocation || now - lastInjectedAt < INJECTED_PRECEDENCE_MS) { bump("serviceFixesIgnoredInjected"); return }
+        feedDevice(from, fix, now, System.currentTimeMillis())
+    }
+
+    /** One device fix to the estimator, once whoever brings it, stamped on the readout's thread (T385: the readout's clock). */
+    private fun feedDevice(from: ReadoutFeed.From, fix: LocationFix, now: Long, wall: Long) {
+        val onScreen = Foreground.started
+        post {
+            if (!feed.take(from, fix, onScreen)) return@post
+            bump(if (from == ReadoutFeed.From.MAP) "mapFixes" else "serviceFixes")
+            feedFix(fix.copy(time = clock.deviceFix(fix.elapsedMs, now, wall)), now)
+        }
+    }
+
+    // ---- T632a: the height followed while a track records or navigation runs ----
+
+    private val feed = ReadoutFeed()
+
+    /** One asker: its rule, and who hears the lines. Worker thread. */
+    private class Follower(val rule: CallOut, var onLine: (CallOutLine) -> Unit)
+    private val followers = java.util.EnumMap<HeightReason, Follower>(HeightReason::class.java)
+    private var following = false
+    private var barometerFollows = false
+    private val lines = ArrayDeque<Map<String, Any?>>()
+
+    /**
+     * Follows the height for [reason] while a track records or navigation runs, screen off included, and gives [onLine]
+     * (on the readout's thread) each round height passed, [step] apart in the user's units; a null [step] ends it. Any thread.
+     */
+    fun followHeight(reason: HeightReason, step: CallOutStep?, onLine: (CallOutLine) -> Unit = {}) {
+        feed.ask(reason, step != null)
+        if (step != null) hook() // injected fixes too, where the strip was never composed
+        post {
+            val f = followers[reason]
+            when {
+                step == null -> followers.remove(reason)
+                f == null -> followers[reason] = Follower(CallOut(step, AppSettings.units), onLine)
+                else -> { f.rule.configure(step, AppSettings.units); f.onLine = onLine }
+            }
+            follow()
+        }
+    }
+
+    /** A recording or navigation began or ended ([Tracking], [NavSession]). Any thread; nothing with nobody asking. */
+    fun serviceChanged() {
+        if (feed.asked) post { follow() }
+    }
+
+    /** After every input (worker thread): keeps the barometer's reason and gives the height to the rules. */
+    private fun follow() {
+        if (!feed.asked && !following) return
+        val now = feed.asked && (Tracking.readyOrNull?.recorder?.recording == true || NavSession.navigator != null)
+        if (now != following) {
+            following = now
+            followers.values.forEach { it.rule.reset() } // another walk: its first height says nothing
+        }
+        val e = ensure()
+        val baro = now && barometerFuses(e.profile, e.options)
+        if (baro != barometerFollows) {
+            barometerFollows = baro
+            Barometer.want(Barometer.Reason.HEIGHT, baro)
+        }
+        if (!now) return
+        val h = e.height(clockNow(), SystemClock.elapsedRealtime())
+        for ((reason, f) in followers) {
+            f.rule.configure(f.rule.step, AppSettings.units)
+            val line = f.rule.onHeight(h) ?: continue
+            lines.addLast(line.json() + mapOf("for" to reason.code, "atMs" to System.currentTimeMillis(), "onScreen" to Foreground.started))
+            while (lines.size > LINES_KEPT) lines.removeFirst()
+            runCatching { f.onLine(line) }.onFailure { Log.w(TAG, "call-out", it) }
+        }
+    }
+
+    /** `GET /readout` › `height`: who asks, whether it is followed now, the height, the lines passed and the feed's counters. Worker thread. */
+    private fun heightJson(): Map<String, Any?> {
+        val h = est?.height(clockNow(), SystemClock.elapsedRealtime())
+        return linkedMapOf(
+            "asked" to feed.reasons, "following" to following, "barometer" to barometerFollows,
+            "value" to h?.value?.json(), "fixAgeS" to if (lastFixAt == 0L) null else (SystemClock.elapsedRealtime() - lastFixAt) / 1000,
+            "rules" to followers.entries.associate { it.key.code to it.value.rule.json() },
+            "lines" to lines.toList(), "feed" to feed.json(),
+        )
+    }
+
+    /** The lines `GET /readout` keeps. */
+    private const val LINES_KEPT = 50
+    // end T632a
 
     /** An injected fix (`POST /location`, a replay), from the recorder's injected source (any thread). */
     fun onInjectedFix(fix: LocationFix) {
@@ -226,7 +331,7 @@ object LiveReadout {
         raw(hPa, "replay") // T257
         bump("replayPressure")
         PressureWatch.onReplayPressure(timeMs, hPa) // T178: the trend takes the replay's column too
-        post { ensure().onPressure(PressureSample(timeMs, hPa, PressureSampleSource.REPLAY), now) } // T204: the source, so a switch is a new offset; T362: elapsed
+        post { ensure().onPressure(PressureSample(timeMs, hPa, PressureSampleSource.REPLAY), now); follow() } // T204: the source, so a switch is a new offset; T362: elapsed
     }
 
     /**
@@ -240,7 +345,7 @@ object LiveReadout {
         val at = now - (System.currentTimeMillis() - wallMs)
         post {
             if (!clock.known) bump("sensorPressureBeforeClock")
-            else { bump("sensorPressure"); ensure().onPressure(PressureSample(clock.at(at), hPa, PressureSampleSource.SENSOR), now) }
+            else { bump("sensorPressure"); ensure().onPressure(PressureSample(clock.at(at), hPa, PressureSampleSource.SENSOR), now); follow() }
         }
     }
 
@@ -259,7 +364,7 @@ object LiveReadout {
         refresh()
     }
 
-    private fun hook() {
+    @Synchronized private fun hook() {
         if (hooked) return
         hooked = true
         // T229: reached in the first composition (ReadoutStrip), so on a thread of its own, which waits for the tracker; on
@@ -296,6 +401,9 @@ object LiveReadout {
         rawHPa = null // T257
         rawSource = null
         counts.clear()
+        feed.reset() // T632a
+        lines.clear()
+        followers.values.forEach { it.rule.reset() }
         bump("resets")
         recompute()
         mapOf("reset" to true)
@@ -303,7 +411,7 @@ object LiveReadout {
 
     /** `GET /readout`: a fresh [snapshot] with the inputs, the sensor and the route. */
     fun json(): Map<String, Any?> {
-        val s = runCatching { call { recompute(); snapshot } }.getOrNull()
+        val (s, height) = runCatching { call { recompute(); snapshot to heightJson() } }.getOrNull() ?: (null to null)
         val b = Barometer.json()
         return linkedMapOf(
             // T429: the position the readout's glance line names (the one position's choice) and the fix the estimator took last.
@@ -364,6 +472,7 @@ object LiveReadout {
             "pin" to pinJson(s), // T197: the known height set ("I am at", "Set my height now")
             "wayDown" to WayDownWatch.json(), // T196: the way down after the pressure-fall warning
             "route" to route,
+            "height" to height, // T632a
             "inputs" to linkedMapOf(
                 "counts" to counts.toSortedMap(),
                 "clockOffsetMs" to minusWall(), // the readout's clock minus the phone's
@@ -406,6 +515,7 @@ object LiveReadout {
         }
         offsetMs = clock.offsetMs // T385: the clock was set as the fix was stamped (onMapFix, onInjectedFix)
         e.onFix(fix, routeAlong(fix), elapsedMs)
+        follow() // T632a
     }
 
     /** Progress along the navigated line when the fix is within its off-route distance of it. */
@@ -430,6 +540,10 @@ object LiveReadout {
      */
     private val dem = io.github.jasondorjeshort.dystopo.app.terrain.PointRead.sampler(io.github.jasondorjeshort.dystopo.app.terrain.PointRead.Mode.BEHIND, "readout")
 
+    /** T632a: with the screen off the same point read, held only: a fix in the pocket fetches nothing. */
+    private val demHeld = io.github.jasondorjeshort.dystopo.app.terrain.PointRead.sampler(io.github.jasondorjeshort.dystopo.app.terrain.PointRead.Mode.HELD, "readoutScreenOff")
+    private val ground = io.github.jasondorjeshort.dystopo.routing.ElevationSampler { lat, lon -> (if (Foreground.started) dem else demHeld).elevation(lat, lon) }
+
     /**
      * T250: the activity the readout runs on: the recording's while a track records (the activity its track carries, as
      * [io.github.jasondorjeshort.dystopo.app.tracking.Tracking] publishes it in its UI state), else the remembered one.
@@ -448,7 +562,7 @@ object LiveReadout {
         val profile = AppSettings.trackProfile(a)
         val options = AppSettings.readoutOptions(a)
         val e = est
-        if (e == null) return ReadoutEstimator(profile, options, dem).also { it.onClockBack = { src, t, latest, el -> ClockLog.onClockBack(src, t, latest, el, minusWall()) }; est = it }
+        if (e == null) return ReadoutEstimator(profile, options, ground).also { it.onClockBack = { src, t, latest, el -> ClockLog.onClockBack(src, t, latest, el, minusWall()) }; est = it }
         if (e.profile != profile) e.setProfile(profile, options) else if (e.options != options) e.options = options
         return e
     }
@@ -497,11 +611,14 @@ object LiveReadout {
      * Automatic with an activity that fuses it (its samples also keep the disagreement's comparison going while it is
      * out for one); never in Never.
      */
-    fun barometerUsed(p: ActivityProfile, o: ReadoutOptions): Boolean = when (o.barometer) {
+    fun barometerUsed(p: ActivityProfile, o: ReadoutOptions): Boolean = barometerFuses(p, o) && (o.climb.shown || o.elevation.shown)
+
+    /** The barometer's mode and the activity let it serve the height, whatever entries are shown. */
+    private fun barometerFuses(p: ActivityProfile, o: ReadoutOptions): Boolean = when (o.barometer) {
         io.github.jasondorjeshort.dystopo.readout.BarometerMode.NEVER -> false
         io.github.jasondorjeshort.dystopo.readout.BarometerMode.ALWAYS -> true
         io.github.jasondorjeshort.dystopo.readout.BarometerMode.AUTO -> p.elevation == ElevationSource.FUSED
-    } && (o.climb.shown || o.elevation.shown)
+    }
 
     /** One [refresh]'s result. */
     class Snapshot(

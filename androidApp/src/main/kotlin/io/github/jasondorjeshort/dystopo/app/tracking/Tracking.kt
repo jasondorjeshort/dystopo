@@ -31,6 +31,8 @@ import java.io.File
 import io.github.jasondorjeshort.dystopo.app.AppSettings
 import io.github.jasondorjeshort.dystopo.app.Foreground
 import io.github.jasondorjeshort.dystopo.app.LastFix
+import io.github.jasondorjeshort.dystopo.app.readout.LiveReadout
+import io.github.jasondorjeshort.dystopo.app.readout.ReadoutFeed
 import io.github.jasondorjeshort.dystopo.model.GapReason
 import android.location.LocationManager
 import java.util.concurrent.Callable
@@ -356,6 +358,8 @@ class Tracking private constructor(private val app: DystopoApp) {
             return
         }
         runCatching { LastFix.record(fix) } // T159 for T162: the open view's last fix, also with the map's listener off in the background
+        // T632a: the readout's height with the screen off; every GPS fix, kept by the recorder or not, as the map's listener gives them.
+        if (fromGps) runCatching { LiveReadout.onServiceFix(fix, ReadoutFeed.From.RECORDER) }
         if (recorder.recording) {
             watch.primary(SystemClock.elapsedRealtime(), fix.accuracyM)
             if (fallback.listening) stopFallback("a GPS fix")
@@ -577,6 +581,7 @@ class Tracking private constructor(private val app: DystopoApp) {
                 .also { puck(null) } // T251
         }
         startService()
+        LiveReadout.serviceChanged() // T632a
         TerrainSource.update() // T203: recording keeps it watching in the background
         io.github.jasondorjeshort.dystopo.app.gnss.Gnss.hold(WEAK_HOLDER, true, statusOnly = true) // T333
         refreshUi()
@@ -604,6 +609,7 @@ class Tracking private constructor(private val app: DystopoApp) {
         io.github.jasondorjeshort.dystopo.app.gnss.Gnss.hold(WEAK_HOLDER, false) // T333
         io.github.jasondorjeshort.dystopo.app.nav.WayBackClock.onStop() // T180
         TerrainSource.update() // T203
+        LiveReadout.serviceChanged() // T632a
         stopService()
         refreshUi()
         refreshOverlay(force = true)
@@ -714,6 +720,7 @@ class Tracking private constructor(private val app: DystopoApp) {
             if (recorder.activeId == id) { recorder.stop(); io.github.jasondorjeshort.dystopo.app.nav.WayBackClock.onStop() } // T180
             store.delete(id)
         }
+        LiveReadout.serviceChanged() // T632a: it may have been the recording
         if (profileId == id) profileId = null
         if (selectedWaypointId != null && call { store.waypoint(selectedWaypointId!!) } == null) selectedWaypointId = null
         refreshUi()

@@ -163,6 +163,14 @@ import io.github.jasondorjeshort.dystopo.app.Response
  *   fix's age on arrival). `GET /readout` › `fixAges` ([io.github.jasondorjeshort.dystopo.app.FixAges]): per provider,
  *   `age` and `wallAge` (`n`, `medianMs`, `p90Ms`, `maxMs`: the fixes' age on arrival on the elapsed clock and against
  *   the wall clock), `lastAgeMs`, `lastSeenS`.
+ * T632a, the height with the screen off: `GET /readout` › `height` ([io.github.jasondorjeshort.dystopo.app.readout.LiveReadout]):
+ *   `asked` (who asks: `callOuts`, `debug`), `following` (and a track records or navigation runs), `barometer` (held for it),
+ *   `value` (the height as `readout.elevation`, whether the entry is shown or not), `fixAgeS`, `rules` per asker (`step`,
+ *   `figure`, `units`, `lastM`, `heldM` the line not given again yet, `silent` crossings that gave none by reason `near`,
+ *   `far`, `recalibrated`), `lines` (the round heights passed: `figure`, `units`, `up`, `heightM`, `for`, `atMs`, `onScreen`)
+ *   and `feed` (`fedScreenOff`, 0 while nobody asks; `fed.` and `duplicates.` per listener `map`, `recorder`, `navigation`;
+ *   `notAsked`). `POST /readout/follow?on=1[&step=small|middle|large]` asks (`middle` by default), `?on=0` ends it; answers
+ *   `height`. Only a real fix (`adb emu geo fix`) proves it: an injected one reaches the readout with the screen off anyway.
  * The options are settings (`POST /settings?readout.speed=pace=1`, `readoutBarometer=never` (T250: `auto`, `always`, `never`), T177 `readoutBar=0`,
  * `climbWindow=300`, T178 `pressureFallWarning=more`, T257 `readout.course=deg=0|1;mag=0|1`, `readout.pressure=shown=0|1`,
  * the extended readout `readout.accuracy=shown=1&readout.fixAge=shown=1`; `SettingsRoutes`).
@@ -182,7 +190,23 @@ object ScaleBarRoutes {
         "POST" to "/readout/trend" -> trend(app, r) // T178
         "POST" to "/readout/calibrate" -> calibrate(app, r) // T197
         "POST" to "/readout/skew" -> skew(r) // T385
+        "POST" to "/readout/follow" -> follow(r) // T632a
         else -> null
+    }
+
+    /** T632a: `POST /readout/follow`. */
+    private fun follow(r: Request): Response {
+        val live = io.github.jasondorjeshort.dystopo.app.readout.LiveReadout
+        val on = when (r.query["on"]?.trim()) {
+            "1", "true", "on" -> true
+            "0", "false", "off" -> false
+            else -> return Response.json(mapOf("error" to "on=1 or on=0", "got" to r.query["on"]), 400)
+        }
+        val code = r.query["step"]?.trim()
+        val step = if (code == null) io.github.jasondorjeshort.dystopo.readout.CallOutStep.MIDDLE
+            else io.github.jasondorjeshort.dystopo.readout.CallOutStep.of(code) ?: return Response.json(mapOf("error" to "step=small, middle or large", "got" to code), 400)
+        live.followHeight(io.github.jasondorjeshort.dystopo.app.readout.HeightReason.DEBUG, step.takeIf { on })
+        return Response.json(mapOf("height" to live.json()["height"]))
     }
 
     /** T385: `POST /readout/skew`. */

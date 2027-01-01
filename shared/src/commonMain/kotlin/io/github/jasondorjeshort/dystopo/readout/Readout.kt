@@ -317,6 +317,19 @@ data class ReadoutHeights(val gnssM: Double?, val baroM: Double?, val demM: Doub
     fun json(): Map<String, Any?> = linkedMapOf("gnssM" to gnssM?.let { r3(it) }, "baroM" to baroM?.let { r3(it) }, "demM" to demM?.let { r3(it) })
 }
 
+/**
+ * T632a: the height by itself ([ReadoutEstimator.height]), whatever entries the user shows: [value] as
+ * [Readout.elevation] would be with the entry on, and the [anchor] it stands on.
+ */
+data class HeightReading(val value: ReadoutValue, val anchor: HeightAnchor)
+
+/**
+ * T632a: what the height rests on. Two readings with different anchors have a step of the app's own between them, not a
+ * climb: the height set by the user or started afresh ([sets]), a coarse recalibration, a pin given up, a height taken
+ * anew after the barometer fell silent, a weather station's pressure applied.
+ */
+data class HeightAnchor(val sets: Int, val recalibrations: Int, val pinReleases: Int, val fallbacks: Int, val priors: Int)
+
 /** The live readout at [timeMs] ([ReadoutEstimator.readout]). [gapS]: seconds since the last fix while that is a gap, else null. */
 data class Readout(
     val timeMs: Long,
@@ -476,6 +489,10 @@ class ReadoutEstimator(
     val activity: Activity get() = profile.activity
 
     private var filter = ElevationFilter(profile.activity)
+        set(v) { field = v; heightSets++ }
+
+    /** T632a: times the height was set or started afresh ([HeightAnchor.sets]). */
+    private var heightSets = 0
 
     private class Sample(
         val t: Long, val lat: Double, val lon: Double, val speed: Double?, val course: Double?, val ele: Double?,
@@ -845,6 +862,7 @@ class ReadoutEstimator(
         require(eleM.isFinite() && eleM in KnownHeights.MIN_ELE_M..KnownHeights.MAX_ELE_M) { "height $eleM m is out of range" }
         require(sigmaM.isFinite() && sigmaM > 0) { "sigma must be positive" }
         val before = filter.heightM.takeIf { filter.heightKnown }
+        heightSets++ // T632a
         val held = filter.knownHeight(tMs, eleM, sigmaM, name?.takeIf { it.isNotBlank() })
         val reason = when {
             held -> null
@@ -865,12 +883,7 @@ class ReadoutEstimator(
         val last = fixes.lastOrNull()
         val gap = if (last == null) null else latch.gapMs(elapsedNowMs, gapMs)
         val gapS = gap?.let { it / 1000.0 }
-        // T362: dimmed in a gap and after one until a second fix of a run ([DimLatch]); after an activity change until a fix.
-        val dimReason = when {
-            last != null -> latch.reason(elapsedNowMs, gapMs)
-            profileRestart && latch.lastFixElapsedMs != null -> ReadoutReason.ACTIVITY
-            else -> DimLatch.NO_FIX
-        }
+        val dimReason = dimReason(elapsedNowMs)
         val dim = dimReason != null
         val sinceFixMs = latch.lastFixElapsedMs?.let { elapsedNowMs - it }
         val fixSpeed = last?.let { fixSpeed(it.t) }
@@ -894,15 +907,8 @@ class ReadoutEstimator(
         }
 
         val fused = filter.fused(nowMs)
-        val heightSource = heightSource(nowMs)
         val heightDim = dim && !fused
-        val heldHeight = held?.takeIf { !filter.heightKnown && it.holds(elapsedNowMs) }
-        val elevation = when {
-            !options.elevation.shown -> ReadoutValue(ReadoutEntry.ELEVATION, ValueState.HIDDEN, reason = ReadoutReason.OFF)
-            heldHeight != null -> heldHeight.value() // T362: held across a clock going back, dimmed, `held`
-            !filter.heightKnown -> ReadoutValue(ReadoutEntry.ELEVATION, ValueState.HIDDEN, reason = ReadoutReason.NO_HEIGHT_YET)
-            else -> ReadoutValue(ReadoutEntry.ELEVATION, ValueState.SHOWN, filter.heightM, filter.heightSigmaM, heightSource, heightDim, reason = if (heightDim) dimReason else null)
-        }
+        val elevation = if (!options.elevation.shown) ReadoutValue(ReadoutEntry.ELEVATION, ValueState.HIDDEN, reason = ReadoutReason.OFF) else heightValue(nowMs, elapsedNowMs)
         val windowed = climbWindowed
         val held = climbAtFix
         // T192: in a gap of the fixes the climb holds what it read at the last fix (dimmed, frozen) and is a dash once
@@ -977,6 +983,32 @@ class ReadoutEstimator(
             elapsedMs = elapsedNowMs, dimReason = dimReason, lastRestart = lastRestart,
             recent = faults.at(elapsedNowMs, lastGpsElapsedMs?.takeIf { elapsedNowMs - it > gapMs }?.let { ReadoutFault(ReadoutFault.GAP, it, lengthMs = elapsedNowMs - it, ongoing = true) }))
     }
+
+    /** T362: why the values are dimmed: in a gap and after one until a second fix of a run ([DimLatch]); after an activity change until a fix. */
+    private fun dimReason(elapsedNowMs: Long): ReadoutReason? = when {
+        fixes.isNotEmpty() -> latch.reason(elapsedNowMs, gapMs)
+        profileRestart && latch.lastFixElapsedMs != null -> ReadoutReason.ACTIVITY
+        else -> DimLatch.NO_FIX
+    }
+
+    /** The elevation as it stands, whether the user shows the entry or not. */
+    private fun heightValue(nowMs: Long, elapsedNowMs: Long): ReadoutValue {
+        val heldHeight = held?.takeIf { !filter.heightKnown && it.holds(elapsedNowMs) }
+        if (heldHeight != null) return heldHeight.value() // T362: held across a clock going back, dimmed, `held`
+        if (!filter.heightKnown) return ReadoutValue(ReadoutEntry.ELEVATION, ValueState.HIDDEN, reason = ReadoutReason.NO_HEIGHT_YET)
+        val dim = if (filter.fused(nowMs)) null else dimReason(elapsedNowMs)
+        return ReadoutValue(ReadoutEntry.ELEVATION, ValueState.SHOWN, filter.heightM, filter.heightSigmaM, heightSource(nowMs), dim != null, reason = dim)
+    }
+
+    /**
+     * T632a: the height at [nowMs] (the times as [readout]'s) for a reader that is not the bar: the elevation entry's
+     * switch does not hide it, and [HeightReading.anchor] tells a climb from a step of the app's own. Pure, and cheap
+     * beside [readout], so it can be read at every input.
+     */
+    fun height(nowMs: Long, elapsedNowMs: Long = nowMs): HeightReading = HeightReading(
+        heightValue(nowMs, elapsedNowMs),
+        HeightAnchor(heightSets, filter.recalibrations, filter.pinReleases, filter.fallbacks, filter.priors),
+    )
 
     /** Where the height comes from at [nowMs]: `barometer` (fused), `dem` (the DEM alone so far), `gnss+dem`, `gnss`. */
     private fun heightSource(nowMs: Long): String = when {

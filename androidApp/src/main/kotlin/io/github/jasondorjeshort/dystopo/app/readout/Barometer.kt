@@ -31,6 +31,9 @@ import io.github.jasondorjeshort.dystopo.app.DystopoApp
  * estimate with the screen off is fed from the wake-up sensor), the plain one otherwise. The readout's and the trend's
  * samples and their [want] are as before.
  *
+ * T632a: [Reason.HEIGHT] while [LiveReadout] follows the height for somebody who asks, recording or navigating, with the
+ * screen off too; its samples go to the readout, and the wake-up sensor is preferred as for the trend.
+ *
  * T477: each event's own stamp is checked against its arrival ([SourceClock], [clock]): a sensor whose
  * `SensorEvent.timestamp` runs on another base than `elapsedRealtimeNanos()` (21 min behind on the owner's phone,
  * 2026-12-10) has its steady offset learned from the first samples and corrected, and a sample far from its arrival is
@@ -43,7 +46,7 @@ object Barometer {
     private const val BATCH_US = 4_000_000
 
     /** Who wants the barometer. */
-    enum class Reason(val code: String) { READOUT("readout"), TREND("trend"), TERRAIN("terrain") }
+    enum class Reason(val code: String) { READOUT("readout"), TREND("trend"), TERRAIN("terrain"), HEIGHT("height") }
 
     private val manager: SensorManager? get() = runCatching { DystopoApp.instance.getSystemService(Context.SENSOR_SERVICE) as SensorManager }.getOrNull()
     private val sensor: Sensor? by lazy { runCatching { manager?.getDefaultSensor(Sensor.TYPE_PRESSURE) }.getOrNull() }
@@ -128,11 +131,11 @@ object Barometer {
     @Synchronized
     fun want(reason: Reason, on: Boolean) {
         if (on) reasons += reason else reasons -= reason
-        readoutWanted = Reason.READOUT in reasons
+        readoutWanted = Reason.READOUT in reasons || Reason.HEIGHT in reasons // T632a
         terrainWanted = Reason.TERRAIN in reasons // T203
         val wanted = when {
             reasons.isEmpty() -> null
-            Reason.TREND in reasons -> wakeSensor ?: sensor
+            Reason.TREND in reasons || Reason.HEIGHT in reasons -> wakeSensor ?: sensor
             else -> sensor ?: wakeSensor
         }
         if (wanted === registered) return
