@@ -30,9 +30,10 @@ resume pointers and the stream's extra sections are this project's.
    distance from `HEAD` and from today is the staleness), the open findings
    (`node .claude/hooks/queue-list.js findings --status open --json`), and what this session knows that is not yet in a file.
    Also `git branch -r --list 'origin/task/*'` and the tasks still in flight (task id, branch head,
-   verdict so far). Not PIDs, ports, emulator serials or agent ids: they
-   die with the session and are one machine's; `out/coordinator-pids.txt` (gitignored) is their
-   only record, and the handoff says at most that a server is wanted (owner, 2026-10-17).
+   verdict so far).
+   Not this session's process ids, ports, emulator serials or agent ids: they are one machine's, and
+   the next session cannot rely on them. Say that a server or device is wanted, or was left running
+   and which file holds its PID.
    With `D=docs/hatchery/decisions` where `! git remote | grep -qx hatchery && ! grep -rqE "^Hatchery base: [0-9a-f]{7,40}" docs/design/decisions/`, else `D=docs/design/decisions` (the `adr` skill's test):
    `grep -rh "^- Prediction, check by" $D/ | grep -v " Outcome " | grep -oE "[0-9]{4}-[0-9]{2}-[0-9]{2}" | sort | head -1`;
    a date on or before today, or a `FAIL` or `SKIP` fitness line in the last test run, puts
@@ -66,8 +67,8 @@ resume pointers and the stream's extra sections are this project's.
    Waiting: <the owner question on this one line, or the line is absent>
 
    ## Now
-   1-4 bullets: what is in flight (task, branch, verdict so far), exact state; no process ids,
-   ports or serials. The account the session ran on (the status line's account segment) and, if
+   1-4 bullets: what is in flight (task, branch, verdict so far), exact state; none of this
+   session's process ids, ports, serials or agent ids. The account the session ran on (the status line's account segment) and, if
    the gate named another account with room, which one. A push refused as behind or diverged, or a
    conflict on a stream file, as one bullet: it is how a session learns a parallel session exists.
 
