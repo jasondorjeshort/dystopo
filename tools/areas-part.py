@@ -1887,13 +1887,20 @@ def step_pieces_waits(ctx):
         u.fixture("mend", USE_BLOCKS)
         ctx.ask("/settings?keepMapsUpToDate=tap", "POST")
         ctx.ask("/route/clear", "POST")
-    bad = waits_problems(r)
-    return {**r, "error": "; ".join(bad) or None, "ok": not bad}
+    bad, note = waits_problems(r), waits_not_checked(r)
+    return {**r, "skipped": note, "error": "; ".join(bad) or None, "ok": False if bad else None if note else True}
 
 
 def counts_of(lines):
     """[(done, total)] of the card's preparing lines."""
     return [tuple(int(g.replace(",", "")) for g in m.groups()) for m in map(PREPARING.match, lines) if m]
+
+
+def waits_not_checked(r):
+    """T630a: what `pieces-waits` did not come to, or None: no route round the block that fails, as part of the map could not be read, is
+    what the card then says, and no proof that a way round is found. The step is skipped then, not green."""
+    told = [x.get("failure") for x in (r["fail"], r["fail"]["second"]) if not x["distanceM"] and UNREAD in (x.get("failure") or "")]
+    return f"in part: no way round a block that fails was found: {told[0]}" if told else None
 
 
 def plan_problems(r):
@@ -6568,6 +6575,203 @@ def step_joined(ctx):
 # end T578e
 
 
+# T630a
+WAITING_SERVER = "Waiting for your server to answer..."  # RoutesOnUse.kt WAITING_SERVER
+SILENT_ASK_S = 2.0  # the first piece is asked for so soon after the phone's own search failed
+SILENT_WAITS_S = 420  # a drive whose rounds find nothing, and a server's 90 s
+
+
+class FaultyServer:
+    """A server on this PC that misbehaves, for the phone at [url]. how(path) says what becomes of a request: "silent", accepted and never
+    answered, until the phone closes it; "refuse", closed at once without an answer; anything else, answered as [server] does. It may be
+    replaced while this runs, as for a server that is away for some seconds. [log]: each request, its time, and when the phone gave it up."""
+
+    def __init__(self, how=lambda path: "silent", server=None, port=0):
+        self.how, self.log, upstream, me = how, [], server and on_pc(server), self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def do_GET(self):
+                at = {"path": self.path, "at": time.time(), "how": me.how(self.path), "closed": None}
+                me.log.append(at)
+                if at["how"] in ("silent", "refuse"):
+                    self.close_connection = True
+                    if at["how"] == "silent":
+                        try:
+                            self.connection.recv(1)  # a GET sends no more: this ends when the phone closes the connection, or [__exit__] does
+                        except OSError:
+                            pass
+                        at["closed"] = time.time()
+                    return
+                try:
+                    with urllib.request.urlopen((upstream or "http://127.0.0.1:0") + self.path, timeout=90) as r:
+                        status, kind, body = r.status, r.headers.get("Content-Type"), r.read()
+                except urllib.error.HTTPError as e:
+                    status, kind, body = e.code, e.headers.get("Content-Type"), e.read()
+                except OSError as e:
+                    status, kind, body = 502, "text/plain", str(e).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", kind or "application/octet-stream")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_):
+                pass
+
+        class Server(http.server.ThreadingHTTPServer):
+            daemon_threads, block_on_close = True, False
+
+            def handle_error(self, request, address):  # the phone closed a connection while it was written to
+                pass
+        self.server = Server(("127.0.0.1", port), Handler)
+        self.url = f"http://10.0.2.2:{self.server.server_address[1]}"
+
+    def asked(self, path="/route?"):
+        return [x for x in self.log if x["path"].startswith(path)]
+
+    def __enter__(self):
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        return self
+
+    def __exit__(self, *_):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def first_after(asks, at):
+    """The seconds from [at] to the first of [asks], the times at which a new step of pieces was seen; None: there was none."""
+    return next((round(t - at, 2) for t in asks if t >= at), None)
+
+
+def silent_problems(r):
+    """What a drive between two areas apart got wrong whose server is silent (tools/test_areas_part.py)."""
+    out, x, works, w = [], r["silent"], r["works"], r["waiting"]
+    if not x["routeAsks"]:
+        out.append("the silent server was not asked for the route")
+    elif x["firstAskS"] is None or x["firstAskS"] > SILENT_ASK_S:
+        out.append(f"the first missing piece was asked for {x['firstAskS']} s after the server was, not within {SILENT_ASK_S:g} s")
+    if x["routeAsks"] > 1 + x["replans"]:
+        out.append(f"the server was asked {x['routeAsks']} times for a route planned {1 + x['replans']} times")
+    if x["timedOut"] or not x["distanceM"] or abs(x["distanceM"] - JOINED_M) > JOINED_M * 0.02:
+        out.append(f"no drive of some 1,000 km beside the silent server: {x['distanceM']} m, {x['end']}")
+    elif x["open"]:
+        out.append(f"the phone has its route and {x['open']} of its asks at the server are still open")
+    if not works["distanceM"] or x["distanceM"] and not works["byServer"] and abs(works["distanceM"] - x["distanceM"]) > 1:
+        out.append(f"with a server that works the drive is {works['distanceM']} m, beside the silent one {x['distanceM']} m")
+    for what, y in (("silent", x), ("waiting", w)):
+        if any(h == "No route" for h, _ in y["says"]):
+            out.append(f"{what}: the card said that there is no route while the server was awaited: {y['says']}")
+    if not w["distanceM"]:  # else the line is not due: [silent_not_checked]
+        if ["Route: planning", WAITING_SERVER] not in w["says"]:
+            out.append(f"the card did not say that it waits for the server: {w['says']}")
+        elif w["open"] or w["phaseAfter"] != "idle":
+            out.append(f"after the route was cleared {w['open']} asks at the server are open, the card's phase is {w['phaseAfter']!r}")
+    return out
+
+
+def silent_not_checked(r):
+    return f"in part: the waiting line was not due, as the phone found a drive of {r['waiting']['distanceM']} m without the pieces that fail" if r["waiting"]["distanceM"] else None
+
+
+def step_silent_server(ctx):
+    """The drive of `joined` with its pieces missing while the server that is set accepts every request and never answers: the first piece
+    is asked for within 2 s of the server, the phone finds the route by itself and closes its ask. The same with the part's own server.
+    Then with pieces that cannot be built: the card says that it waits for the server, until the route is cleared."""
+    import threading
+    a, b = JOINED_DRIVE
+    u, r = OnUse(ctx, {}), {}
+
+    def steps_seen(stop, asks, before):
+        seen = set()
+        while not stop.is_set():
+            try:
+                if new_step(u.asked(), before, seen):
+                    asks.append(time.time())
+            except Exception:
+                pass  # a look that fails: the next one is 0.05 s later
+            stop.wait(0.05)
+
+    def drive(stub=None):
+        """[long_drive], with the seconds from the server's first ask for the route to the first new step of pieces."""
+        stop, asks, plans = threading.Event(), [], u.replans("planned")
+        t = threading.Thread(target=steps_seen, args=(stop, asks, u.asked()))
+        t.start()
+        try:
+            x = long_drive(ctx, a, b)
+        finally:
+            stop.set()
+            t.join(60)
+        x["byServer"] = bool((((ctx.ask("/route?wait=0") or {}).get("route") or {}).get("memory") or {}).get("remote"))
+        x.update(replans=u.replans("planned") - plans, serverAsk=ctx.ask("/route/status").get("serverAsk"))
+        if stub:
+            sent = stub.asked()
+            x.update(routeAsks=len(sent), firstAskS=first_after(asks, sent[0]["at"]) if sent else None, open=sum(1 for s in sent if not s["closed"]),
+                     heldS=[s["closed"] and round(s["closed"] - s["at"], 1) for s in sent])
+        return x
+
+    def waits(stub):
+        """The same drive until the card says that it waits for the server, or has an answer; then it is cleared."""
+        says, png, end, phase = [], None, time.time() + SILENT_WAITS_S, None
+        t = threading.Thread(target=lambda: ctx.dev.call(f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode=drive&wait=300000", "POST", 330), daemon=True)
+        t.start()
+        while time.time() < end and t.is_alive():
+            c = u.card()
+            phase = c.get("phase")
+            if phase in ("planning", "failed") and u.said(c) not in says:
+                says.append(u.said(c))
+            if u.said(c)[1] == WAITING_SERVER:
+                png = ctx.window("silent-server-waiting")
+                break
+            time.sleep(0.2)
+        j = ctx.ask("/route?wait=0") or {}
+        status = ctx.ask("/route/status")
+        ctx.ask("/route/clear", "POST")
+        cleared = time.time()
+        while time.time() - cleared < 10 and any(not s["closed"] for s in stub.asked()):
+            time.sleep(0.2)
+        t.join(120)
+        return {"distanceM": (j.get("route") or {}).get("distanceM"), "says": says, "png": png, "phase": phase, "serverAsk": status.get("serverAsk"), "plans": status.get("planSteps"),
+                "open": sum(1 for s in stub.asked() if not s["closed"]), "phaseAfter": u.card().get("phase")}
+
+    failing = ""
+    try:
+        ids, r["roadsTiles"] = joined_ready(ctx, "D", "W")
+        joined_holes(ctx, ids)
+        with FaultyServer() as stub:
+            pin_server(ctx, stub.url)
+            r["silent"] = drive(stub)
+            r["silent"]["png"] = ctx.window("silent-server-route")
+            r["silent"]["paths"] = sorted({s["path"].split("?")[0][:60] for s in stub.log})[:20]
+        ctx.ask("/route/clear", "POST")
+        pin_server(ctx, ctx.server)
+        joined_holes(ctx, ids)
+        r["works"] = drive()
+        ctx.ask("/route/clear", "POST")
+        joined_holes(ctx, ids)
+        own = set().union(*(blocks_under(x["bounds"]) for x in ctx.tile_areas() if x["id"] in ids.values()))
+        failing = ",".join(sorted(own - {block_of(*a), block_of(*b)}))  # the ends' own are built, so the search goes on from there
+        u.fixture("fail", failing)
+        with FaultyServer() as stub:
+            pin_server(ctx, stub.url)
+            r["waiting"] = waits(stub)
+    finally:
+        pin_server(ctx, ctx.server)
+        if failing:
+            u.fixture("mend", failing)
+        ctx.ask("/route/clear", "POST")
+    bad = silent_problems(r)
+    return {**r, "skipped": silent_not_checked(r), "error": "; ".join(bad) or None, "ok": not bad}
+
+
+def block_of(lat, lon):
+    """The z11 block of a point, as the fixtures name it."""
+    n = 1 << 11
+    return f"{int((lon + 180) / 360 * n)}/{int((1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * n)}"
+# end T630a
+
+
 STEPS = {
     "circle-full": step_circle_full,  # T571
     "overlap-remove": step_overlap_remove,  # T571
@@ -6593,6 +6797,7 @@ STEPS = {
     "pieces-on-use": step_pieces_on_use,  # T578b
     "pieces-waits": step_pieces_waits,  # T578b
     "pieces-plan": step_pieces_plan,  # T578b
+    "silent-server": step_silent_server,  # T630a
     "joined": step_joined,  # T578e
     "search-shards": step_search_shards,  # T580
     "search-detail": step_search_detail,  # T580
@@ -6633,7 +6838,7 @@ def run(ctx, names):
 def run_steps(ctx, names):
     rep = {"schema": 1, "part": "areas", "server": ctx.server, "steps": [], "emuReboots": []}
     found = rep["setup"] = {}
-    for step, ground in (("route-pieces", lambda: pieces_ground(ctx)), ("server-pieces", lambda: server_pieces_ground(ctx)), ("joined", lambda: joined_ground(ctx))):  # T578c, T583a, T578e: before anything is deleted
+    for step, ground in (("route-pieces", lambda: pieces_ground(ctx)), ("server-pieces", lambda: server_pieces_ground(ctx)), ("joined", lambda: joined_ground(ctx)), ("silent-server", lambda: joined_ground(ctx))):  # T578c, T583a, T578e, T630a: before anything is deleted
         if step not in names:
             continue
         try:

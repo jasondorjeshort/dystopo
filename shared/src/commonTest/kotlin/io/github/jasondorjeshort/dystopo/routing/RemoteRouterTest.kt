@@ -159,4 +159,25 @@ class RemoteRouterTest {
         assertIs<RouteResult.Failed>(apart.route(46.7864, -121.7366, 46.9145, -121.6425, TravelMode.DRIVE))
         assertEquals(2, asked)
     }
+
+    /** T630a: a caller that asks the server beside its own work goes by the same rule as [FallbackRouter.route], and says what came. */
+    @Test
+    fun whoAsksTheServerBesideItsOwnWorkGoesByTheSameRule() {
+        val r = FallbackRouter(null, RemoteRouter("http://s", { error("not through this one") })) { lat, _ -> lat > 46.7 }
+        fun helps(l: RouteResult?, toLat: Double = 46.6021) = r.helps(l, 46.7864, -121.7366, toLat, -120.5059, TravelMode.DRIVE)
+        val off = RouteResult.Failed(RouteFailure.END_OFF_NETWORK, "off")
+        assertEquals(listOf(true, true, false), listOf(helps(null), helps(off), helps(off, toLat = 46.75)))
+        assertEquals(false, helps(RouteResult.Failed(RouteFailure.DRIVE_UNSUPPORTED, "old")))
+        val urls = ArrayList<String>()
+        val remote = r.remote as RemoteRouter
+        val found = assertIs<RouteResult.Found>(remote.through { u -> urls += u; 200 to reply }.route(46.7864, -121.7366, 46.6021, -120.5059, TravelMode.DRIVE))
+        assertEquals("http://s/route?from=46.7864,-121.7366&to=46.6021,-120.5059&mode=drive&snap=300&prefer=time", urls.single())
+        assertEquals(1L, remote.requests, "counted as any other")
+        assertEquals(false, helps(found))
+        assertNull(r.lastRemote)
+        r.answered(found)
+        assertEquals(true, r.lastRemote?.get("found"))
+        r.answered(off)
+        assertEquals(false, r.lastRemote?.get("found"))
+    }
 }

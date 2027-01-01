@@ -17,6 +17,7 @@ import subprocess
 import tarfile
 import tempfile
 import textwrap
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -1475,6 +1476,12 @@ class PiecesOnUse(unittest.TestCase):  # T578b
             self.assertIn(says, got[0])
 
 
+    def test_no_way_round_an_unread_block_is_skipped_and_not_green(self):  # T630a
+        none = {"distanceM": None, "failure": "No route yet: the trails and roads to the end begin near Glacier Vista. Part of the map could not be read."}
+        self.assertIn("could not be read", part.waits_not_checked({"fail": {**none, "second": none}}))
+        self.assertIsNone(part.waits_not_checked({"fail": {"distanceM": 60000.0, "second": {"distanceM": 60000.0}}}))
+        self.assertIsNone(part.waits_not_checked({"fail": {"distanceM": None, "failure": "no way", "second": {"distanceM": None, "failure": "no way"}}}), "red by waits_problems")
+
     def test_no_worker_is_left_from_the_build_before(self):  # T583a: it looks for more for 2 s and would take the next route under its own notification
         chains = [{"running": False, "build": {"running": True}}, {"running": True, "build": {"running": False}}, {"running": False, "build": {"running": False}}]
         asked = []
@@ -1513,6 +1520,57 @@ class PiecesOnUse(unittest.TestCase):  # T578b
             got = part.plan_problems({**good, key: {**good[key], **more}})
             self.assertEqual(len(got), 1, got)
             self.assertIn(says, got[0])
+
+
+class SilentServer(unittest.TestCase):  # T630a
+    GOOD = {"silent": {"distanceM": 1_000_600.0, "routeAsks": 1, "replans": 0, "firstAskS": 1.6, "timedOut": False, "open": 0, "end": [None, None], "says": [["Route: planning", "Planning the route..."]]},
+            "works": {"distanceM": 1_000_600.0, "byServer": False},
+            "waiting": {"distanceM": None, "says": [["Route: planning", part.WAITING_SERVER]], "open": 0, "phaseAfter": "idle"}}
+
+    def test_problems(self):
+        self.assertEqual(part.silent_problems(self.GOOD), [])
+        self.assertIsNone(part.silent_not_checked(self.GOOD))
+        none = ["No route", "Planning the route..."]
+        for key, more, says in (("silent", {"routeAsks": 0}, "was not asked"), ("silent", {"firstAskS": 90.2}, "90.2 s after"), ("silent", {"firstAskS": None}, "None s after"), ("silent", {"routeAsks": 3}, "3 times"),
+                                ("silent", {"open": 1}, "still open"), ("works", {"distanceM": None}, "a server that works"), ("works", {"distanceM": 1_000_700.0}, "a server that works"),
+                                ("silent", {"says": [none]}, "silent: the card said"), ("waiting", {"says": self.GOOD["waiting"]["says"] + [none]}, "waiting: the card said"), ("waiting", {"says": []}, "did not say that it waits"),
+                                ("waiting", {"open": 1}, "1 asks"), ("waiting", {"phaseAfter": "failed"}, "'failed'")):
+            got = part.silent_problems({**self.GOOD, key: {**self.GOOD[key], **more}})
+            self.assertEqual(len(got), 1, got)
+            self.assertIn(says, got[0])
+        self.assertEqual(part.silent_problems({**self.GOOD, "works": {"distanceM": 990_000.0, "byServer": True}}), [], "the server's own route")
+        found = {**self.GOOD, "waiting": {"distanceM": 1_010_000.0, "says": [], "open": 0, "phaseAfter": "idle"}}
+        self.assertEqual(part.silent_problems(found), [])
+        self.assertIn("not due", part.silent_not_checked(found))
+
+    def test_first_after(self):
+        self.assertEqual(part.first_after([10.0, 12.5, 14.0], 12.0), 0.5)
+        self.assertIsNone(part.first_after([10.0], 12.0))
+
+    def test_the_drives_ends_are_in_blocks_of_their_circles(self):
+        self.assertEqual(part.block_of(46.75, -121.812), "331/722")
+        for name, end in zip("DW", part.JOINED_DRIVE):
+            self.assertIn(part.block_of(*end), part.blocks_under(part.circle_box(name)))
+
+    def test_a_server_that_is_silent_then_away_then_works(self):
+        with part.FaultyServer() as bad:
+            url = part.on_pc(bad.url)
+            with self.assertRaises((TimeoutError, urllib.error.URLError)):
+                urllib.request.urlopen(url + "/route?from=1", timeout=0.5)
+            for _ in range(50):
+                if bad.asked() and bad.asked()[0]["closed"]:
+                    break
+                time.sleep(0.1)
+            self.assertEqual([x["how"] for x in bad.asked()], ["silent"])
+            self.assertGreater(bad.asked()[0]["closed"] - bad.asked()[0]["at"], 0.3, "held until the caller gave it up")
+            bad.how = lambda path: "refuse"
+            with self.assertRaises(OSError):
+                urllib.request.urlopen(url + "/pieces", timeout=5)
+            bad.how = lambda path: "pass"
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                urllib.request.urlopen(url + "/pieces", timeout=5)
+            self.assertEqual(e.exception.code, 502)
+            self.assertEqual(len(bad.asked()), 1)
 
 
 class FakeServer:

@@ -22,6 +22,7 @@ import io.github.jasondorjeshort.dystopo.routing.RouteResult
 import io.github.jasondorjeshort.dystopo.routing.TiledGraph
 import io.github.jasondorjeshort.dystopo.routing.TravelMode
 import io.github.jasondorjeshort.dystopo.routing.TripKind
+import java.net.HttpURLConnection
 import java.util.PriorityQueue
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
@@ -664,6 +665,10 @@ object RouteStop {
  * no way: that is no proof that no block can help ([MetGaps.sure]).
  *
  * T578d: a plan that ended for want of memory ([LongRoutes.short]) is the last one, whatever it met: more pieces would need more of it.
+ *
+ * T630a: **the user's server** ([On.server]) is asked once a plan, when the phone has no route: beside step 2 where there is a round to ask
+ * for, and its answer looked at before each round. A route of it is taken and the rounds end; one the phone found stands. Only when the
+ * rounds are over without a route, or there is none to ask for, is the rest of its time waited for.
  */
 class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private val before: Course = Course()) {
     interface On<N> {
@@ -697,6 +702,16 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private va
         fun check(net: N, r: RouteResult): PieceFinder.Check?
         fun ask(blocks: Collection<Square>): RouteAsk.State?
         fun await(s: RouteAsk.State)
+
+        /**
+         * T630a: what the user's server says of the route that the phone's [r] is a failure of ([ServerAsk]), asked once a plan. [rest]: waited
+         * for until it has answered; else only for [ServerAsk.GRACE_MS] after it was asked, as the phone can still help itself. Null: no
+         * route of it, or not yet. A failure only where the phone has no network of its own to have failed on.
+         */
+        fun server(net: N, r: RouteResult, rest: Boolean): RouteResult? = null
+
+        /** T630a: whether anyone still waits for this plan: false once the card has other ends, or none. */
+        fun wanted(): Boolean = true
     }
 
     /** The last [net] and its [result]; [ask]: what was still being built for it when it was planned; [changed]: a piece it ran on, or failed on, is of tiles that have changed since; [loading]: such blocks as a download at work goes on changing, by its area; [gaps]: the blocks it met that still have no piece; [course]: how far step 2 has come, for the card's next plan of the same route; [did]: what was done, for `GET /route/status`. */
@@ -777,6 +792,7 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private va
         } catch (e: GraphGone) {
             RouteResult.Failed(RouteFailure.EMPTY_GRAPH, MAP_CHANGING)
         }
+        served = false
         did += planned()
         val s = on.waiting(net)
         ask = s?.takeIf { it.busy }
@@ -795,11 +811,23 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private va
      */
     private fun again(blocks: Collection<Square>) {
         val was = net
-        val found = r as? RouteResult.Found ?: stood
+        val found = (r as? RouteResult.Found)?.takeUnless { served } ?: stood
         checked += blocks
         net = on.network(checked.toSet())
         plan()
         stood = found?.takeIf { r is RouteResult.Failed && on.stands(was, it, net) }
+    }
+
+    /** T630a: [r] is the server's route: planned again, it is no route the phone found before. */
+    private var served = false
+
+    /** T630a: whether the server has a route where the phone has none ([On.server]): it is the answer then. */
+    private fun server(rest: Boolean): Boolean {
+        if (!nothing()) return false
+        r = on.server(net, r, rest) ?: return false
+        served = r is RouteResult.Found
+        if (served) did += planned() + ("server" to true)
+        return served
     }
 
     /** Builds [blocks]; true when they are, false when none is to be or they are still at work ([ask]). */
@@ -845,6 +873,7 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private va
     private fun cross(j: Joined): Boolean {
         if (crossing?.cancelled == true) return false
         val next = next(j) ?: return false
+        if (server(rest = false)) return false
         asked += next.blocks
         val s = on.ask(next.blocks) ?: return true // cancelled, or left out: the next ones may not be
         crossing = s.plan
@@ -859,9 +888,14 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private va
     /** T578d: the last plan ended for want of memory. */
     private fun short(): Boolean = LongRoutes.short(r)
 
-    /** Step 2. */
+    /** Step 2, and what is left of the server's time where there is no route then. */
     private fun fill() {
-        while (!short() && ask == null && last == null && rounds < MOST_ROUNDS) {
+        rounds()
+        server(rest = ask == null) // a round still at work is planned again once it ends: the phone is not done
+    }
+
+    private fun rounds() {
+        while (on.wanted() && !short() && ask == null && last == null && rounds < MOST_ROUNDS) {
             val j = on.joined(net, r)
             if (j != null) { if (cross(j)) continue else return }
             val from = System.nanoTime()
@@ -869,7 +903,7 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private va
             val ms = (System.nanoTime() - from) / 1_000_000
             val all = (left ?: on.gaps(net, r)).filter { it !in asked }
             val holes = all.take(if (left != null) (MOST_ROUNDS - rounds) * MOST_GAPS else MOST_GAPS)
-            if (holes.isEmpty()) return
+            if (holes.isEmpty() || server(rest = false)) return
             asked += holes
             if (left != null) last = Last(asked.toSet(), whole = holes.size == all.size)
             val s = on.ask(holes) ?: continue // cancelled, or left out: the next ones may not be
@@ -905,9 +939,9 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private va
         fill()
         var seen = on.check(net, r)
         if (seen?.newer == true) { again(seen.blocks); fill(); seen = on.check(net, r) }
-        if (nothing() && ask == null && !short()) (if (user) seen?.changed else seen?.due)?.takeIf { it.isNotEmpty() }?.let { if (build(it)) { again(it); fill(); seen = on.check(net, r) } }
+        if (nothing() && ask == null && !short() && on.wanted()) (if (user) seen?.changed else seen?.due)?.takeIf { it.isNotEmpty() }?.let { if (build(it)) { again(it); fill(); seen = on.check(net, r) } }
         val gaps = without()
-        val course = Course(rounds, cost().takeIf { ask != null && ask === filling }, last, before.tried + asked, settled, before.over && asked.isEmpty())
+        val course = Course(rounds, cost().takeIf { ask != null && ask === filling && !served }, last, before.tried + asked, settled, before.over && asked.isEmpty())
         val short = short()
         // A piece of tiles that have changed since is to be built anew.
         val over = r is RouteResult.Found && ask == null && gaps.isEmpty() && seen?.changed.isNullOrEmpty() && seen?.loading.isNullOrEmpty() && on.joined(net, r)?.let { !it.straight && next(it) == null } == true
@@ -916,7 +950,7 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private va
             did += planned() + ("kept" to true)
             seen = on.check(net, it)
         }
-        val due = if (r is RouteResult.Found && ask == null) seen?.due?.takeIf { it.isNotEmpty() }?.let(on::ask) else null
+        val due = if (r is RouteResult.Found && ask == null) seen?.due?.takeIf { it.isNotEmpty() && on.wanted() }?.let(on::ask) else null
         return Outcome(net, r, ask ?: due, seen?.changed?.isNotEmpty() == true, seen?.loading.orEmpty(), gaps, course, did, over, short)
     }
 
@@ -948,7 +982,111 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private va
     }
 }
 
+/**
+ * T630a: the one ask of a plan at the user's server, on a thread of its own, so that the phone goes on building what it lacks while a server
+ * is silent ([RouteSteps.On.server]). It is [over] once the user has cancelled the plan or the card has other ends; then, and once the phone
+ * has a route, it is closed: an answer that comes after that is nobody's. [run] starts a thread, of a name.
+ */
+class ServerAsk(
+    private val over: () -> Boolean, private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
+    private val run: (String, () -> Unit) -> Unit = { name, block -> Thread(block, name).apply { isDaemon = true }.start() },
+) {
+    private val began = clock()
+    private val done = CountDownLatch(1)
+    @Volatile private var askedMs: Long? = null
+    @Volatile private var endMs: Long? = null
+    @Volatile private var failedMs: Long? = null
+    @Volatile private var firstRoundMs: Long? = null
+    @Volatile private var closed = false
+    @Volatile private var conn: HttpURLConnection? = null
+    @Volatile private var result: RouteResult? = null
+
+    /** Whether the phone had rounds of its own to go on with when this was asked. */
+    @Volatile var beside = false
+        private set
+
+    private fun now() = clock() - began
+
+    /** The phone's own search has failed; its first round is asked for: for [json]. */
+    fun phoneFailed() { if (failedMs == null) failedMs = now() }
+    fun round() { if (failedMs != null && firstRoundMs == null) firstRoundMs = now() }
+
+    /** Asks, once: [route] plans through the fetch it is given, which [close] ends. */
+    fun begin(route: (fetch: (String) -> Pair<Int, String>) -> RouteResult) {
+        if (askedMs != null || over()) return
+        askedMs = now()
+        run("dystopo-server-route") {
+            result = try { route(::fetch) } catch (e: Throwable) { RouteResult.Failed(RouteFailure.REMOTE_UNAVAILABLE, "the server could not be asked (${e.javaClass.simpleName})") } // also an answer too large for the memory: it ends no more than this ask
+            endMs = now()
+            done.countDown()
+        }
+    }
+
+    private fun fetch(url: String): Pair<Int, String> = try {
+        get(url) { c -> conn = c; if (closed) throw java.io.IOException("given up") }
+    } finally {
+        conn = null
+    }
+
+    /** The answer, waited for to its end ([rest]) or to [GRACE_MS] after it was asked; null: none yet, or [over]. */
+    fun answer(rest: Boolean): RouteResult? {
+        val asked = askedMs ?: return null
+        if (!rest) beside = true
+        while (done.count > 0 && !over()) {
+            val left = if (rest) LOOK_MS else asked + GRACE_MS - now()
+            if (left <= 0) break
+            done.await(minOf(left, LOOK_MS), TimeUnit.MILLISECONDS)
+        }
+        return result?.takeUnless { closed || over() }
+    }
+
+    /** Nobody waits for the answer any more: the connection is closed, from another thread, and again while it was only being made. */
+    fun close() {
+        if (askedMs == null || done.count == 0L || closed) return
+        closed = true
+        run("dystopo-server-close") {
+            for (i in 1..CLOSES) {
+                runCatching { conn?.disconnect() }
+                if (done.await(LOOK_MS, TimeUnit.MILLISECONDS)) break
+            }
+        }
+    }
+
+    /** `GET /route/status` `serverAsk`: milliseconds since the plan began. */
+    fun json(): Map<String, Any?> = linkedMapOf(
+        "phoneFailedMs" to failedMs, "askedMs" to askedMs, "firstRoundMs" to firstRoundMs, "endMs" to endMs, "beside" to beside,
+        "state" to when { askedMs == null -> "not-asked"; closed -> "closed"; done.count > 0 -> "waiting"; result is RouteResult.Found -> "route"; else -> "none" },
+    )
+
+    companion object {
+        /** How long a round waits for the server before it begins beside it: one that works has mostly answered, and the first piece is asked for within 2 s. */
+        const val GRACE_MS = 1_500L
+        private const val LOOK_MS = 100L
+        private const val CLOSES = 60 // past the time a connection is given to be made
+        private const val CONNECT_MS = 5_000
+        private const val READ_MS = 90_000 // a server builds a pack's graph on its first route there
+
+        /** GET through the cleartext policy (T79: plain http only to home-network hosts); [opened] has the connection before it is made. */
+        fun get(url: String, opened: (HttpURLConnection) -> Unit = {}): Pair<Int, String> {
+            val conn = io.github.jasondorjeshort.dystopo.app.firstrun.CleartextPolicy.open(url)
+            conn.connectTimeout = CONNECT_MS
+            conn.readTimeout = READ_MS
+            try {
+                opened(conn)
+                val status = conn.responseCode
+                val text = (if (status < 400) conn.inputStream else conn.errorStream)?.use { it.readBytes().decodeToString() }.orEmpty()
+                return status to text
+            } finally {
+                conn.disconnect()
+            }
+        }
+    }
+}
+
 // ---- The lines (ADR 0031, listed for the owner) ----
+
+/** T630a: the card's line while the phone has done what it could for a route and the user's server has not answered yet. */
+const val WAITING_SERVER = "Waiting for your server to answer..."
 
 /** The notification's title while a route's own pieces are built. */
 const val ROUTE_ASK_NAME = "Your route"
@@ -973,9 +1111,10 @@ data class CardSays(val heading: String?, val line: String?)
  * pieces are there, while they are being built, and null while none is; [building]: the line of an area's build that the plan waits
  * for; [again]: the app plans the card's route again now, which leaves the phase and the message as they were; [awaits]: the card's
  * failure stands for a build that goes on, after which the app plans the route again: whatever its line is, that is no "No route".
- * T578d: nor is a plan that ended for want of memory ([MEMORY_SHORT]): there may well be a route.
+ * T578d: nor is a plan that ended for want of memory ([MEMORY_SHORT]): there may well be a route. T630a: [server]: the plan waits for
+ * the user's server alone, with no route so far.
  */
-fun cardSays(phase: String, message: String?, asked: Pair<Int, Int>?, building: String?, again: Boolean, awaits: Boolean): CardSays {
+fun cardSays(phase: String, message: String?, asked: Pair<Int, Int>?, building: String?, again: Boolean, awaits: Boolean, server: Boolean = false): CardSays {
     val waits = phase == "failed" && awaits
     return CardSays(
         when {
@@ -985,8 +1124,8 @@ fun cardSays(phase: String, message: String?, asked: Pair<Int, Int>?, building: 
             else -> null
         },
         when {
-            phase == "planning" -> asked?.let { (n, of) -> preparingLine(n, of) } ?: building ?: message
-            again && asked == null && building == null -> if (phase == "route") PLANNING_AGAIN else PLANNING_ROUTE
+            phase == "planning" -> asked?.let { (n, of) -> preparingLine(n, of) } ?: building ?: if (server) WAITING_SERVER else message
+            again && asked == null && building == null -> if (phase == "route") PLANNING_AGAIN else if (server) WAITING_SERVER else PLANNING_ROUTE
             waits && asked != null -> stillPreparingLine(asked.first, asked.second)
             else -> message
         },
@@ -1066,6 +1205,9 @@ data class ShownRoute(
  */
 internal class PlanEnd(private val on: On) {
     interface On {
+        /** T630a: whether the card still has the ends this was planned for; else the answer changes nothing. */
+        fun mine(): Boolean = true
+
         /** The route made the card's: saved, drawn, the camera on it, the plans that follow it started. */
         fun found(p: PlannedRoute)
 
@@ -1078,7 +1220,7 @@ internal class PlanEnd(private val on: On) {
     }
 
     /** [r] with the card's [line]; [shown]: the route on the card before it, when that was of the same way. */
-    fun end(r: RouteResult, line: String?, shown: ShownRoute?): RouteResult = when (r) {
+    fun end(r: RouteResult, line: String?, shown: ShownRoute?): RouteResult = if (!on.mine()) r else when (r) {
         is RouteResult.Found -> { on.found(r.plan); r }
         is RouteResult.Failed -> if (shown != null && LongRoutes.short(r)) {
             on.putBack(shown, MEMORY_KEPT)

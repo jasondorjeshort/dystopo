@@ -48,6 +48,21 @@ class RemoteRouter(
     override fun route(
         fromLat: Double, fromLon: Double, toLat: Double, toLon: Double,
         mode: TravelMode, maxSnapM: Double, name: String, ids: UuidGenerator,
+    ): RouteResult = ask(fetch, fromLat, fromLon, toLat, toLon, mode, maxSnapM, name, ids)
+
+    /** T630a: the same server asked through another [fetch], one the caller can end; counted here as any other request. */
+    fun through(fetch: (url: String) -> Pair<Int, String>): Router = object : Router {
+        override fun route(
+            fromLat: Double, fromLon: Double, toLat: Double, toLon: Double,
+            mode: TravelMode, maxSnapM: Double, name: String, ids: UuidGenerator,
+        ): RouteResult = ask(fetch, fromLat, fromLon, toLat, toLon, mode, maxSnapM, name, ids)
+
+        override fun nearest(lat: Double, lon: Double, maxDistanceM: Double): EdgeSnap? = null
+    }
+
+    private fun ask(
+        fetch: (url: String) -> Pair<Int, String>, fromLat: Double, fromLon: Double, toLat: Double, toLon: Double,
+        mode: TravelMode, maxSnapM: Double, name: String, ids: UuidGenerator,
     ): RouteResult {
         // T108: a crow line needs no server (and servers before T108 refuse the mode).
         if (mode == TravelMode.CROW) return RouteResult.Found(Crow.plan(fromLat, fromLon, toLat, toLon, null, name, ids, units()))
@@ -148,13 +163,16 @@ class RemoteRouter(
  * a long drive (T89): two packs on the phone that do not join (a home pack and a destination pack) or a
  * search that hit its limit, when the ends are [DriveOverlay.MIN_DISTANCE_M] or more apart; otherwise an
  * off-network tap there is the user's to fix, not the server's.
+ *
+ * T630a: [route] waits for the server's answer. A caller with something better to do meanwhile plans on [local] by itself, looks
+ * whether the server [helps], asks it beside that and says what came of it ([answered]).
  */
 class FallbackRouter(
     val local: Router?,
     val remote: Router,
     private val covers: (lat: Double, lon: Double) -> Boolean,
 ) : Router {
-    /** Whether the last [route] went to [remote], and what it answered (for status pages). */
+    /** Whether the last [route] went to [remote], and what it answered ([answered]; for status pages). */
     var lastRemote: Map<String, Any?>? = null
         private set
 
@@ -163,17 +181,27 @@ class FallbackRouter(
         mode: TravelMode, maxSnapM: Double, name: String, ids: UuidGenerator,
     ): RouteResult {
         val l = local?.route(fromLat, fromLon, toLat, toLon, mode, maxSnapM, name, ids)
-        if (l is RouteResult.Found) return l
-        val fallBack = l == null || (l as RouteResult.Failed).reason in REMOTE_REASONS && (
+        if (l != null && !helps(l, fromLat, fromLon, toLat, toLon, mode)) return l
+        val r = remote.route(fromLat, fromLon, toLat, toLon, mode, maxSnapM, name, ids)
+        answered(r)
+        return if (r is RouteResult.Found || l == null) r else l
+    }
+
+    /** T630a: whether [remote] is asked for a route of which [local] said [l]; null: there is no [local]. */
+    fun helps(l: RouteResult?, fromLat: Double, fromLon: Double, toLat: Double, toLon: Double, mode: TravelMode): Boolean = when (l) {
+        null -> true
+        is RouteResult.Found -> false
+        is RouteResult.Failed -> l.reason in REMOTE_REASONS && (
             !(covers(fromLat, fromLon) && covers(toLat, toLon)) ||
                 // T89: both ends on the phone's packs, but they do not join (or the search ran out of budget) on a long drive.
                 mode == TravelMode.DRIVE && l.reason in LONG_DRIVE_REASONS &&
                 TrackStats.distanceM(fromLat, fromLon, toLat, toLon) >= DriveOverlay.MIN_DISTANCE_M
             )
-        if (!fallBack) return l!!
-        val r = remote.route(fromLat, fromLon, toLat, toLon, mode, maxSnapM, name, ids)
+    }
+
+    /** T630a: [remote] has answered [r], for [lastRemote]. */
+    fun answered(r: RouteResult) {
         lastRemote = linkedMapOf("found" to (r is RouteResult.Found), "error" to (r as? RouteResult.Failed)?.reason?.code)
-        return if (r is RouteResult.Found || l == null) r else l
     }
 
     override fun nearest(lat: Double, lon: Double, maxDistanceM: Double): EdgeSnap? = local?.nearest(lat, lon, maxDistanceM)
