@@ -1,7 +1,7 @@
 ---
 date: 2026-12-29
 kind: feature
-related: [2026-11-01-share-links-carry-the-map-options.md]
+related: [2026-11-01-share-links-carry-the-map-options.md, 2027-01-01-building-a-map-on-the-server-is-not-usable-yet.md]
 ---
 
 # An area can be shared: a named outline that a server or a person offers, downloaded as any area
