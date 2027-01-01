@@ -1,7 +1,7 @@
 # 0090. Shared areas: one small record that a server lists, a link opens or a file carries
 
 Date: 2027-01-01
-Status: reviewed; waits for the owner's answer to question 1
+Status: part 1, the file, promoted to ADR 0090 (`../decisions/0090-a-shared-area-is-a-small-file.md`): the owner answered question 1 on 2027-01-01, "1a". Questions 2 to 6 are open; the server's list and the links are not decided
 
 Task T634, design only. Idea: `docs/ideas/2026-12-29-an-area-can-be-shared-by-name-from-a-server-or-a-person.md`. Read against `main` at
 2bc3d5c51. T608 (what a public server tells strangers) had no branch on the remote that day; this is read against its board entry (section 10).
@@ -301,13 +301,14 @@ outlines (trigger: a user has one).
 
 ## Questions for the owner
 
-In the order in which they block building. Only the first is needed for the first part, the file.
+In the order in which they block building. Only the first is needed for the first part, the file, and it is answered. **Questions 2 to 6 are open.**
 
 1. **An area placed around a point (the first map, "Download around here") has that point as its middle. How is it shared?** Needed for the file: yes.
    (a) As a larger box, which tells only a square of 1 to 2 km around the point. Every circle arrives as a box. A 5 km circle covers about 1.7 times the ground, 2.2 at most; the
    first map 1.2, 1.5 at most; a small one grows most: a 400 m circle becomes a box of 2 to 3.5 km a side (recommended).
    (b) Chosen on the sheet each time: the larger box unless you pick "Exactly as drawn".
    (c) Not at all; only outlines drawn by hand can be shared.
+   **Answered (the owner, 2027-01-01): "1a".** Decided in ADR 0090.
 2. **"Share with a nearby phone" already sends areas exactly, with names, trip corridors too, to a phone that has the code. What should it do?** Needed for the file: no.
    (a) Stay as it is, and say so on that screen; the two people are together and the maps sent show the ground anyway (recommended).
    (b) Follow the file's rules: placed areas as the larger box, no trip corridors. The other phone then has some ground left to download.
