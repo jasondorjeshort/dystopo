@@ -16,7 +16,7 @@ Resume: the wave 63 section of `docs/TASKS.md`, `docs/reference/machines.md` (th
 
 1. Launch by the board's order, two heavy lanes at most, `tools/pc-load.ps1 -Gate` before each.
 2. T626a and T626b are core (the owner, 2026-12-31: "Both this wave is good."). The reserve T630b only when every core task is merged or in verification.
-3. New on the board, by the owner's word of 2027-01-01 (from another session): T642 (a row that stands at 99% while taps are used) and T643 (Continue in a notification), after T625, T627 and T626b.
+3. Added by the owner on 2027-01-01 and read by a second critic: T642 (a row that stands at 99%) and T643 (Continue in a notification) after T625, T628, T627, T626a and T626b; T644 (the map that goes blank) after T628, T638, T629 and T630a. The critic's table of causes: `out/w63/critic-t642-644.md` of the second clone. T644b is in wave 64, whose section the session of the owner's reports keeps.
 4. At each merge: cut what the task covers from its Later line (T637: T583a's second line; T631: the route steps; T627: T574).
 5. The closing sweep, v0.1.63-alpha, the close.
 
