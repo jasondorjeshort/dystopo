@@ -1,13 +1,16 @@
 # Wave 63
 
-Updated: 2027-01-01, at commit 35d89e54f, by the wave 63 session (main session, second clone)
-Summary: active; fixes seen on the phone, elevation call-outs, volume keys, the map data's age; planned and criticised, launching
+Updated: 2027-01-01, at commit b3bad7a4e, by the wave 63 session (main session, second clone)
+Summary: active; fixes seen on the phone, elevation call-outs, volume keys, the map data's age; first branches built
 Resume: the wave 63 section of `docs/TASKS.md`, `docs/reference/machines.md` (the second PC), the `wave` and `brief` skills; on this PC `out/w63/` of the second clone (gitignored: the premise checks, surveys, critic, `brief-common.md`)
 
 ## Now
 
-- v0.1.62-alpha is published (2027-01-01) and wave 62 is closed. Still to come from D62: the base update (`task/hatchery-8ff857e`), which touches none of this wave's files.
-- T634 is being written (branch `task/T634`; the critic comes after it). T625 and T638 launch when the PC's load gate passes. No emulator before the owner has answered about the screen recorder.
+- Wave 62 is closed and its base update is in; `main` is this wave's.
+- Coded, pushed, `check` green, device steps still to run, then verification: `task/T604` (with T623), `task/T625`, `task/T630a`, `task/T637`, `task/T638`, `task/T639`. Each agent's report lists its device steps.
+- In work: T624, T632a.
+- T634: proposal 0090 is reviewed twice (`task/T634`) and waits for the owner's answer to its question 1 (how an area placed around a point is shared); then the ADR.
+- T628, then T626a, start once T625 is merged.
 
 ## Next
 
@@ -18,7 +21,7 @@ Resume: the wave 63 section of `docs/TASKS.md`, `docs/reference/machines.md` (th
 
 ## For the owner
 
-- They want to update a screen recorder whose file the emulators hold: told when none runs, and asked before the first one boots.
+- Asked, no answer yet: T634's question 1, and whether T608 joins this wave.
 - To send when they like: the letter to the map host (`docs/operator/2026-12-22-send-the-letter-to-the-map-host.md`); no bulk read of its planet file until it answers.
 - Issue #39 stays open until a long route build has run on their phone. `task/T412` and `task/T402` stay unmerged on purpose.
 
