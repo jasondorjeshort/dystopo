@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2027-01-02
 
+- T639: No "needs an offline map" above results, and the start report has the system's times [two small bugs]
 - T638: A "the source has none" note does not hide a real tile [a bug, finding of 2026-12-29]
 
 ### 2027-01-01
