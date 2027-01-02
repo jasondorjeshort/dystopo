@@ -323,8 +323,8 @@ object HorizonData {
     )
 
     /**
-     * T569: one copy per ground: which ground the tiles of a names read answered for, so that a peak of a coarser tile counts
-     * only where no finer one did (another copy may spell its name otherwise). A tile answers for the ground in it (not for
+     * T569: which ground the tiles of a names read answered for, so that a peak of a coarser tile does not count where a finer
+     * one says that there is none (T624: one that names others may leave it out: [sameSummit]). A tile answers for the ground in it (not for
      * what its buffer reaches), a map's clipped one inside the map's box, and only as far from [lat], [lon] as its zoom is read
      * ([Viewshed.peakBandM]; [zoom], the coarsest, to [rangeM]). One read, one thread.
      */
@@ -342,13 +342,13 @@ object HorizonData {
 
         fun reachM(z: Int): Double = if (z <= zoom) rangeM else minOf(rangeM, Viewshed.peakBandM(lat, z))
 
-        /** Whether a tile of zoom [from] or finer answered for the ground at [plat], [plon]; [named]: only one whose peaks the read took. */
-        fun answers(plat: Double, plon: Double, from: Int, named: Boolean = false): Boolean {
+        /** Whether a tile of zoom [from] or finer answered for the ground at [plat], [plon] and none of its copies there names a peak (T624). */
+        fun saysNone(plat: Double, plon: Double, from: Int): Boolean {
             val away = io.github.jasondorjeshort.dystopo.gpx.TrackStats.distanceM(lat, lon, plat, plon)
             return zooms.tailSet(from).any { z ->
-                away <= reachM(z) && tiles[tileOf(plat, plon, z)].orEmpty().any { a ->
-                    (a.named || !named) && (a.box == null || plat in a.box.minLat..a.box.maxLat && plon in a.box.minLon..a.box.maxLon)
-                }
+                if (away > reachM(z)) return@any false
+                val here = tiles[tileOf(plat, plon, z)].orEmpty().filter { a -> a.box == null || plat in a.box.minLat..a.box.maxLat && plon in a.box.minLon..a.box.maxLon }
+                here.isNotEmpty() && here.none { it.named }
             }
         }
     }
@@ -435,17 +435,22 @@ object HorizonData {
 
     /**
      * The named peaks within [rangeM] of [lat], [lon] at [zoom] (null: the round plot's default) over [candidates], read as
-     * [Viewshed.readPeaks] reads them, zoom by zoom. T569: each zoom has a pick of its own, so a coarser zoom's peak counts only
-     * where no finer tile's peaks were read ([Ground]); a finer tile with none hides nothing (T352).
+     * [Viewshed.readPeaks] reads them, zoom by zoom. T569: each zoom has a pick of its own, so a coarser zoom's copy may spell a
+     * summit otherwise: T624: its peak counts unless a finer zoom gave that summit ([sameSummit]; a finer tile thinned by rank
+     * may leave it out); a finer tile with none hides nothing (T352).
      */
     fun readPeaks(candidates: (Int, Int, Int) -> List<PeakMap>, lat: Double, lon: Double, rangeM: Double, zoom: Int?, classes: Set<String> = Viewshed.PEAK_CLASSES): PeakRead {
         val coarsest = zoom ?: Viewshed.peakZoom(lat, rangeM)
         val ground = Ground(lat, lon, rangeM, coarsest)
         val read = PeakTiles(candidates, classes, ground = ground)
         val found = ArrayList<io.github.jasondorjeshort.dystopo.dem.Peak>()
-        for (z in maxOf(coarsest, FINEST_NAMES_ZOOM) downTo coarsest) for (p in Viewshed.readPeaks(read, lat, lon, ground.reachM(z), z, classes, finest = z)) {
-            if (ground.answers(p.lat, p.lon, z + 1, named = true)) continue
-            if (found.none { it.name == p.name && io.github.jasondorjeshort.dystopo.gpx.TrackStats.distanceM(it.lat, it.lon, p.lat, p.lon) < 200 }) found += p
+        for (z in maxOf(coarsest, FINEST_NAMES_ZOOM) downTo coarsest) {
+            val finer = found.size
+            val at = Viewshed.readPeaks(read, lat, lon, ground.reachM(z), z, classes, finest = z)
+            for (p in at) {
+                if (listed(found, finer, at, p)) continue
+                if (found.none { it.name == p.name && io.github.jasondorjeshort.dystopo.gpx.TrackStats.distanceM(it.lat, it.lon, p.lat, p.lon) < 200 }) found += p
+            }
         }
         return PeakRead(found, read.tiles, read.maps.keys.toList(), read.maps.values.toList(), read.areaTiles, read.unanswered.toList(), ground = ground)
     }
@@ -654,27 +659,32 @@ object HorizonData {
      * T425: the peaks [read] lacks, from the tile cache at the zooms coarser than the read's finest down to [CACHE_MIN_ZOOM],
      * each over the whole range: in flight the map is looked at from z6 to z10, so the cache holds no z12 tile near the
      * point and the read's bands found nothing; the coarser tiles carry the names the map showed (thinned: the larger peaks).
-     * T569: a peak counts only where no finer tile answered for the ground it stands on ([Ground], the finer viewed
-     * ones too): a second copy's spelling of a summit adds no second name. A name already found within [SAME_PEAK_M] is the
-     * same peak (a coarse tile may place it past a clipped map's box). The cache's tiles answered count into [PeakRead.tiles].
+     * T569: a peak does not count where a finer tile (a viewed one too) answered for the ground it stands on and names none
+     * ([Ground.saysNone]). T624: where the finer tile names others it may have left this one out, so the peak counts unless
+     * it is a summit already found ([listed]: a second copy's spelling adds no second name). A name already found within
+     * [SAME_PEAK_M] is the same peak (a coarse tile may place it past a clipped map's box). The cache's tiles answered count into [PeakRead.tiles].
      */
     fun coarserFromCache(read: PeakRead, cache: (Int, Int, Int) -> ByteArray?, lat: Double, lon: Double, rangeM: Double, zoom: Int, classes: Set<String> = Viewshed.PEAK_CLASSES): PeakRead {
         val found = ArrayList(read.found)
         var tiles = read.tiles
         var gave = false
         val zooms = ArrayList<Int>()
-        val viewed = HashSet<OnlinePeaks.Tile>()
+        val viewed = HashMap<OnlinePeaks.Tile, Boolean>() // T624: and whether the tile names a peak
         for (z in minOf(11, maxOf(zoom, 12) - 1) downTo CACHE_MIN_ZOOM) {
-            val here = ArrayList<OnlinePeaks.Tile>()
-            val at = Viewshed.readPeaks({ tz, tx, ty -> if (tz != z) null else cache(tz, tx, ty)?.also { here += OnlinePeaks.Tile(tz, tx, ty) } }, lat, lon, rangeM, z, classes)
+            val here = HashMap<OnlinePeaks.Tile, ByteArray>()
+            val at = Viewshed.readPeaks({ tz, tx, ty -> if (tz != z) null else cache(tz, tx, ty)?.also { here[OnlinePeaks.Tile(tz, tx, ty)] = it } }, lat, lon, rangeM, z, classes)
+            val finer = found.size
             if (here.isNotEmpty()) { tiles += here.size; zooms += z }
             for (p in at) {
-                if (read.ground?.answers(p.lat, p.lon, z) == true || zooms.any { it > z && tileOf(p.lat, p.lon, it) in viewed }) continue
+                if (read.ground?.saysNone(p.lat, p.lon, z) == true || zooms.any { it > z && viewed[tileOf(p.lat, p.lon, it)] == false }) continue
+                if (listed(found, finer, at, p)) continue
                 if (found.any { it.name == p.name && io.github.jasondorjeshort.dystopo.gpx.TrackStats.distanceM(it.lat, it.lon, p.lat, p.lon) < SAME_PEAK_M }) continue
                 found += p
                 gave = true
             }
-            viewed += here
+            // A tile's peaks may all lie past the range: only one that gave none is decoded again.
+            val gives = at.mapTo(HashSet()) { tileOf(it.lat, it.lon, z) }
+            for ((t, b) in here) viewed[t] = t in gives || hasPeaks(b, classes)
         }
         cacheZooms = zooms.toList()
         if (!gave) return read.copy(tiles = tiles)
@@ -686,6 +696,41 @@ object HorizonData {
 
     /** T425: the same name within this many metres is one peak (a coarse tile places it to a few hundred metres). */
     const val SAME_PEAK_M = 1500.0
+
+    /**
+     * T624: two names within this many metres are one summit, whatever their heights. Measured on the tiles around Rainier,
+     * Mont Blanc and Glacier, z7 to z12: a coarser tile places a summit within 38 m of the finest (99 of 100).
+     */
+    const val SAME_SUMMIT_M = 200.0
+
+    /**
+     * T624: and within this many of one height ([SAME_HEIGHT_M]): a summit moved in the map's data between two copies lay up to
+     * 282 m off, its height the same, and Columbia Crest and Mount Rainier, one top, are 232 m apart. Kept small: summits of one height stand near each other on a ridge (Liberty Cap and Point Success, 2 km, 5 m).
+     */
+    const val SAME_HEIGHT_SUMMIT_M = 300.0
+
+    /** T624: the heights of one summit differ by no more between copies and zooms (0 in 99 of 100; 1 for the rounding). */
+    const val SAME_HEIGHT_M = 1.0
+
+    /** T624: whether [a] and [b], read at two zooms, are one summit, their names apart. */
+    internal fun sameSummit(a: io.github.jasondorjeshort.dystopo.dem.Peak, b: io.github.jasondorjeshort.dystopo.dem.Peak): Boolean {
+        if (kotlin.math.abs(a.lat - b.lat) > SAME_HEIGHT_SUMMIT_M / 110_000) return false // most pairs, without the distance's sines
+        val m = io.github.jasondorjeshort.dystopo.gpx.TrackStats.distanceM(a.lat, a.lon, b.lat, b.lon)
+        val ha = a.eleM
+        val hb = b.eleM
+        return m < SAME_SUMMIT_M || m < SAME_HEIGHT_SUMMIT_M && ha != null && hb != null && kotlin.math.abs(ha - hb) <= SAME_HEIGHT_M
+    }
+
+    /**
+     * T624: whether [p], one of the peaks [at] a coarser zoom gave, is one of the first [finer] of [found], those the finer zooms
+     * gave: the same name within [SAME_PEAK_M], or the same summit under another name ([sameSummit]), unless the coarser zoom
+     * names that one too: a copy that names two summits close together means both. A zoom's own peaks are not held against each other.
+     */
+    private fun listed(found: List<io.github.jasondorjeshort.dystopo.dem.Peak>, finer: Int, at: List<io.github.jasondorjeshort.dystopo.dem.Peak>, p: io.github.jasondorjeshort.dystopo.dem.Peak): Boolean {
+        fun named(a: io.github.jasondorjeshort.dystopo.dem.Peak, b: io.github.jasondorjeshort.dystopo.dem.Peak) =
+            a.name == b.name && io.github.jasondorjeshort.dystopo.gpx.TrackStats.distanceM(a.lat, a.lon, b.lat, b.lon) < SAME_PEAK_M
+        return (0 until finer).any { i -> found[i].let { f -> named(f, p) || sameSummit(f, p) && at.none { named(f, it) } } }
+    }
 
     /** T425: the zooms the last offline read found cache tiles at, coarser than its bands (`GET /horizon` `peaks.cacheZooms`). */
     @Volatile var cacheZooms: List<Int> = emptyList()

@@ -1,6 +1,7 @@
 ---
 date: 2026-11-01
 kind: feature
+related: [2027-01-01-building-a-map-on-the-server-is-not-usable-yet.md]
 ---
 
 # The site's pack builder takes a drawn polygon and hands the phone a download link

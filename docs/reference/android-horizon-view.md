@@ -234,8 +234,11 @@ viewshed) asks the online map's vector tiles the phone holds (the tile cache, "v
 on the `osm` route, never the network) after every offline source (`HorizonData.withCache`, kind `cache`), and then, as
 the map in flight is looked at from z6 to z10 and the cache then holds no z12 tile near the point, the cached tiles at
 each zoom from z11 down to z6 over the whole range for the names the bands missed (`HorizonData.coarserFromCache`; the
-same name within 1.5 km is one peak; T569: and none where a finer tile, an empty one too, answered for the ground the peak
-stands on, whatever its name there; a map without the peak layer, `PackPrecedence.hasPeaks`, never answers). Those tiles are thinned, so the names are the larger peaks, those the map showed.
+same name within 1.5 km is one peak; T569: and none where a finer tile answered for the ground the peak stands on and names
+no peak; a map without the peak layer, `PackPrecedence.hasPeaks`, never answers; T624: a finer tile that names other peaks
+may have left this one out, as the outdoors maps do with Point Success below z13, so the peak is listed unless a finer zoom
+gave the same summit: within 200 m, or within 300 m and 1 m of height, whatever the spelling, `HorizonData.sameSummit`, where
+the coarser zoom does not name both; the same rule stands between the read's own zooms, `HorizonData.readPeaks`). Those tiles are thinned, so the names are the larger peaks, those the map showed.
 The line ends "Names from the map viewed earlier." (after the others: "... the offline map wide and the map viewed
 earlier."); `GET /horizon` `peaks.sources` kind `cache` and `peaks.cacheZooms`, the coarser zooms the last offline read
 found cached tiles at. T430 (ADR 0077 decision 3): the cache is a member online too: after the T403 read where it runs (that

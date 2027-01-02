@@ -4,6 +4,11 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+### 2027-01-01
+
+- T624: A summit in view is listed even where the finer tile leaves it out
+- T634: Shareable areas: the proposal [design only; the building is a later wave]
+
 ## v0.1.62-alpha (2026-12-31)
 
 ### 2026-12-31
