@@ -470,7 +470,7 @@ $areasSteps = [ordered]@{
     'list-opens' = @{ s = 420; from = 'T618: 409 s; 20,572 blocks made up, four openings and a slow download' }
     'whole-blocks' = @{ s = 640; from = 'T620: 512 and 634 s, 1,183 with the PC at 90% load; 34,089 blocks made up, six starts, two counts, asks under a slow download' }
     'import-area' = @{ s = 400; from = 'T585: 181 s; 122 to 275 s in three runs before it had the halfway and shared parts' }
-    'area-readers' = @{ s = 560; from = 'est: T567 403, T568 264 to 314; T638 adds a kept trip and three restarts' }
+    'area-readers' = @{ s = 451; from = 'T638: 427 to 451 s in four runs, with a kept trip and three restarts more than T567 (403)' }
     'route-pieces' = @{ s = 114; from = 'T578c; 146 in a red run' }
     'server-pieces' = @{ s = 900; from = 'est: T583a, four circles with their routes and an offline map' }
     'pieces-on-use' = @{ s = 146; from = 'T578c' }

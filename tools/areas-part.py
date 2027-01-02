@@ -995,18 +995,22 @@ def step_area_readers(ctx):
                 class Handler(self.server.RequestHandlerClass):
                     def answer(self, body):
                         if re.match(r"/(osm|dem)/\d+/", self.path):
+                            refused.append(self.path)
                             return 404, b"none here", {"Content-Type": "text/plain"}
                         return super().answer(body)
                 self.server.RequestHandlerClass = Handler
         contour_share = _load("android_firstrun", "android-firstrun.py").contour_share
-        made = None
+        made, refused = None, []
 
         def measure(when):
             dev.restart()
             for zoom in NOTED_ZOOMS:
                 look(READERS, zoom)
                 png = ctx.png(f"noted-{when}-z{zoom}")
-                lines.setdefault(f"z{zoom}", {})[when] = {"share": round(contour_share(frames.decode_png(png)), 4), "png": png}
+                with open(png, "rb") as fh:
+                    share = contour_share(frames.decode_png(fh.read()))
+                lines.setdefault(f"z{zoom}", {})[when] = {"share": round(share, 4), "png": png}
+            lines.setdefault("looks", {})[when] = {k: v for k, v in ((ctx.ask("/holdings").get("picks") or {}).get("looks") or {}).items() if k != "recent"}  # the time they took
         fx.network(dev, True)
         pin_server(ctx, ctx.server)
         ctx.ready()
@@ -1035,7 +1039,10 @@ def step_area_readers(ctx):
             fx.network(dev, True)
             if made:
                 ctx.ask(f"/routes/{made}", "DELETE", 120)
-        bad.extend(noted_problems({k: v for k, v in lines.items() if k != "notes"}))
+        lines["refused"] = len(refused)
+        if not any(p.startswith("/dem/") for p in refused):
+            bad.append("the trip without tiles: the server was asked for no elevation tile, so nothing was noted")
+        bad.extend(noted_problems({k: v for k, v in lines.items() if k.startswith("z")}))
     # end T638
 
     ctx.clear()
