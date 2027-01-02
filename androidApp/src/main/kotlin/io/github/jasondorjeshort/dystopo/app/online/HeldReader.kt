@@ -267,7 +267,32 @@ internal class BothStores(private val blocks: BlockStore, val loose: HeldReader)
         settled { files(copy, z, x, y, ext).firstNotNullOfOrNull { blocks.info(it, z, x, y)?.bytes } ?: loose.size(copy, z, x, y, ext) }
 
     override fun stamp(copy: String, z: Int, x: Int, y: Int, ext: String): String? =
-        settled { files(copy, z, x, y, ext).firstNotNullOfOrNull { f -> blocks.info(f, z, x, y)?.takeIf { it.bytes != null }?.let { "c%08x".format(it.crc) } } ?: loose.stamp(copy, z, x, y, ext) }
+        settled { files(copy, z, x, y, ext).firstNotNullOfOrNull { f -> crcOf(f, z, x, y)?.let { "c%08x".format(it) } } ?: loose.stamp(copy, z, x, y, ext) }
+
+    /** The checksum of tile z/x/y of [f], one of [files]; null where it is a note, or cannot be read. */
+    private fun crcOf(f: BlockStore.Held, z: Int, x: Int, y: Int): Long? {
+        fun told() = blocks.info(f, z, x, y)?.takeIf { it.bytes != null }?.crc
+        if (f.layer != BlockLayer.ELEVATION || f.inTrunkFile) return told()
+        val i = BlockTiles.index(f.key, z, x, y)
+        synchronized(crcs) { crcs[f.write] }?.let { a -> return a[i].takeIf { it >= 0 } }
+        var tiles = 0
+        BlockTiles.forEach(f.key, f.key.holds) { _, _, _ -> tiles++ }
+        val all = LongArray(tiles) { NOTE }
+        val has = blocks.tilesOf(f)
+        var sure = true // a disk that failed once is asked again
+        BlockTiles.forEach(f.key, f.key.holds) { a, b, c -> BlockTiles.index(f.key, a, b, c).let { n -> if (has.has(n)) blocks.info(f, a, b, c).let { t -> if (t == null) sure = false else if (t.bytes != null) all[n] = t.crc } } }
+        if (!sure) return told()
+        synchronized(crcs) { crcs[f.write] = all }
+        return all[i].takeIf { it >= 0 }
+    }
+
+    /**
+     * T638: the checksums of the elevation blocks asked about lately, a file's all at once: a look at the ground under a tile asks some tens, in a
+     * kept trip's file with the notes and in the file that has the tile, and the store keeps few files open. A file never changes; a new one is another key.
+     */
+    private val crcs = object : LinkedHashMap<BlockStore.Write, LongArray>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<BlockStore.Write, LongArray>?) = size > CRC_FILES
+    }
 
     override fun onDisk(copy: String, z: Int, x: Int, y: Int, ext: String): Boolean = settledYes { files(copy, z, x, y, ext).isNotEmpty() || loose.onDisk(copy, z, x, y, ext) }
 
@@ -356,6 +381,12 @@ internal class BothStores(private val blocks: BlockStore, val loose: HeldReader)
 
     companion object {
         private const val ANY = "+any/"
+
+        /** No checksum: the source has no tile there. */
+        private const val NOTE = -1L
+
+        /** Files whose checksums are kept, some 200 bytes each: the blocks of a few views and of the trips over them. */
+        private const val CRC_FILES = 1024
 
         /** T586: the name under which every saved block of [route] is read ([files]). No source is called so ([OnlineFetcher.keyFor]), and no tile lies loose under it. */
         fun any(route: String): String = ANY + route

@@ -67,7 +67,7 @@ class ElevationLooks(
         val own = shadeWindow(z, x, y)
         val here = of(listOf(own))
         val top = minOf(z, HeldTiles.MAX_DEM)
-        val depths = (top downTo low()).filter { k -> k == top && online || here.at(k, x shr (z - k), y shr (z - k)) != null }.take(SUN_DEPTHS)
+        val depths = (top downTo low()).filter { k -> k == top && online || here.at(k, x shr (z - k), y shr (z - k))?.noted == false }.take(SUN_DEPTHS)
         if (depths.isEmpty()) return here
         return of(listOf(own) + depths.flatMap { d -> ShadeTiles.sunPlan(z, x, y, d, o).windows.map { (w, _) -> PickedElevation.Window(w.zoom, w.x0, w.y0, w.width, w.height) } })
     }

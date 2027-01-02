@@ -152,6 +152,54 @@ class HeldTilesTest {
         assertNull(h.find(Holdings.Role.DEM, z, x, y)?.schema, "elevation has no schema")
     }
 
+    // ---- T638: a copy that only notes "the source has none" ----
+
+    /** The phone with a map, and over it a newer area `src` whose tiles are notes where [noted]; another area `other` of [others] is older. */
+    private fun noting(maps: List<Holdings.Holding>, others: List<Holdings.Holding> = emptyList(), cache: Holdings.Holding? = null, browsed: String = "cache", mapHas: Boolean = true, noted: (Int) -> Boolean = { true }): Pair<HeldTiles, () -> Int> {
+        var read = 0
+        val give = { copy: String, z: Int -> if (copy == "src/dem" && noted(z)) null else bytes }
+        return HeldTiles(
+            maps, { listOf(area(demMax = 14, dateMs = 9, name = "trip")) + others }, { cache }, { _, _ -> read++; bytes }, sourceSet = true,
+            readCopy = { copy, z, _, _, _ -> read++; give(copy, z) }, readMap = { _, _, _, _, _ -> read++; mapBytes.takeIf { mapHas } },
+            onlineReads = { _, _ -> browsed.takeIf { cache != null } }, stampOf = { copy, z, _, _, _ -> give(copy, z)?.size?.toString() },
+        ) to { read }
+    }
+
+    private fun other(name: String) = Holdings.Holding(
+        name, Holdings.Kind.AREA, Holdings.Stored(10, 14, small), Holdings.Stored(10, 14, small), VectorProfile.OPENMAPTILES, cells = { _, z, _, _ -> z in 10..14 },
+        parts = { key -> BlockTiles.whole(key, 14).let { t -> listOf(HeldPart(BlockCopy("other/dem", "other", t.depth(key), 14, fetchedAtMs = 1), t, setOf("area:$name"))) } },
+    )
+
+    @Test
+    fun aNoteStandsBeforeNoCopyThatHasTheTile() {
+        val (z, x, y) = tile(14)
+        fun found(p: Pair<HeldTiles, () -> Int>) = p.first.find(Holdings.Role.DEM, z, x, y).also { assertEquals(0, p.second(), "nothing is read for it") }
+        val overMap = noting(listOf(holedMap("map", 1, { _, _, _ -> false })))
+        assertEquals("src/dem", overMap.first.at(Holdings.Role.DEM, z, x, y).first().copy, "the trip's copy is the block's pick")
+        val t = found(overMap)!!
+        assertEquals("map:map" to "src/dem", t.copy to t.insteadOf?.copy)
+        assertEquals(t.copy, overMap.first.read(Holdings.Role.DEM, z, x, y)?.copy, "what is looked up is what is read")
+        assertEquals("other/dem", found(noting(emptyList(), listOf(other("older"))))?.copy, "another area's tile")
+        assertEquals(HeldTile.How.BROWSED, found(noting(emptyList(), cache = cache(14, setOf(Triple(z, x, y))), browsed = "home/dem"))?.how)
+        val real = found(noting(listOf(holedMap("map", 1, { _, _, _ -> false })), noted = { it != z }))!!
+        assertEquals("src/dem" to null, real.copy to real.insteadOf, "a real tile of the trip's is the pick's, as before")
+    }
+
+    @Test
+    fun whereThereIsOnlyTheNoteItAnswersAndCountsAsHeldAsBefore() {
+        val (z, x, y) = tile(14)
+        val holed = holedMap("map", 1, { tz, _, _ -> tz == z })
+        for (h in listOf(noting(emptyList()).first, noting(listOf(holed)).first)) {
+            val t = h.find(Holdings.Role.DEM, z, x, y)!!
+            assertEquals(listOf<Any?>("src/dem", true, null, null), listOf(t.copy, t.noted, t.bytes, t.insteadOf))
+            assertNull(h.heldBehind(z, x, y), "a fetch behind a map is asked or not as before: there is nothing to give it")
+        }
+        // A map's part of the tile with nothing in it is no better than the note.
+        val edge = holedMap("edge", 1, { _, _, _ -> false }, PackBounds(lon - 0.0001, 46.6, -121.5, 47.0))
+        assertEquals("src/dem", noting(listOf(edge), mapHas = false).first.find(Holdings.Role.DEM, z, x, y)?.copy)
+        assertEquals("map:edge", noting(listOf(edge)).first.find(Holdings.Role.DEM, z, x, y)?.copy)
+    }
+
     /** T568: where a map's clipped tile is cut, for the elevation read from it. */
     @Test
     fun aClippedTilesBoxIsItsMapsAndAWholeOneHasNone() {
