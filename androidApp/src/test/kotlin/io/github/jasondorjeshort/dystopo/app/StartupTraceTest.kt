@@ -643,6 +643,31 @@ class StartupTraceTest {
         assertEquals(listOf(line), r.sections.last().second, "the report's history has the words alone")
     }
 
+    /** T639: Android's `ArrayMap` before it was mended: an entry set that gives no array, and one entry object that its iterator moves along. */
+    private class PlatformMap(private val of: List<Pair<Int, Long>>) : AbstractMap<Int, Long>() {
+        override val entries: Set<Map.Entry<Int, Long>> = object : AbstractSet<Map.Entry<Int, Long>>() {
+            override val size get() = of.size
+            override fun iterator() = object : Iterator<Map.Entry<Int, Long>>, Map.Entry<Int, Long> {
+                private var at = -1
+                override val key get() = of[at].first
+                override val value get() = of[at].second
+                override fun hasNext() = at < of.size - 1
+                override fun next(): Map.Entry<Int, Long> = also { at++ }
+            }
+            override fun toArray(): Array<Any?> = throw UnsupportedOperationException()
+            override fun <T> toArray(array: Array<T>): Array<T> = throw UnsupportedOperationException()
+        }
+    }
+
+    @Test
+    fun theSystemsTimesOfAStartAreReadFromThePlatformsMap() {
+        val stamps = listOf(4 to 2_250_000_000L, 0 to 900_000_000L, 2 to 1_200_000_000L)
+        val want = "launch -0.10 s, application created 0.20 s, first frame 1.25 s"
+        assertEquals(want, StartupText.startTimes(stamps.toMap(), 1_000))
+        assertEquals(want, StartupText.startTimes(PlatformMap(stamps), 1_000))
+        assertEquals("", StartupText.startTimes(PlatformMap(emptyList()), 1_000))
+    }
+
     @Test
     fun marksAfterTheCloseAreIgnoredAndTheyStopAtTheirCap() {
         val w = window(StartupWindow.WARM)

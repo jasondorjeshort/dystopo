@@ -2356,6 +2356,7 @@ def step_search_detail(ctx):
 
 
 SHARDS_REST_S = 10
+NO_MAP_WORDS = ("needs an offline map", "No map data")  # T639: what the box says over a view it has no index for, never above results
 
 
 def box_problems(r):
@@ -2367,6 +2368,11 @@ def box_problems(r):
         out.append(f"{r['rest']['reads']} indexes read in {SHARDS_REST_S} s with the text left in the box")
     if r["during"]["hits"] != SHARDS_NAMES["W"]:
         out.append(f"the box shows no hit while the shards are built: {r['during']}")
+    for when in ("rest", "during", "frame"):  # T639
+        if r[when]["hits"] and any(w in (r[when]["says"] or "") for w in NO_MAP_WORDS):
+            out.append(f"{when}: above its results the box says \"{r[when]['says']}\"")
+    if not r["frame"]["hits"]:
+        out.append("no results in the box as its frame was taken")
     f = r["full"]
     if not f["failed"] or f["files"] != 2 or f["shards"] or f["top"] != SHARDS_NAMES["W"]:
         out.append(f"with a full storage the old files did not stay and answer: {f}")
@@ -2400,6 +2406,9 @@ def step_search_box(ctx):
     def box():
         return (ctx.ask("/search/status")["ui"]["hits"] or [None])[0]
 
+    def says(ui):  # T639: read with the hits, in one turn of the UI's thread
+        return {"hits": (ui["hits"] or [None])[0], "says": ui["status"], "coverage": ui["coverage"]}
+
     ctx.look(12)
     try:
         ctx.ask(f"/search/ui?focus=1&q={SHARDS_NAMES['E']}", "POST")
@@ -2407,21 +2416,22 @@ def step_search_box(ctx):
         time.sleep(3)
         was = find.index()["shards"]["inMemory"]["reads"]
         time.sleep(SHARDS_REST_S)
-        r["rest"] = {"hits": shows, "reads": find.index()["shards"]["inMemory"]["reads"] - was}
+        r["rest"] = {**says(ctx.ask("/search/status")["ui"]), "hits": shows, "reads": find.index()["shards"]["inMemory"]["reads"] - was}
         ctx.ask("/search/ui?focus=1&q=", "POST")
 
         ctx.ask("/search/build", "POST")
         ctx.ask(f"/search/ui?focus=1&q={SHARDS_NAMES['W']}", "POST")
-        r["during"] = {"hits": None}
+        r["during"] = {"hits": None, "says": None}
         t0 = time.time()
         while time.time() - t0 < 120:
             s = ctx.ask("/search/status")
             if not s["index"]["shards"]["phase"]:
                 break
             if s["ui"]["hits"]:
-                r["during"] = {"hits": s["ui"]["hits"][0], "phase": s["index"]["shards"]["phase"], "ms": round((time.time() - t0) * 1000)}
+                r["during"] = {**says(s["ui"]), "phase": s["index"]["shards"]["phase"], "ms": round((time.time() - t0) * 1000)}
                 break
         r["png"] = ctx.window("search-box-building")
+        r["frame"] = says(ctx.ask("/search/status")["ui"])
     finally:
         ctx.ask("/search/clear", "POST")
         ctx.ask("/search/ui?focus=0", "POST")

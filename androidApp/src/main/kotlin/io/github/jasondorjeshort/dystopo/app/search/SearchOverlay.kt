@@ -66,6 +66,8 @@ object SearchUi {
     /** T580: the text [hits] answer (they come a moment after it was typed), and whether more may match in indexes there was no time to read. */
     var answered by objectStateOf<String?>(null)
     private var cutShort = false
+    /** T639: the line of the last [refresh] for a number of results, so that it changes with them as they come. */
+    private var says: (Int) -> String? = { null }
     private val box = BoxAsk()
 
     /** T255: what the offline maps hold at the camera's centre, read while the box is [wanted] (null otherwise). */
@@ -123,10 +125,11 @@ object SearchUi {
         val cov = sc?.first
         coverage = cov
         val here = sc?.second?.let { h -> states.firstOrNull { it.key == h.key } ?: h }
-        status = when {
+        fun line(found: Int): String? = when {
             !want && states.none { it.busy } -> null // not asked for yet: nothing to say
-            cov != null && cov != MapCoverage.VECTOR -> MapCoverage.searchSentence(cov, 0)
-            states.isEmpty() -> SEARCH_NO_MAP
+            // T639: above results no word of a missing map; what else there is to say of the indexes then follows
+            cov != null && cov != MapCoverage.VECTOR && MapCoverage.searchSentence(cov, found) != null -> MapCoverage.searchSentence(cov, found)
+            states.isEmpty() -> MapCoverage.searchSentence(MapCoverage.NO_MAP, found)
             // T377: the area in view is being indexed (its first index; a rebuild keeps the old one searchable)
             here != null && !here.answers && here.busy -> areaIndexingLine(here.pack, here.done, here.total)
             // T405: the area in view has an index of fewer zooms (the heap could not take them all): it finds fewer places
@@ -139,6 +142,8 @@ object SearchUi {
             cutShort && q.isNotEmpty() -> SEARCH_CUT_SHORT
             else -> null
         }
+        says = ::line
+        status = line(if (q.isEmpty()) 0 else hits.size)
         if (q.isEmpty()) { box.forget(); hits = emptyList(); answered = null; cutShort = false; return }
         val target = DystopoApp.instance.map.map?.cameraPosition?.target
         val state = PlaceSearch.answersState()
@@ -151,7 +156,7 @@ object SearchUi {
                 hits = found?.hits.orEmpty()
                 answered = q
                 cutShort = found?.cutShort == true
-                if (cutShort) { if (status == null) status = SEARCH_CUT_SHORT } else if (status == SEARCH_CUT_SHORT) status = null
+                status = says(hits.size)
             }
         }
     }
