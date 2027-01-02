@@ -1358,6 +1358,27 @@ class ReconcilerTest {
         }
     }
 
+    /** As the network comes back (T638's run after airplane mode): the server answered last a minute ago and is away for 0.3 s more, so its first failed connect marks it down. */
+    @Test
+    fun aServerAwayAsTheDownloadStartsPausesItNot() {
+        for (parallel in listOf(1, 3)) {
+            val w = World()
+            val r = a.copy(depth = 13, wide = 1.5)
+            val p = Phone(folder(r), w, parallel)
+            val net = Away(w, File(dir, "net${folders++}"))
+            net.fetcher.checkVersions()
+            w.clock += 60_000
+            net.awayFrom = w.clock
+            net.awayTo = w.clock + 300
+            p.tap("a")
+            p.rest()
+            val end = p.ends.single()
+            assertEquals(Reconciler.Reason.DONE, end.reason, "$parallel at once: ${end.why}, ${end.failed} failed")
+            assertTrue(net.refused > 0 && end.failed <= parallel, "$parallel at once: refused ${net.refused}, failed ${end.failed}")
+            assertEquals(tilesOf(asked(r)).sorted(), plain(w.requests).sorted())
+        }
+    }
+
     /** A request whose connection breaks off, in the middle of a download or at its last tile, is made again by the same run. */
     @Test
     fun aConnectionThatBreaksOffPausesNoDownload() {
