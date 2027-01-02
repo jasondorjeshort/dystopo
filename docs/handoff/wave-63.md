@@ -1,14 +1,14 @@
 # Wave 63
 
-Updated: 2027-01-01, at commit 7a7a0a067, by the wave 63 session (main session, second clone)
-Summary: active; fixes seen on the phone, elevation call-outs, volume keys, map age; T634 and T624 merged, seven branches built
+Updated: 2027-01-01, at commit e6132e85b, by the wave 63 session (main session, second clone)
+Summary: active; fixes seen on the phone, elevation call-outs, volume keys, map age; T634, T624, T625 merged, six branches built
 Resume: the wave 63 section of `docs/TASKS.md`, `docs/reference/machines.md` (the second PC), the `wave` and `brief` skills; on this PC `out/w63/` of the second clone (gitignored: `brief-common.md`, premise checks, surveys, both critics)
 
 ## Now
 
-- `main` is this wave's (no hold); T634 (ADR 0090, design only) and T624 are merged. The weekly meter read 14 at 11:50. The PC's memory is the limit: two heavy lanes at most, and the gate read "hold" most of the morning.
+- `main` is this wave's (no hold); T634 (ADR 0090, design only), T624 and T625 are merged. The weekly meter read 14 at 11:50. The PC's memory is the limit: two heavy lanes at most, and the gate read "hold" most of the morning.
 - The PC restarted without a shutdown at 12:18 on 2027-01-01 (cause unknown: no blue screen, 13 GB free and the processor at 95 to 99 % for four minutes before); no commit was lost.
-- **Agents at work when this was written:** T625 (8b6ace2f1: verified but for `edit-sizes`, where circle `flat` read 0 tiles fetched of 1,060; its writer looks for the cause), T632a (4cd6e01da, its device proof and two recordings).
+- **Agents at work when this was written:** T632a (4cd6e01da, its device proof and two recordings), T638 (its device steps, below), T628 (launched after T625's merge, no branch yet).
 - **Coded and pushed, `check` green, device steps left** (none verified; each needs a rebase as the others merge, since most touch `tools/areas-part.py` or `tools/sweep.ps1`):
   - T638 (ce2d7e4a1): `area-readers` and its neighbour, `picks.looks`, its finding set to resolved, the measured seconds in `tools/sweep.ps1`.
   - T637 (9d259d6df): `areas-part.py --steps area-readers,route-pieces`, the frame `credit-part-download`.
@@ -19,7 +19,7 @@ Resume: the wave 63 section of `docs/TASKS.md`, `docs/reference/machines.md` (th
 
 ## Next
 
-1. T625 first: verify (runner, judge), merge, log, clean up. Then launch T628, after it T626a and T629.
+1. T628, T632a and T638 as they report: verify (runner, judge), merge, log, clean up. After T628, launch T626a and T629.
 2. Resume or relaunch the device steps in the order above as the gate allows (`-CostGB 9` for an emulator, 11 for a `check`); verify and merge each.
 3. The rest in the board's launch order. T644 finds its cause before it mends anything; T643 is dropped second if the wave runs long; T630b only when every core task is merged or in verification.
 4. At each merge cut what the task covers from its Later line (T637: T583a's second line; T639: the `UnsupportedOperationException` lines of T573c and T571; T631: the route steps; T627: T574).
