@@ -1,12 +1,12 @@
 # Wave 63
 
 Updated: 2027-01-01, at commit d8d35778e, by the wave 63 session (main session, second clone)
-Summary: active; stopped for a PC restart; T634, T624, T625 merged, seven branches pushed and unfinished
+Summary: active; resumed; T634, T624, T625 merged, T628 and T638 being finished, five more branches pushed and unfinished
 Resume: the wave 63 section of `docs/TASKS.md`, `docs/reference/machines.md` (the second PC), the `wave` and `brief` skills; on this PC `out/w63/` of the second clone (gitignored: the briefs' common part, a stop file each for T628, T632a and T638, premise checks, surveys, critics)
 
 ## Now
 
-- Stopped on the owner's word for a PC restart. No agent, emulator or build of this wave runs; every task branch equals the remote, every worktree is clean, `main` has no hold. The weekly meter read 17 (reset 2027-01-07). Two heavy lanes at most; the load gate held most of the day. The PC also restarted by itself at 12:18 (cause unknown, not memory).
+- Resumed 2027-01-01 in the evening after the PC restart: an implementer each finishes T628 and T638 in their own worktrees, and a chore cleans up T625. `main` has no hold (a local `origin/hold/main` is a stale ref). The weekly meter read 17 (reset 2027-01-07). Two heavy lanes at most; the load gate held most of the day. The PC also restarted by itself at 12:18 (cause unknown, not memory).
 - **Merged, 3 of 20 core:** T634 (ADR 0090, design only), T624, T625.
 - **Half done** (the full list of steps left is in each stop file):
   - T628 (0c5494309): written, never compiled. Left: red, then green tests, `net-blink`, the T368 step, `check`. It copies T630a's `FaultyServer`: one copy at the merge.
@@ -20,8 +20,8 @@ Resume: the wave 63 section of `docs/TASKS.md`, `docs/reference/machines.md` (th
 
 ## Next
 
-1. Haiku chores: start the load watcher again (`docs/reference/pc-load.md`); finish T625's cleanup from the main checkout (its folder was held by an unnamed process): `tools\worktree-remove.ps1`, the remote branch, `git branch -d`.
-2. Two lanes, a fresh Opus implementer each, in the task's own worktree with its stop file: T628 first (T626a and T629 wait for it) and T638, then T632a, T639, T637, T604, T630a; verify (runner, judge) and merge each.
+1. Read T625's cleanup report (its folder was held by an unnamed process before the restart); the load watcher runs.
+2. Two lanes, a fresh Opus implementer each, in the task's own worktree with its stop file: T628 (T626a and T629 wait for it) and T638 run now, then T632a, T639, T637, T604, T630a; verify (runner, judge) and merge each.
 3. The rest in the board's launch order. T644 finds its cause before it mends anything; T643 is dropped second if the wave runs long; T630b only when every core task is merged or in verification.
 4. At each merge cut what the task covers from its Later line (T637: T583a's second line; T639: the `UnsupportedOperationException` lines of T573c and T571; T631: the route steps; T627: T574).
 5. The closing sweep, v0.1.63-alpha, the close; then a triage (the scan: predictions are due since 2026-12-01).
