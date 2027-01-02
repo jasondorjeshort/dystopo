@@ -136,6 +136,9 @@ fingerprint; a path-scoped rule for the practice, trigger: a project with code g
   per scan hit; the downstream project at the 150 cap trims four lines of its own at its next
   update, which is its editing, not the base's.
 - Fable spend: only on a scan hit, a surfaces ADR, or an incompatible surface change.
+  Amended 2027-01-01: the `architect` and `critic` now run on Opus 5.6, so these cases spend Opus
+  at high effort. Fable is spent only on a critic launched for a language, UI toolkit or data
+  storage choice (`.claude/agreement/model-routing.md`).
 - Supersede when a reviewer model catches unnamed dependencies and drift without the brief
   fields (drop the fields), or when the brief corpus shows "unconstrained" as the usual answer.
 

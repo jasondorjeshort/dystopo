@@ -65,13 +65,14 @@
 // compatibility check (PS1 reads this repository's policy.schema.json, ADR 0013); group TP is the
 // template check (ADR 0031) and group WK the workshop skill's check.js and post-edit-nested.js, both
 // on scratch repositories past TP1, in WK12 the gate the three gated skills share and in WK13 to
-// WK15 that the three skills reading a hatchery-update branch call one reader (ADR 0037, 0038);
+// WK15 that the three skills reading a hatchery-update branch call one reader (ADR 0037, 0038), in
+// WK17 to WK20 the block that finds the downstream projects, run from workshop/downstream.md;
 // group UB covers that reader, update-branch-state.js (ADR 0038), on a scratch workshop with one
 // downstream checkout per state, and runs the status pass's and the handoff check's blocks from
 // their skills there; groups WK and UB read base skills a project may not take: in a tree that group
 // TP's template check reads as a project (a hatchery remote or a base line) each case SKIPs, naming
 // the absent file, where its skill file is absent (WK01 to WK11: workshop/check.js or
-// post-edit-nested.js; WK12 to WK14, WK16 and UB15, UB16, UB19, UB24, UB27: the SKILL.md they read), and UB17 and WK15
+// post-edit-nested.js; WK12 to WK14, WK16 to WK20 and UB15, UB16, UB19, UB24, UB27 to UB29: the skill file they read), and UB17 and WK15
 // (the update skill) SKIP where that SKILL.md is absent or lacks `node .claude/hooks/update-branch-state.js`;
 // in the base itself every one of them fails instead. F1 likewise skips, in a project only, a
 // deps.paths pattern whose directory is absent (ADR 0013). Group SK runs this harness in scratch
@@ -10697,6 +10698,82 @@ function templateCheck(root) {
         r.status === 0 && block !== '' && out === exp, `exit ${r.status}, block found ${block !== ''}, stderr ${(r.stderr || '').slice(0, 400)}\n     want ${JSON.stringify(exp)}`, out);
     }
   }
+  // WK17 to WK20: the resolver (workshop/downstream.md, "The block"), run with CLONE=0 in a scratch
+  // workshop whose directory names hold spaces, HOME at a scratch home with its own list. A project's
+  // main checkout is away from the workshop and a linked worktree of it is beside the workshop.
+  const DOWN = '.claude/skills/workshop/downstream.md';
+  const WK_RES = ['WK17', 'WK18', 'WK19', 'WK20'];
+  const resAbsent = absentFile(DOWN);
+  if (resAbsent) { for (const id of WK_RES) if (selected(id)) absentCase(id, resAbsent); }
+  else if (WK_RES.some(selected)) {
+    const bash = process.platform === 'win32'
+      ? [process.env.CLAUDE_CODE_GIT_BASH_PATH, 'C:\\Program Files\\Git\\bin\\bash.exe', 'C:\\Program Files (x86)\\Git\\bin\\bash.exe'].find((x) => x && fs.existsSync(x))
+      : 'bash';
+    const text = fs.readFileSync(path.join(HOOKS, '..', '..', ...DOWN.split('/')), 'utf8').replace(/\r\n/g, '\n');
+    const block = ([...text.matchAll(/^```[^\n]*\n([\s\S]*?)^```/gm)].map((m) => m[1]).find((b) => b.startsWith("ROWS='<scratchpad>")) || '').replace('CLONE=1', 'CLONE=0');
+    const rg = (dir, ...args) => {
+      const r = spawnSync('git', ['-C', dir, '-c', 'user.name=hooks-test', '-c', 'user.email=hooks-test@example.invalid',
+        '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', ...args], { encoding: 'utf8' });
+      if (r.status !== 0) { process.stderr.write(`test-hooks: git ${args.join(' ')} failed: ${r.stderr}\n`); process.exit(2); }
+    };
+    const project = (d) => {
+      fs.mkdirSync(`${d}/docs/design/decisions`, { recursive: true });
+      fs.writeFileSync(`${d}/docs/design/decisions/0001-adopted-from-hatchery.md`, `# 0001. Adopted\n\nHatchery base: ${'a'.repeat(40)}\n`);
+      rg(d, 'init', '-q', '-b', 'main');
+      rg(d, 'add', '-A');
+      rg(d, 'commit', '-q', '-m', 'init');
+      return d;
+    };
+    const phys = (d) => (spawnSync(bash, ['-c', 'cd "$1" && pwd -P', '_', d], { encoding: 'utf8' }).stdout || '').trim();
+    // make(root) builds the case beside `src dir/workshop` and returns the list's lines; want(root) the
+    // rows and the printed lines.
+    const resolve = (id, label, make, want) => {
+      if (!selected(id)) return;
+      if (!bash) { skipped++; noteGroup(id); process.stdout.write(`SKIP ${id} no bash found\n`); return; }
+      const root = fwd(path.join(scratch, `wk-resolver ${id}`));
+      const W = project(`${root}/src dir/workshop`);
+      for (const d of ['home/.claude', 'sp']) fs.mkdirSync(`${root}/${d}`, { recursive: true });
+      const list = make(root, W);
+      fs.writeFileSync(`${root}/home/.claude/hatchery-downstream.txt`, list.map((l) => `${l}\n`).join(''));
+      const r = spawnSync(bash, ['-c', block.split('<scratchpad>').join(`${root}/sp`)], { cwd: W, encoding: 'utf8', timeout: 120000, env: Object.assign({}, process.env, { HOME: `${root}/home`, LC_ALL: 'C' }) });
+      let rows = '(none)';
+      try { rows = fs.readFileSync(`${root}/sp/downstream-rows.tsv`, 'utf8'); } catch (e) { /* the block wrote none */ }
+      const exp = want(root);
+      const bad = exp.filter((l) => l.startsWith('bad\t')).map((l) => l.slice(4));
+      // A line that ends in git's own words is compared up to them.
+      const cut = (s) => s.replace(/(git worktree repair .*) \(fatal: .*\)$/gm, '$1 (<git>)');
+      report(id, `the resolver: ${label}`, r.status === 0 && block !== '' && cut(rows) === exp.map((l) => `${l}\n`).join('') && cut(r.stdout || '') === bad.map((l) => `${l}\n`).join(''),
+        `exit ${r.status}, block found ${block !== ''}, stderr ${(r.stderr || '').slice(0, 400)}\n     rows ${JSON.stringify(rows)}\n     want ${JSON.stringify(exp)}`, r.stdout || '');
+    };
+    const away = (root, name) => project(`${root}/away dir/${name}`);
+    const beside = (root, main, name) => rg(main, 'worktree', 'add', '-q', `${root}/src dir/${name}`, '-b', name.replace(/ /g, '-'));
+    const ok = (root, entry, dir) => `ok\t${entry}\t${dir}\t${phys(dir.startsWith('../') ? `${root}/src dir/${dir.slice(3)}` : dir)}`;
+    resolve('WK17', 'a linked worktree beside the workshop gives no row where its main checkout is listed or beside it, nor does one of the workshop',
+      (root, W) => {
+        const a = away(root, 'proj a');
+        beside(root, a, 'a topic');
+        beside(root, project(`${root}/src dir/proj b`), 'b topic');
+        beside(root, W, 'w topic');
+        return [a];
+      },
+      (root) => [ok(root, '../proj b', '../proj b'), ok(root, `${root}/away dir/proj a`, `${root}/away dir/proj a`)]);
+    resolve('WK18', 'a linked worktree beside the workshop whose main checkout is not read is one bad row naming that checkout',
+      (root) => { beside(root, away(root, 'proj a'), 'a topic'); return []; },
+      (root) => [`bad\tdownstream-list: ../a topic: not read: a linked worktree of ${phys(`${root}/away dir/proj a`)}, which is not on the list or holds no base line`]);
+    resolve('WK19', 'a worktree whose link is broken is a bad row with the reason and the repair, beside the workshop or listed',
+      (root) => {
+        const a = away(root, 'proj a');
+        beside(root, a, 'a topic');
+        rg(a, 'worktree', 'add', '-q', `${root}/away dir/listed topic`, '-b', 'listed-topic');
+        fs.renameSync(a, `${root}/away dir/proj renamed`);
+        return [`${root}/away dir/listed topic`];
+      },
+      (root) => [['../a topic', '', `${root}/src dir/a topic`], [`${root}/away dir/listed topic`, 'line 1: ', `${root}/away dir/listed topic`]].map(([e, n, d]) =>
+        `bad\tdownstream-list: ${n}${e}: not read: git cannot open it through its .git file; for a linked worktree whose main checkout was moved, on the owner's word and in that checkout: git worktree repair ${phys(d).replace(/ /g, '\\ ')} (<git>)`));
+    resolve('WK20', 'a linked worktree the owner listed is read, beside the workshop too, with no bad row',
+      (root) => { beside(root, away(root, 'proj a'), 'a topic'); return [`${root}/src dir/a topic`]; },
+      (root) => [ok(root, `${root}/src dir/a topic`, `${root}/src dir/a topic`)]);
+  }
 }
 
 // ---------- update-branch-state.js: the hatchery-update reader (group UB; ADR 0038) ----------
@@ -10711,9 +10788,10 @@ function templateCheck(root) {
 // UB18 the checkout-side unread; UB19 the handoff check with no reader (none without the branch,
 // waiting with it); UB20 the owner's prune for a worktree whose directory is gone; UB21-UB26 the cut
 // point (a commit under the update amended away) and the status pass's unpushed WIP: tip; UB27 its
-// unpushed Update from Hatchery tip.
+// unpushed Update from Hatchery tip; UB28 and UB29 which of two clones of one repository the status
+// pass prints for: the one that holds hatchery-update, else the first.
 {
-  const UB_IDS = Array.from({ length: 27 }, (_, i) => `UB${String(i + 1).padStart(2, '0')}`);
+  const UB_IDS = Array.from({ length: 29 }, (_, i) => `UB${String(i + 1).padStart(2, '0')}`);
   if (UB_IDS.some(selected)) {
     const R = fwd(path.join(scratch, 'ub'));
     const DATE = '2026-01-02T12:00:00+00:00';
@@ -10972,6 +11050,39 @@ function templateCheck(root) {
       const safe = /^[A-Za-z0-9_./:@%+=,-]+$/.test(top) && /^[A-Za-z0-9_./:@%+=,-]+$/.test(p.wt);
       report('UB20', 'update-branch-state: a worktree whose directory is gone reads in progress (status failed) and names the owner\'s git worktree prune',
         r.code === 0 && (safe ? r.out === exp : r.out.includes('worktree prune')), `exit ${r.code}, err ${r.err}`, r.out);
+    }
+    // UB28, UB29: two clones of one origin, the second's directory name with a space in it.
+    const clones = (id, label, first, second, exp, expTsv) => {
+      if (!selected(id)) return;
+      if (absentFile(skillMd('push-to-downstream'))) { absentCase(id, skillMd('push-to-downstream')); return; }
+      if (!bash) { skipped++; noteGroup(id); process.stdout.write(`SKIP ${id} no bash found\n`); return; }
+      const SP = `${R}/sp ${id}`;
+      fs.mkdirSync(SP, { recursive: true });
+      ug(second.d, 'remote', 'set-url', 'origin', `${first.d}.git`);
+      fs.writeFileSync(`${SP}/downstream-rows.tsv`, [first, second].map((p) => `ok\t../${path.posix.basename(p.d)}\t${p.d}\t${p.d}\n`).join(''));
+      const r = runBash(blockOf('push-to-downstream', 'update-branch-state.js').split('<scratchpad>').join(SP), R);
+      let tsv = '';
+      try { tsv = fs.readFileSync(`${SP}/push-to-downstream/status.tsv`, 'utf8'); } catch (e) { tsv = '(none)'; }
+      report(id, `push-to-downstream status pass: ${label}`, r.code === 0 && r.out === exp && tsv === expTsv,
+        `exit ${r.code}, stderr ${r.err.slice(0, 400)}\n     want ${JSON.stringify(exp)}\n     tsv ${JSON.stringify(tsv)}\n     want ${JSON.stringify(expTsv)}`, r.out);
+    };
+    if (selected('UB28')) {
+      const a = mk('ub-clone-a', null);
+      const b = mk('ub clone b', [[line(c[2]), UPD]]);
+      clones('UB28', 'of two clones the second, which holds hatchery-update, is prepared with its status.tsv row, and the first says it pulls', a, b,
+        'push-to-downstream: ub-clone-a: not prepared: the same repository as ub clone b; it pulls\n'
+          + `push-to-downstream: ub clone b: prepared since 2026-01-02, at ${s7(c[2])}\n`
+          + 'push-to-downstream: 0 level, 0 behind, 1 prepared, 0 waiting, 1 not prepared, 0 not read\n',
+        `ub clone b\t${b.d}\tmain\t${ug(b.d, 'rev-parse', 'main')}\t${b.wt}\t${c[2]}\t${c[1]}\n`);
+    }
+    if (selected('UB29')) {
+      const a = mk('ub-clone-c', null);
+      const b = mk('ub clone d', null);
+      clones('UB29', 'of two clones with no hatchery-update the first is behind and the second says it pulls', a, b,
+        `push-to-downstream: ub-clone-c: behind ${s7(c[1])}..${s7(c[2])} (1 commits)\n`
+          + 'push-to-downstream: ub clone d: not prepared: the same repository as ub-clone-c; it pulls\n'
+          + 'push-to-downstream: 0 level, 1 behind, 0 prepared, 0 waiting, 1 not prepared, 0 not read\n',
+        `ub-clone-c\t${a.d}\tmain\t${ug(a.d, 'rev-parse', 'main')}\t${a.d}-wt/hatchery-update\t${c[2]}\t${c[1]}\n`);
     }
     // UB21-UB26, the cut point: a branch cut at a commit the checkout then amended reads stale (why
     // cut point), a second remote's copy of it notwithstanding; an earlier wave's commits under the
@@ -13447,9 +13558,9 @@ if (wants('RS')) {
     const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     if (selected('SK01')) {
       const r = child(tree('wk', bare), 'WK');
-      const want = Array.from({ length: 16 }, (_, i) => `WK${String(i + 1).padStart(2, '0')}`);
-      report('SK01', 'a tree without the skills: WK01 to WK16 all SKIP, none fails, exit 0',
-        r.code === 0 && same(lines(r.out, 'SKIP'), want) && same(totals(r.out), [0, 0, 16]), `exit ${r.code}`, r.out);
+      const want = Array.from({ length: 20 }, (_, i) => `WK${String(i + 1).padStart(2, '0')}`);
+      report('SK01', 'a tree without the skills: WK01 to WK20 all SKIP, none fails, exit 0',
+        r.code === 0 && same(lines(r.out, 'SKIP'), want) && same(totals(r.out), [0, 0, 20]), `exit ${r.code}`, r.out);
     }
     if (selected('SK02')) {
       const r = child(tree('ub', { project: true, update: true }), 'UB1');
