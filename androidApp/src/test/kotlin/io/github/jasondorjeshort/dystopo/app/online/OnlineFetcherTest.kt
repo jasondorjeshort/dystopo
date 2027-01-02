@@ -15,6 +15,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
@@ -564,6 +565,28 @@ class OnlineFetcherTest {
     /** T583a: the server goes after it took the connection: Java connects once more by itself, and is refused only while it waits for the answer. */
     @Test
     fun aServerThatGoesBeforeItsAnswerIsOneThatIsNotThere() {
+        val server = goesAfterItLetIn()
+        assertIs<ConnectFailed>(UrlConnectionPieceGet().ask("http://127.0.0.1:${server.localPort}/route/piece", 5_000).failure())
+    }
+
+    /** T628: and so for a tile, whose server is marked down by that: a phone's open connections end first when a server goes. */
+    @Test
+    fun aTilesServerThatGoesBeforeItsAnswerIsOneThatIsNotThere() {
+        val server = goesAfterItLetIn()
+        assertFailsWith<ConnectFailed> { UrlConnectionGet().get("http://127.0.0.1:${server.localPort}/dem/8/1/1.png") }
+    }
+
+    /** T628: the words as the phone gives them; a timeout of the answer itself is the tile's trouble, not the server's end. */
+    @Test
+    fun aConnectThatFailedWhileTheAnswerWasWaitedForIsKnownByItsWords() {
+        assertTrue(UrlConnectionGet.foundNobody(java.net.ConnectException("Failed to connect to /10.0.2.2:59943")))
+        assertTrue(UrlConnectionGet.foundNobody(java.net.SocketTimeoutException("failed to connect to /10.0.2.2 (port 59943) from /10.0.2.15 (port 53900) after 3000ms")))
+        for (m in listOf("timeout", "Read timed out", null)) assertFalse(UrlConnectionGet.foundNobody(java.net.SocketTimeoutException(m)), "$m")
+        assertFalse(UrlConnectionGet.foundNobody(java.io.IOException("unexpected end of stream")))
+    }
+
+    /** A server that takes one connection, closes its port, reads the request and hangs up. */
+    private fun goesAfterItLetIn(): java.net.ServerSocket {
         val server = java.net.ServerSocket(0, 8, java.net.InetAddress.getLoopbackAddress())
         Thread {
             runCatching {
@@ -573,6 +596,6 @@ class OnlineFetcherTest {
                 s.close()
             }
         }.apply { isDaemon = true }.start()
-        assertIs<ConnectFailed>(UrlConnectionPieceGet().ask("http://127.0.0.1:${server.localPort}/route/piece", 5_000).failure())
+        return server
     }
 }

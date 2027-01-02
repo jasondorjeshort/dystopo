@@ -6736,7 +6736,8 @@ class FaultyServer:
 
 BLINK_AT = 100  # tiles the phone was given before its server goes: a download at work, and most of circle A is still to come
 BLINK_AWAY_S = 2.0
-OUTAGE_AWAY_S = 4.0  # Windows takes about 2 s to refuse a connect to a closed port, so that a blink may end before the phone marks its server down: this one it does
+OUTAGE_AWAY_S = 4.0  # at least, and then until the phone has marked its server down: a connect to a closed port takes it 2 to 3 s to fail, so no fixed time is sure to bring the mark
+OUTAGE_MOST_S = 20.0  # no mark by then: the server comes back and the step is red
 AWAY_MOST_S = 75  # Reconciler.MOST_AWAY_MS, 60 s, and the last tries: a connect may take 3 s
 AWAY_LEAST_S = 20  # sooner, and the phone did not wait for its server
 AWAY_LINE = "Paused: the network stopped answering"  # OfflineMapList.stopLine
@@ -6762,7 +6763,7 @@ def blink_problems(r):
         if AWAY_LINE in b["says"]:
             out.append(f"{what}: the row said {AWAY_LINE!r}")
     if not r["outage"]["backoffSkips"]:
-        out.append("outage: the phone did not mark its server down, so nothing waited for it")
+        out.append(f"outage: the phone did not mark its server down in {r['outage'].get('awayS')} s, so nothing waited for it")
     if g["state"] != "partial" or g["line"] != AWAY_LINE:
         out.append(f"gone: the download ended {g['state']}, its row {g['line']!r}: {g['error']}")
     if not AWAY_LEAST_S <= g["endS"] <= AWAY_MOST_S:
@@ -6771,7 +6772,7 @@ def blink_problems(r):
 
 
 def step_net_blink(ctx):
-    """A download whose server is away for 2 s in its middle, or for 4 s, ends whole, without a pause; one whose server does not come back
+    """A download whose server is away for 2 s in its middle, or until the phone has marked it down, ends whole, without a pause; one whose server does not come back
     pauses a minute later, with the words it always had."""
     def line(area):
         return next((x.get("stateLine") or x.get("state") for x in ctx.ask("/areas/rows", timeout=120)["rows"] if x.get("recordId") == area), None)
@@ -6780,8 +6781,9 @@ def step_net_blink(ctx):
         f = ctx.ask("/online").get("fetcher") or {}
         return {k: f.get(k) or 0 for k in ("errors", "backoffSkips")}
 
-    def run(what, away_s):
-        """Circle A while its server goes at [BLINK_AT] tiles; it is back [away_s] s later, never where None."""
+    def run(what, away_s, marked_by=None):
+        """Circle A while its server goes at [BLINK_AT] tiles; it is back [away_s] s later, never where None. With [marked_by] it stays away
+        until a tile has waited for its mark, [marked_by] s at most."""
         ctx.clear()
         first = FaultyServer(lambda path: "relay", ctx.server)
         port = first.server.server_address[1]
@@ -6799,6 +6801,8 @@ def step_net_blink(ctx):
             # the port is closed: a connect is refused
             if away_s is not None:
                 time.sleep(away_s)
+                while marked_by and time.time() - went < marked_by and counts()["backoffSkips"] <= before["backoffSkips"]:
+                    time.sleep(0.2)
                 again = FaultyServer(lambda path: "relay", ctx.server, port)
                 again.__enter__()
             back = time.time()
@@ -6817,7 +6821,7 @@ def step_net_blink(ctx):
             n = counts()
             x = {"before": given, "after": len(tiles_asked(again)) if again else 0, "awayS": round(back - went, 1), "state": d["state"], "error": d.get("error"),
                  "failed": d.get("failed"), "endS": round(ended - went, 1), "says": says, "line": line(area), "stands": ctx.stands(area), "waitingPng": png,
-                 **{k: n[k] - before[k] for k in n}}
+                 **{k: n[k] - before[k] for k in n}, "recentErrors": (ctx.ask("/online").get("fetcher") or {}).get("recentErrors")}
             x["png"] = frame(f"net-blink-{what}-end", 0.0 if png else 1.5)  # the sheet is open by then: a paused row may go on soon
             return x
         finally:
@@ -6831,7 +6835,7 @@ def step_net_blink(ctx):
         time.sleep(settle_s)
         return ctx.window(name)
 
-    r = {"blink": run("blink", BLINK_AWAY_S), "outage": run("outage", OUTAGE_AWAY_S), "gone": run("gone", None)}
+    r = {"blink": run("blink", BLINK_AWAY_S), "outage": run("outage", OUTAGE_AWAY_S, OUTAGE_MOST_S), "gone": run("gone", None)}
     bad = blink_problems(r)
     return {**r, "error": "; ".join(bad) or None, "ok": not bad}
 # end T628

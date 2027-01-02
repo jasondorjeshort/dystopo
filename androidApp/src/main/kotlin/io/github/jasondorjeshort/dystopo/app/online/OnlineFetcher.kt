@@ -81,9 +81,20 @@ class UrlConnectionGet(private val connectTimeoutMs: Int = 3_000, private val re
             val body = if (status in 200..299) conn.inputStream.use { it.readBytes() } else ByteArray(0)
             val headers = listOf(OnlineFetcher.VERSION_HEADER, OnlineFetcher.SCHEMA_HEADER).mapNotNull { h -> conn.getHeaderField(h)?.let { h.lowercase() to it } }.toMap()
             return HttpReply(status, body, headers)
+        } catch (e: IOException) {
+            throw if (e !is ConnectFailed && foundNobody(e)) ConnectFailed("${e.javaClass.simpleName}: ${e.message}", e) else e
         } finally {
             conn.disconnect()
         }
+    }
+
+    companion object {
+        /**
+         * T628: whether [e], thrown while the answer was waited for, is a connect that failed all the same: a kept connection that the server had ended is
+         * replaced by the system inside that wait, and its failed connect comes as a plain exception, a timeout known by its words alone.
+         */
+        internal fun foundNobody(e: IOException): Boolean =
+            e is java.net.ConnectException || e is SocketTimeoutException && e.message.orEmpty().let { it.startsWith("failed to connect") || it.equals("connect timed out", ignoreCase = true) }
     }
 }
 
