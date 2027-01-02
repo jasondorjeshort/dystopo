@@ -122,6 +122,20 @@ class AreaReaders(unittest.TestCase):
         self.assertEqual((of("map:", "map:rainier@1"), of("map:", "k/osm@1")), (0, 1))
         self.assertEqual(len(part.credit_problems({"case": {"line": line, "drawsOsm": True, "of": "k/", "viewCopies": None}})), 1)
 
+    def test_the_lines_under_a_trip_of_notes(self):  # T638
+        of = lambda before, kept: {"z12": {"before": {"share": before}, "kept": {"share": kept}}}
+        self.assertEqual(part.noted_problems(of(0.093, 0.093)), [])
+        self.assertEqual(len(part.noted_problems(of(0.093, 0.027))), 1)
+        self.assertEqual(len(part.noted_problems(of(0.0, 0.0))), 1)
+
+    def test_a_download_that_goes_on_after_the_network_was_away(self):  # T638
+        whole = {"tiles": 522, "tilesHeld": 522, "missing": 0, "lacking": 0}
+        of = lambda **k: {"state": "done", "failed": 0, "error": None, "stands": whole, **k}
+        for r in (of(), of(failed=9)):  # asked for again by the same run
+            self.assertEqual(part.resumed_problems(r), [])
+        for r in (of(state="partial", failed=48), of(failed=9, stands={**whole, "tilesHeld": 513, "lacking": 1}), of(stands=None)):
+            self.assertEqual(len(part.resumed_problems(r)), 1)
+
     def test_the_track_is_the_public_fixture(self):
         self.assertTrue(os.path.isfile(part.READERS_TRACK))
 

@@ -317,6 +317,62 @@ class PickedElevationTest {
         assertEquals(e.name, PickedElevation.of(listOf(w), 8, phone::stored, whole = { true }, find = phone::find).name)
     }
 
+    // ---- T638: a kept trip over the map whose source had no elevation ----
+
+    /** A map to z13 (of z14 too with [deep]) under a trip's area that noted "the source has none" at every tile to z15; [trip] false: the map alone. */
+    private inner class Noted(private val trip: Boolean, private val deep: Boolean = false, private val map: Boolean = true) {
+        private val everywhere = PackBounds(-122.5, 46.0, -121.0, 47.5)
+        private fun part(copy: String, holder: String, key: io.github.jasondorjeshort.dystopo.areas.BlockKey, to: Int, ms: Long) = if (key.z > to) emptyList() else io.github.jasondorjeshort.dystopo.areas.BlockTiles.whole(key, minOf(to, key.holds)).let { t ->
+            listOf(io.github.jasondorjeshort.dystopo.packs.HeldPart(io.github.jasondorjeshort.dystopo.areas.BlockCopy(copy, copy, t.depth(key), to, fetchedAtMs = ms), t, setOf(holder)))
+        }
+        private val top = if (deep) 14 else 13
+        private val maps = if (!map) emptyList() else listOf(Holdings.Holding("m", Holdings.Kind.MAP, null, Holdings.Stored(8, top, everywhere), id = "map:m", parts = { part("map:m@0000000f", "map:m", it, top, 1) }))
+        private val areas = if (!trip) emptyList() else listOf(Holdings.Holding("trip", Holdings.Kind.AREA, null, Holdings.Stored(8, 15, everywhere), cells = { _, z, _, _ -> z in 8..15 }, parts = { part("src/dem@2", "area:trip", it, 15, 2) }))
+        val held = HeldTiles(
+            maps, { areas }, { null }, { _, _ -> null }, sourceSet = true, readCopy = { _, _, _, _, _ -> null }, readMap = { _, _, z, x, y -> encode(z, x, y) },
+            stampOf = { _, _, _, _, _ -> null },
+        )
+        private val decoded = DecodedTiles(decoder)
+        private fun stored(h: HeldTile) = if (h.ofMap) "0000000f" else "${h.copy}~${h.stamp ?: 0}"
+        fun look(w: PickedElevation.Window) = PickedElevation.of(listOf(w), 8, ::stored) { z, x, y -> held.find(Holdings.Role.DEM, z, x, y) }
+        fun contour(tz: Int, tx: Int, ty: Int) = ContourTiles.plan(tz, tx, ty, options).readWindow.let { look(PickedElevation.Window(it.sampleZoom, it.windowX, it.windowY, it.windowSize, halo = it.halo)) }
+        fun shade(tz: Int, tx: Int, ty: Int) = look(ShadeTiles.plan(tz, tx, ty, 15).let { PickedElevation.Window(it.sampleZoom, it.windowX, it.windowY, it.windowSize, halo = it.halo) })
+        fun made(look: () -> PickedElevation) = PickedTile(look(), false, 8, decoded, ::stored, look, { false }, { it.areas || it.maps })
+    }
+
+    @Test
+    fun aTripsNotesTakeNeitherTheLinesNorTheShadeOfTheMapUnderIt() {
+        for (deep in listOf(true, false)) for ((tz, tx, ty) in listOf(Triple(12, x / 4, y / 4), Triple(13, x / 2, y / 2), Triple(14, x, y))) {
+            val at = "z$tz, the map to z${if (deep) 14 else 13}"
+            val alone = Noted(trip = false, deep)
+            val trip = Noted(trip = true, deep)
+            fun lines(n: Noted): FloatArray = n.made { n.contour(tz, tx, ty) }.let { p -> ContourTiles.sample(p.surface().pyramid, ContourTiles.plan(tz, tx, ty, options)).values.also { assertNotNull(p.keepAs(), "$at: kept, not made again on every ask") } }
+            val want = lines(alone)
+            assertTrue(want.none { it.isNaN() })
+            assertTrue(want.contentEquals(lines(trip)), "$at: the contour tile's ground")
+            fun shade(n: Noted): IntArray = n.made { n.shade(tz, tx, ty) }.surface().let { s ->
+                s.depths(tz, tx, ty, ShadeTiles.TILE_SIZE).single().let { d -> ShadeTiles.plan(tz, tx, ty, d.zoom).let { p -> ShadeTiles.render(ShadeTiles.sample(s.pyramid, p), p, ShadeOptions(HillshadeMode.MULTI)).argb } }
+            }
+            assertTrue(shade(alone).contentEquals(shade(trip)), "$at: the shade tile")
+        }
+    }
+
+    /** What is asked of the network is what it was: a tile noted is one the phone has, whatever answers in its place. */
+    @Test
+    fun aNotedTileIsNotAskedOfTheNetwork() {
+        for (map in listOf(true, false)) {
+            val trip = Noted(trip = true, map = map)
+            val e = trip.contour(13, x / 2, y / 2)
+            assertTrue(e.lacking.isEmpty(), "map $map: no note is taken for a tile nobody holds")
+            assertFalse(PickRule(true, { true }, { _, _, _ -> false }).asks(e, inside = false), "map $map")
+            val asked = ArrayList<TileId>()
+            trip.made { e }.surfaceOnline(trip.held, { _, _, _ -> false }) { a, b, c -> asked += TileId(a, b, c); null }.pyramid.window(14, x * 256, y * 256, 64, 64)
+            assertTrue(asked.none { it.z == 14 }, "map $map: $asked")
+        }
+        val before = Noted(trip = false).contour(13, x / 2, y / 2)
+        assertTrue(PickRule(true, { true }, { _, _, _ -> false }).asks(before, inside = false), "with no note it is asked for")
+    }
+
     // ---- inside a map, beside an area and at the map's rim: the picture first ----
 
     /** A map whose box ends with a tile that reads z13 tiles x / 4 * 2 and the next; an area's lie west of them, nothing east. */

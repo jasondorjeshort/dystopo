@@ -4,6 +4,10 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+### 2027-01-02
+
+- T638: A "the source has none" note does not hide a real tile [a bug, finding of 2026-12-29]
+
 ### 2027-01-01
 
 - T625: A changed shape fetches only the new ground

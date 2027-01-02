@@ -266,6 +266,9 @@ goes by when it was fetched), for the pick, the terrain reads and the blend at i
   `x`, `y`), `copy`, `holders`, `bytes` (a map tile's gunzipped), `schema` (null for elevation), `clipped`, `nextWhole` (the next
   copy that holds the same tile whole; of a clipped tile the best one that does) and `key`, the name for what is made from this tile alone, also on disk. `at` gives every
   copy of the tile in that order and `find` the first, nothing read. Not on the UI thread.
+  T638: a kept area or trip may hold a tile only as a note, "the source has none there" (`HeldTile.noted`). For elevation `find` passes over such a note to
+  the next copy that has the tile, as `read` does, so the contour lines, the shade and the cliff sides are made from it; with none there the note
+  answers: the tile still counts as held and is not asked of the network, and what is drawn there comes from the wider zooms held.
 - **What the map view alone draws at a map's edge, z8 to z14** (T600, ADR 0089 item 5 as amended 2026-12-24; `HeldTiles.drawn`,
   shared `mvt/EdgeTile.kt`). In a block a map's box cuts, the map is ranked as if it held the block to its own depth, so a tile it
   holds whole is drawn from it where it is better by schema or, among equals, newer: a map smaller than a z11 tile keeps its
