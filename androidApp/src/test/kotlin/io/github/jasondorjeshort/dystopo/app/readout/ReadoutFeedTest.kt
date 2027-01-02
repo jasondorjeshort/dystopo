@@ -82,4 +82,27 @@ class ReadoutFeedTest {
         assertEquals(0L, f.count(ReadoutFeed.FED_SCREEN_OFF))
         assertTrue(f.bring(From.RECORDER, fix(1), onScreen = false))
     }
+
+    @Test
+    fun inputsWithTheScreenOffAreHeldAndRunInOrder() {
+        val b = InputBatch(holdMs = 4_000)
+        val ran = ArrayList<Int>()
+        assertEquals(emptyList(), b.take())
+        for (n in 0..3) assertFalse(b.add(10_000L + n * 1000) { ran += n })
+        assertTrue(b.add(14_000) { ran += 4 })
+        b.take().forEach { it() }
+        assertEquals(listOf(0, 1, 2, 3, 4), ran)
+        assertEquals(emptyList(), b.take())
+        assertFalse(b.add(15_000) { ran += 5 }) // the next batch begins with its own first input
+        assertFalse(b.add(18_000) {})
+        assertTrue(b.add(40_000) {}) // after a silence, at the next input
+    }
+
+    @Test
+    fun onePressureSampleASecondIsHeld() {
+        val b = InputBatch()
+        assertEquals(10, (0 until 20).count { b.pressureWanted(50_000L + it * 500) })
+        assertEquals(20, (0 until 20).count { b.pressureWanted(70_000L + it * 1000 + (if (it % 2 == 0) 90 else 0)) })
+        assertTrue(b.pressureWanted(60_000)) // a clock set back is not waited for
+    }
 }

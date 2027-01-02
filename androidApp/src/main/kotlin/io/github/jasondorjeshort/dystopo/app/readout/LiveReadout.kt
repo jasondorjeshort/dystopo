@@ -105,8 +105,10 @@ import java.util.concurrent.TimeUnit
  * then. While somebody asks for the height ([followHeight], a [HeightReason]) and a track records or navigation runs, the
  * recorder's and navigation's own GPS fixes ([onServiceFix]) and the barometer ([Barometer.Reason.HEIGHT]) feed the same
  * estimator, in front too, each fix once ([ReadoutFeed]); the ground is then read held (no fetch with the screen off), and the
- * station's pressure is not fetched. At every input the height ([ReadoutEstimator.height], not the bar's entry, which the
+ * station's pressure is not fetched. With the app not on screen the inputs are held and run together every 4 s
+ * ([InputBatch]), each with its own arrival time; whatever else the readout is asked runs them first. At every input the height ([ReadoutEstimator.height], not the bar's entry, which the
  * user may hide) goes through each asker's [CallOut]. With nobody asking, nothing of this runs.
+ * Navigation alone has no foreground service, so Android all but stops its fixes with the screen off; a recording keeps them.
  * `GET /readout` › `height` ([heightJson]); `POST /readout/follow` asks for a test. An injected fix reaches the estimator
  * with the screen off by its own way, so only a real one (`adb emu geo fix`) tests this.
  */
@@ -198,10 +200,33 @@ object LiveReadout {
     /** One device fix to the estimator, once whoever brings it, stamped on the readout's thread (T385: the readout's clock). */
     private fun feedDevice(from: ReadoutFeed.From, fix: LocationFix, now: Long, wall: Long) {
         val onScreen = Foreground.started
-        post {
-            if (!feed.take(from, fix, onScreen)) return@post
+        input(onScreen || from == ReadoutFeed.From.MAP, now) {
+            if (!feed.take(from, fix, onScreen)) return@input
             bump(if (from == ReadoutFeed.From.MAP) "mapFixes" else "serviceFixes")
             feedFix(fix.copy(time = clock.deviceFix(fix.elapsedMs, now, wall)), now)
+        }
+    }
+
+    private val batch = InputBatch()
+
+    /** Runs [block] on the readout's thread: at once, or held with the others while the app is not on screen ([InputBatch]). */
+    private fun input(atOnce: Boolean, now: Long, block: () -> Unit) {
+        if (atOnce) post(block) else if (batch.add(now, block)) post {}
+    }
+
+    /** The estimator while held inputs run, so that the settings are read once for them all. */
+    private var batchEstimator: ReadoutEstimator? = null
+
+    /** Runs the held inputs (worker thread), before anything else the thread is given. */
+    private fun drain() {
+        val held = batch.take()
+        if (held.isEmpty()) return
+        followState()
+        batchEstimator = ensure()
+        try {
+            for (b in held) runCatching(b).onFailure { Log.w(TAG, "readout input failed", it) }
+        } finally {
+            batchEstimator = null
         }
     }
 
@@ -230,17 +255,17 @@ object LiveReadout {
                 f == null -> followers[reason] = Follower(CallOut(step, AppSettings.units), onLine)
                 else -> { f.rule.configure(step, AppSettings.units); f.onLine = onLine }
             }
-            follow()
+            followState()
         }
     }
 
     /** A recording or navigation began or ended ([Tracking], [NavSession]). Any thread; nothing with nobody asking. */
     fun serviceChanged() {
-        if (feed.asked) post { follow() }
+        if (feed.asked) post { followState() }
     }
 
-    /** After every input (worker thread): keeps the barometer's reason and gives the height to the rules. */
-    private fun follow() {
+    /** Whether the height is followed now, with the barometer's reason and the rules' step and units kept to it (worker thread). */
+    private fun followState() {
         if (!feed.asked && !following) return
         val now = feed.asked && (Tracking.readyOrNull?.recorder?.recording == true || NavSession.navigator != null)
         if (now != following) {
@@ -253,10 +278,15 @@ object LiveReadout {
             barometerFollows = baro
             Barometer.want(Barometer.Reason.HEIGHT, baro)
         }
-        if (!now) return
-        val h = e.height(clockNow(), SystemClock.elapsedRealtime())
+        if (now) for (f in followers.values) f.rule.configure(f.rule.step, AppSettings.units)
+    }
+
+    /** After every input, which came at [at] (elapsed realtime; worker thread): gives the height to the rules. */
+    private fun follow(at: Long) {
+        if (batchEstimator == null) followState()
+        if (!following) return
+        val h = ensure().height(at + offsetMs, at)
         for ((reason, f) in followers) {
-            f.rule.configure(f.rule.step, AppSettings.units)
             val line = f.rule.onHeight(h) ?: continue
             lines.addLast(line.json() + mapOf("for" to reason.code, "atMs" to System.currentTimeMillis(), "onScreen" to Foreground.started))
             while (lines.size > LINES_KEPT) lines.removeFirst()
@@ -331,7 +361,7 @@ object LiveReadout {
         raw(hPa, "replay") // T257
         bump("replayPressure")
         PressureWatch.onReplayPressure(timeMs, hPa) // T178: the trend takes the replay's column too
-        post { ensure().onPressure(PressureSample(timeMs, hPa, PressureSampleSource.REPLAY), now); follow() } // T204: the source, so a switch is a new offset; T362: elapsed
+        post { ensure().onPressure(PressureSample(timeMs, hPa, PressureSampleSource.REPLAY), now); follow(now) } // T204: the source, so a switch is a new offset; T362: elapsed
     }
 
     /**
@@ -343,9 +373,11 @@ object LiveReadout {
         raw(hPa, "sensor") // T257
         val now = SystemClock.elapsedRealtime() // T362
         val at = now - (System.currentTimeMillis() - wallMs)
-        post {
+        val onScreen = Foreground.started
+        if (!onScreen && !batch.pressureWanted(at)) { bump("sensorPressureThinned"); return } // T632a
+        input(onScreen, now) {
             if (!clock.known) bump("sensorPressureBeforeClock")
-            else { bump("sensorPressure"); ensure().onPressure(PressureSample(clock.at(at), hPa, PressureSampleSource.SENSOR), now); follow() }
+            else { bump("sensorPressure"); ensure().onPressure(PressureSample(clock.at(at), hPa, PressureSampleSource.SENSOR), now); follow(now) }
         }
     }
 
@@ -489,6 +521,7 @@ object LiveReadout {
     private fun post(block: () -> Unit) {
         worker.execute {
             try {
+                drain() // T632a
                 block()
             } catch (e: Exception) {
                 Log.w(TAG, "readout task failed", e)
@@ -496,7 +529,7 @@ object LiveReadout {
         }
     }
 
-    private fun <T> call(block: () -> T): T = worker.submit(Callable(block)).get(5, TimeUnit.SECONDS)
+    private fun <T> call(block: () -> T): T = worker.submit(Callable { drain(); block() }).get(5, TimeUnit.SECONDS)
 
     /**
      * T362: [elapsedMs] is when the fix came on `SystemClock.elapsedRealtime` (the fix itself carries the wall clock's
@@ -515,7 +548,7 @@ object LiveReadout {
         }
         offsetMs = clock.offsetMs // T385: the clock was set as the fix was stamped (onMapFix, onInjectedFix)
         e.onFix(fix, routeAlong(fix), elapsedMs)
-        follow() // T632a
+        follow(elapsedMs) // T632a
     }
 
     /** Progress along the navigated line when the fix is within its off-route distance of it. */
@@ -558,6 +591,7 @@ object LiveReadout {
 
     /** The estimator on the current activity, profile and options. */
     private fun ensure(): ReadoutEstimator {
+        batchEstimator?.let { return it } // T632a
         val a = activity()
         val profile = AppSettings.trackProfile(a)
         val options = AppSettings.readoutOptions(a)

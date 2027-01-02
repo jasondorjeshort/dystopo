@@ -81,6 +81,45 @@ class ReadoutFeed {
     }
 }
 
+/**
+ * T632a: the readout's inputs with the screen off, held and run together, pure (`ReadoutFeedTest`): each one alone woke the
+ * readout's thread and read the settings again, 15 % on a recording's processor time; together they cost little. An input
+ * carries its own arrival time, so waiting changes no height, only when a line is given (at most [holdMs] later, or at the
+ * next input after it). Any thread.
+ */
+class InputBatch(private val holdMs: Long = HOLD_MS) {
+    private val held = ArrayList<() -> Unit>()
+    private var sinceMs = 0L
+    private var lastPressureMs: Long? = null
+
+    /** Holds [input], which came at [nowMs] (elapsed realtime); true when the batch is due. */
+    @Synchronized
+    fun add(nowMs: Long, input: () -> Unit): Boolean {
+        if (held.isEmpty()) sinceMs = nowMs
+        held += input
+        return nowMs - sinceMs >= holdMs
+    }
+
+    /** Whether the pressure sample taken at [atMs] is worth holding: one a second (some sensors send more than they are asked for). */
+    @Synchronized
+    fun pressureWanted(atMs: Long): Boolean {
+        val last = lastPressureMs
+        if (last != null && atMs - last in 0 until PRESSURE_EVERY_MS) return false
+        lastPressureMs = atMs
+        return true
+    }
+
+    /** What is held, in the order it came; the batch is then empty. */
+    @Synchronized
+    fun take(): List<() -> Unit> = if (held.isEmpty()) emptyList() else held.toList().also { held.clear() }
+
+    companion object {
+        const val HOLD_MS = 4_000L
+        /** Under a second, for the jitter of a 1 Hz sensor. */
+        const val PRESSURE_EVERY_MS = 800L
+    }
+}
+
 /** T632a: who asks for the height to be followed while a track records or navigation runs ([LiveReadout.followHeight]). */
 enum class HeightReason(val code: String) {
     /** The elevation call-outs' setting (T632b). */
