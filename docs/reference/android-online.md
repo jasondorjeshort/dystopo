@@ -131,6 +131,12 @@ want with the blocks held. All it knows is on the disk: the area list, the block
 the blocks' failures; so a kill needs no repair, and no job keeps a list of tiles.
 - **What causes a request**: a tap that is stored; with a server also an unfinished area that goes on by itself, and the automatic refresh. With
   no server nothing but a tap. A tap is dropped when the area has everything; until then it goes on after a kill.
+- **What a tap renews** (T625): what the source names a newer version of, always. Blocks that are only old by age (`BlockNeed.byAge`: the source names no
+  version, as the public map source, or the copy has none to compare, and it is past its 30 or 365 days) only where the tap was an Update's (Update, Update now, Download again,
+  "Update from ...") or the area lacked nothing at it. So Save in Edit shape, the Start of added detail and a new area bring what is lacking alone, and so does
+  their Continue. The tap says which it is (`asks.json`: `update` of a tap); `updating` there lists the areas whose Update's tap ended before the Update did (the cap, the budget,
+  failures): their next tap goes on with it, unless it is a Save's; a cancel ends it. A tap in a file of an older app says nothing and is an Update's, as every tap was then.
+  The sizes, taps and the row's "about N more taps" count what that tap brings (`Reconciler.cost`, `AreaStanding.of`).
 - **The order**: a tap's area before one that goes on by itself, before a refresh; in an area the trunk's tiles (map z8 to z10, elevation to z12)
   first, then the blocks from the middle of the view outward, three at once.
 - **What is enough**: a block complete to the depth wanted, at least as good as the source's. One whose copy names no version is as good until its age
@@ -155,8 +161,8 @@ the blocks' failures; so a kill needs no repair, and no job keeps a list of tile
   Mount Rainier and on the North Slope plain, about 14 % too low where a circle on salt flats widens towards hills (Bonneville). The ground beyond may be steeper than the area's:
   so while a download that only adds is at work the bytes on the phone are held against the budget once a second (`LoopRecords.overBudget`), and it ends
   with the budget's own sentence, past the budget by what came in that second and the blocks under way, which are still saved; an area that this leaves whole is finished. The day's allowance of the automatic refresh (`BlockRefreshPlan`) keeps the present figures.
-- **What Edit shape counts of the old ground** (T619): nothing, while its blocks are current. Where the source has a newer version, or names none and
-  the tiles are older than 30 days (the public map source), every tile of those blocks comes again with the new ground, and the card says how many.
+- **What Edit shape counts of the old ground** (T619, T625): nothing, unless the source names a newer version: then every tile of those blocks comes again
+  with the new ground, and the card says how many. Tiles that are only old by age stay as they are and are not counted.
 - **No room**: a new area over the budget stays on the list with its reason and starts by itself once the budget is raised. A full disk ends the
   pass ("The phone is full. The download goes on when there is room.").
 - **The public map source's cap**: a tap allows 3,000 map tiles and 50 MB; the area then waits with what it has for the next tap, and its elevation goes on.

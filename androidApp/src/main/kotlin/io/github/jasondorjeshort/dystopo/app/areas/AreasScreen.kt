@@ -453,9 +453,9 @@ internal fun runRowAction(row: OfflineMapList.Row, action: String, inputs: Offli
             linkedMapOf("camera" to io.github.jasondorjeshort.dystopo.app.packs.fitAbove(PackBounds(b[0], b[1], b[2], b[3])))
         }
         // T406: an area's Update, Download again and Retry wait behind another area's download instead of failing
-        OfflineMapList.UPDATE -> if (p != null) manager.catalogClient.update(p).json() else AreaDownload.startOrQueue(record())
-        OfflineMapList.DOWNLOAD_AGAIN -> AreaDownload.startOrQueue(record())
-        OfflineMapList.UPDATE_NOW -> AreaDownload.startOrQueue(record()) // T443d: a tap finishes the automatic refresh at once, uncounted
+        OfflineMapList.UPDATE -> if (p != null) manager.catalogClient.update(p).json() else AreaDownload.startUpdate(record())
+        OfflineMapList.DOWNLOAD_AGAIN -> AreaDownload.startUpdate(record())
+        OfflineMapList.UPDATE_NOW -> AreaDownload.startUpdate(record()) // T443d: a tap finishes the automatic refresh at once, uncounted
         OfflineMapList.RETRY, OfflineMapList.RESUME_NOW -> if (p == null) AreaDownload.startOrQueue(record()) else manager.downloads.retry(p).json()
         OfflineMapList.DISMISS -> linkedMapOf("area" to Areas.dismiss(record().id)?.json())
         OfflineMapList.BUILD_ROUTES -> DownloadWorker.buildFromRow(record()) // T473

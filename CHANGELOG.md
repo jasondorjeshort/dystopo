@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2027-01-01
 
+- T625: A changed shape fetches only the new ground
 - T624: A summit in view is listed even where the finer tile leaves it out
 - T634: Shareable areas: the proposal [design only; the building is a later wave]
 

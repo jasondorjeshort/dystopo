@@ -119,9 +119,11 @@ internal class LoopPartsTest {
         val asks = Asks(File(dir, "asks-${clock++}.json"), now = { clock })
         var disk = true
         val order = ArrayList<String>()
+        val updates = ArrayList<Boolean?>()
         var tapping: () -> Unit = {}
-        val taps = LoopTaps(book, app, LoopRecords(book, app, asks) { clock }) { id, by, with ->
+        val taps = LoopTaps(book, app, LoopRecords(book, app, asks) { clock }) { id, by, with, update ->
             tapping()
+            updates += update
             order += "tap, the record is ${book.all.firstOrNull { it.id == id }?.state}"
             if (disk) asks.tap(id, by, with)
             disk
@@ -134,6 +136,10 @@ internal class LoopPartsTest {
         p.taps.start(rec("pending"))
         assertEquals(listOf("tap, the record is pending"), p.order)
         assertNotNull(p.asks.of("a"))
+        // T625: a new area's tap is no Update's, whatever lies on its ground; of one that is there the tap is what it says.
+        p.taps.start(p.book.one())
+        p.taps.start(p.book.one(), update = true)
+        assertEquals(listOf(false, null, true), p.updates)
     }
 
     @Test

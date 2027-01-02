@@ -152,29 +152,31 @@ internal class LoopTaps(
     private val app: LoopApp,
     private val records: LoopRecords,
     /** Stores the tap and wakes the loop ([Reconciler.tap]). */
-    private val tap: (id: String, by: Asks.By, with: String?) -> Boolean,
+    private val tap: (id: String, by: Asks.By, with: String?, update: Boolean?) -> Boolean,
 ) {
     /**
      * [r] is asked for ([askedRecord]). [counted]: what is on the phone is known, so that the budget can be asked now; else the loop asks it when its turn comes.
      * [with]: it comes with the tap on that area ([Asks.Tap.with]). [there]: it was on the list when [r] was made. T575: an area that was there and is
      * no more, as an edit gave it another id or it was removed, does not come back by the tap. T576: [made] makes the record from the list as it is when
      * it is put there, under the list's lock: one that another tap or a trip put there meanwhile is asked for as it is, and not written over as new.
+     * T625: [update]: whether the tap renews what is only old by age ([Reconciler.tap]); a new area's never does.
      * Answers the record that is on the list.
      * @throws AreaDownload.BudgetRefused it does not fit
      * @throws AreaDownload.CapRefused more map tiles than the public source allows, of what is not fetched in part
      * @throws IllegalStateException the phone could not write it down
      */
-    fun start(r: Areas.Record, by: Asks.By = Asks.By.USER, counted: Boolean = true, with: String? = null, there: Boolean = false, made: (List<Areas.Record>) -> Areas.Record = { r }): Areas.Record {
+    fun start(r: Areas.Record, by: Asks.By = Asks.By.USER, counted: Boolean = true, with: String? = null, there: Boolean = false, update: Boolean? = null, made: (List<Areas.Record>) -> Areas.Record = { r }): Areas.Record {
         val old = synchronized(book.lock) { (book.records() ?: error(UNREADABLE)).firstOrNull { it.id == r.id } }
         val was = there || old != null
         fun isThere() = book.records().orEmpty().any { it.id == r.id }
         check(old != null || !was) { CHANGED }
+        val renews = if (was) update else false
         if (counted) {
-            capOf(r)?.let { why ->
+            capOf(r, renews)?.let { why ->
                 if (old != null) refused(old, why, AutoResume.STOP_CAP)
                 throw AreaDownload.CapRefused(why)
             }
-            records.refusal(r)?.let { why ->
+            records.refusal(r, app.cost(r, renews))?.let { why ->
                 if (old != null) refused(old, why, AutoResume.STOP_REFUSED)
                 throw AreaDownload.BudgetRefused(why)
             }
@@ -186,7 +188,7 @@ internal class LoopTaps(
             book.put(new)
             all.firstOrNull { it.id == new.id } to new
         }
-        if (book.saved && tap(put.id, by, with)) return put // not with the list's lock held: the tap takes others
+        if (book.saved && tap(put.id, by, with, renews)) return put // not with the list's lock held: the tap takes others
         synchronized(book.lock) { if (before == null) book.remove(put.id) else if (book.records().orEmpty().any { it.id == put.id }) book.put(before) }
         throw IllegalStateException(PHONE_FULL)
     }
@@ -199,9 +201,9 @@ internal class LoopTaps(
      * On the public host an area larger than one tap allows is fetched in part, tap by tap. Not so a trip's corridor, a roads row and
      * added detail: half of one of these is of no use, and it can be asked for smaller.
      */
-    private fun capOf(r: Areas.Record): String? = if (!app.public) null else when {
-        r.raise != null -> raiseCapRefusalLine(app.cost(r).mapTiles)
-        tripsAlone(r, app.want(r)) || RoadsLayer.roadsOnly(r.area) -> capRefusalLine(app.cost(r).mapTiles, lessDetailHelps(r.area))
+    private fun capOf(r: Areas.Record, renews: Boolean?): String? = if (!app.public) null else when {
+        r.raise != null -> raiseCapRefusalLine(app.cost(r, renews).mapTiles)
+        tripsAlone(r, app.want(r)) || RoadsLayer.roadsOnly(r.area) -> capRefusalLine(app.cost(r, renews).mapTiles, lessDetailHelps(r.area))
         else -> null
     }
 
