@@ -28,7 +28,7 @@ Moved here from `CLAUDE.md` (Coordinating a wave; Working in parallel, model per
 - **Handoff.** Rewrite its handoff stream (`handoff` skill) at the end of every coordinator session and before any stop, so a fresh session resumes from it alone.
 - **Brainstorm after a triage or a wave** (owner, 2026-11-22; ADR 0065 and ADR 0069): the `brainstorm` skill; a line answered no writes nothing, a line left unanswered is kept as an offer Question; the `triage` skill's step 8 and the `wave` skill's Close step 6.
 - **Questions to the owner are multiple choice** (owner, 2026-11-22): every question goes through the `AskUserQuestion` tool, two to four concrete options with the recommended one first, not open prose; a written `Question:` block still lists its options.
-- Model per kind of work: the most capable model for planning, docs, review decisions and merges; Opus-class for implementing a task and its tests; Haiku-class for a verification's runner and Sonnet-class for its judge, the single verifier and small fix-ups (ADR 0084; one Haiku-class verifier when the Done when is wholly in the Checks block: it runs `tools/verify-task.ps1 -Checks` and reports the summary, T296); Haiku-class for mechanical git work, server starts and sweeps whose JSON summary suffices. Set the model explicitly on every launch; the default inherits the launcher's, usually the most expensive.
+- Model per kind of work: the most capable model for planning, docs, review decisions and merges (the coordinator's own work); a critic Opus-class with `effort: high`; Fable only for a choice that is hard to reverse: a language, a UI toolkit, data storage (the owner, 2027-01-01); Opus-class for implementing a task and its tests; Haiku-class for a verification's runner and Sonnet-class for its judge, the single verifier and small fix-ups (ADR 0084; one Haiku-class verifier when the Done when is wholly in the Checks block: it runs `tools/verify-task.ps1 -Checks` and reports the summary, T296); Haiku-class for mechanical git work, server starts and sweeps whose JSON summary suffices. Set the model explicitly on every launch; the default inherits the launcher's, usually the most expensive. Effort (the owner, 2027-01-01): pass `effort: high` for design, review (a critic, a judge or the single verifier), hard debugging (cause unknown after a first look) and security-sensitive code; name none on any other launch. A resume keeps the level an agent was launched with, so a harder second look is a fresh launch.
 
 ## Resume a session
 
@@ -105,7 +105,7 @@ Moved here from `CLAUDE.md` (Coordinating a wave; Working in parallel, model per
    and launch one read-only research agent per choice (`brief` skill, `benchmark.md`; ADR 0039 and
    ADR 0044, owner's standing order of 2026-10-25); write each answer into its task, with the
    behaviours that become user settings and their defaults.
-3. Run the written plan past a critic before launching anything (the most capable model, read-only;
+3. Run the written plan past a critic before launching anything (Opus-class with `effort: high`, read-only;
    owner, 2026-10-16: standard for every wave). Its brief names the wave section, the previous wave's
    record (`docs/tasks/wave-NN.md`, its Status lines) and the board's Later, the candidate list of
    step 1, the ideas and ADRs the plan draws on, and asks for numbered objections with severity and

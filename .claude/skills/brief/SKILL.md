@@ -17,10 +17,11 @@ chore), and the critic brief is in the `proposal` skill.
    Sonnet-class, or the single verifier Sonnet-class where the coordinator names the fallback, and one
    Haiku-class verifier when the task's Done when is wholly in its **Checks:** block (the `wave` skill,
    Verify; `verifier.md` holds the four); chore Haiku-class (escalate to Sonnet on a
-   failure or when an image must be judged); benchmark Sonnet-class with web search (the most
-   capable model when it must weigh competing designs rather than report them; ADR 0039, and its
+   failure or when an image must be judged); benchmark Sonnet-class with web search (Opus-class
+   with `effort: high` when it must weigh competing designs rather than report them; ADR 0039, and its
    technical variant for a technical choice in doubt, ADR 0044); critic
-   the most capable model.
+   Opus-class with `effort: high`, Fable only for a choice that is hard to reverse (a language, a UI
+   toolkit, data storage). When else a launch names an effort: the same place in the `wave` skill.
 2. Fill the matching template in this directory: `implementer.md`, `verifier.md`, `chore.md`,
    `benchmark.md`. Every field is required; write "none" rather than leaving one out.
 3. Point at indexes and files, do not paste them: the task text is "### Tnn" in `docs/TASKS.md`; facts

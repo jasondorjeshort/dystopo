@@ -61,7 +61,11 @@ RS='^[A-Za-z][A-Za-z0-9+.-]*://(.*)$'; RU='^[^@/]*@(.*)$'; RC='^([^@/:]*@)?([^/:
 norm() { local v=$1 h; if [[ $v =~ $RS ]]; then v=${BASH_REMATCH[1]}; [[ $v =~ $RU ]] && v=${BASH_REMATCH[1]}
   elif [[ $v =~ $RC ]]; then v="${BASH_REMATCH[2]}/${BASH_REMATCH[3]}"; fi
   v=${v%/}; v=${v%.git}; v=${v%/}; h=${v%%/*}; printf '%s' "${h,,}${v:${#h}}"; }
+rk() { local u; u=$(git -C "$1" remote get-url origin 2>/dev/null); u=${u:+$(norm "$u")}; printf '%s' "${u:-path:$2}"; }
 bl() { git -C "$1" grep -hE "$B" "$2" -- docs/design/decisions/ 2>/dev/null | head -1 | cut -d' ' -f3; }
+while IFS=$'\t' read -r -u 3 k e d r; do
+  [ "$k" = ok ] && git -C "$d" rev-parse -q --verify refs/heads/hatchery-update >/dev/null 2>&1 && SEEN=$(printf '%s\n%s\t%s' "$SEEN" "$(rk "$d" "$r")" "${e#../}")
+done 3< "$ROWS"
 while IFS=$'\t' read -r -u 3 k e d r; do
   [ "$k" = url ] && { echo "$X $d: not prepared: reached by URL only; its own session updates"; x=$((x + 1)); continue; }
   [ "$k" = ok ] || continue
@@ -78,8 +82,8 @@ while IFS=$'\t' read -r -u 3 k e d r; do
   elif [ -z "$oh" ]; then T=$lh; elif [ -z "$lh" ]; then T=$oh
   elif git -C "$d" merge-base --is-ancestor "$lh" "$oh"; then T=$oh; elif git -C "$d" merge-base --is-ancestor "$oh" "$lh"; then T=$lh
   else echo "$L not prepared: $Br has diverged from its origin; its own session$nf"; x=$((x + 1)); continue; fi
-  u=$(git -C "$d" remote get-url origin 2>/dev/null); key=${u:+$(norm "$u")}; key=${key:-path:$r}
-  same=$(printf '%s\n' "$SEEN" | K=$key awk -F'\t' '$1 == ENVIRON["K"] { print $2; exit }'); [ -n "$same" ] || SEEN=$(printf '%s\n%s\t%s' "$SEEN" "$key" "$p")
+  key=$(rk "$d" "$r")
+  same=$(printf '%s\n' "$SEEN" | K=$key awk -F'\t' '$1 == ENVIRON["K"] { print $2; exit }'); [ -n "$same" ] || SEEN=$(printf '%s\n%s\t%s' "$SEEN" "$key" "$p"); [ "$same" = "$p" ] && same=""
   FROM=$(bl "$d" "$T"); FS=$(git -C hatchery rev-parse -q --verify "${FROM:-none}^{commit}" 2>/dev/null)
   if [ -z "$FS" ] || ! git -C hatchery merge-base --is-ancestor "$FS" "$S"; then echo "$L not prepared: its base line is not a commit of the base; its own session$nf"; x=$((x + 1)); continue; fi
   git -C "$d" cat-file -e "$T:.claude/hooks/ownership.js" 2>/dev/null || { echo "$L not prepared: a first update under ADR 0016; its own session$nf"; x=$((x + 1)); continue; }
@@ -125,7 +129,7 @@ The report carries every line. Per project, the first that applies:
 | `not prepared: <Branch> has diverged from its origin; its own session` | neither `refs/heads/<Branch>` nor `origin/<Branch>` contains the other | that project's session |
 | `not prepared: its base line is not a commit of the base; its own session` | its base line, read at `<T>`, is not in the history of `<sha>` | that project's session |
 | `not prepared: a first update under ADR 0016; its own session` | `<T>` holds no `.claude/hooks/ownership.js` | that project's session |
-| `not prepared: the same repository as <project>; it pulls` | an earlier row is the same repository | nobody |
+| `not prepared: the same repository as <project>; it pulls` | another row is the same repository and stands for it (below the table) | nobody |
 | `not prepared: hatchery-update could not be read: <the reader's error>` | the reader (section "A branch already there") exited non-zero | the coordinator |
 | a line of "A branch already there" | a branch `hatchery-update` exists | that section |
 | `level` | its base line at `<T>` is `<sha>` | nobody |
@@ -137,13 +141,15 @@ The report carries every line. Per project, the first that applies:
 `<T>` is found from the `Branch:` line, never from HEAD: after the fetch, whichever of
 `refs/heads/<Branch>` and `origin/<Branch>` contains the other. Two checkouts are one repository
 when their `origin` URLs are equal after normalising (scheme and user part dropped, the `host:path`
-form read as a URL, the host in lower case, no `.git` suffix, no trailing slash); the first
-checkout of a repository, in the resolver's order, that has a `<T>` is the one prepared. A
-repository nested one level in a downstream project is one only when the list names it: `holds <n>
-repositories with a base line that are not on the downstream list` counts the others, leaving out
-the project's worktrees and every row's directory, and adds none. The last line counts `level`,
-`behind`, `prepared`, `waiting` (`staged`, `stopped` and `in progress`), `not prepared`, and `not
-read`, the resolver's `bad` rows; a `merged` or `stale` line is in none of them.
+form read as a URL, the host in lower case, no `.git` suffix, no trailing slash). The one that
+stands for the repository, and is prepared, is the first, in the resolver's order, that has a local
+branch `hatchery-update`, whatever its own line then says, a `merged` leftover included: an update
+prepared in a later checkout then shows only as `it pulls`. Where none has the branch, it is the
+first that has a `<T>`. A repository nested one level in a downstream project is one only when the
+list names it: `holds <n> repositories with a base line that are not on the downstream list` counts
+the others, leaving out the project's worktrees and every row's directory, and adds none. The last
+line counts `level`, `behind`, `prepared`, `waiting` (`staged`, `stopped` and `in progress`), `not
+prepared`, and `not read`, the resolver's `bad` rows; a `merged` or `stale` line is in none of them.
 
 4. The migration rows: for each row of a Migration table under `hatchery/docs/hatchery/decisions/`
    that names a tree and is not redacted (`adr` skill, Redact), and for each tree it names, whether
