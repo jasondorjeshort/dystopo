@@ -37,5 +37,5 @@ at every view. A missing one stays as it is. By reading, one mend serves both ki
 Verify: tests with a fake source: landed, removed, asked once more; landed and held, not asked; missing, not asked twice; under
 way, not asked twice. Then `area_online` green, with the last frame viewed.
 Out of scope: a refresh of the map at the removal itself, unless the step shows that the map does not ask again; T572's removal order.
-No open task of wave 62 owns `OnlineTiles.kt`; `tools/areas-part.py` is shared with T578e. Build in line with
-`2026-12-27-one-slow-connect-fails-every-tile-that-waits.md`, which changes the same function's failures.
+No open task of wave 62 owns `OnlineTiles.kt`; `tools/areas-part.py` is shared with T578e. T628 has changed the same
+function's failures: a path whose fetch failed for want of the server stays in `behind` while it waits to be asked for again.

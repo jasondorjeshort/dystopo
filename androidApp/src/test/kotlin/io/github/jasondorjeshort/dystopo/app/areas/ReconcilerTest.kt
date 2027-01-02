@@ -1319,12 +1319,16 @@ class ReconcilerTest {
         var awayFrom = Long.MAX_VALUE
         var awayTo = Long.MAX_VALUE
         var refused = 0
+
+        /** The connection of the request after so many answers breaks off, once. */
+        var breaksAt = Int.MAX_VALUE
         val fetcher = OnlineFetcher("http://${w.name}", TileCache(cache, 1 shl 20, { false }), { url ->
             if (w.clock in awayFrom until awayTo) { refused++; throw ConnectFailed("connection refused") }
             val at = url.substringAfter("http://${w.name}/")
             if (at == "version") HttpReply(200, MiniJson.encode(mapOf("osm" to w.map, "dem" to w.dem)).toByteArray()) else {
                 val layer = BlockLayer.entries.first { at.startsWith("${it.route}/") }
                 val name = "${w.copyOf(layer)}/${at.substringAfter('/')}"
+                if (w.requests.size >= breaksAt) { breaksAt = Int.MAX_VALUE; throw java.io.IOException("unexpected end of stream") }
                 w.requests += name
                 HttpReply(200, w.bytes(layer, name), mapOf("x-dystopo-schema" to w.schema.key, "x-dystopo-version" to if (layer == BlockLayer.MAP) w.map else w.dem))
             }
@@ -1351,6 +1355,25 @@ class ReconcilerTest {
             assertEquals(all.sorted(), plain(w.requests).sorted(), what)
             assertEquals(emptyList(), p.asks.all, what)
             assertTrue(p.ends.single().failed <= 6, "$what: ${p.ends.single().failed} failed")
+        }
+    }
+
+    /** A request whose connection breaks off, in the middle of a download or at its last tile, is made again by the same run. */
+    @Test
+    fun aConnectionThatBreaksOffPausesNoDownload() {
+        for (last in listOf(false, true)) {
+            val w = World()
+            val r = a.copy(depth = 13, wide = 1.5)
+            val p = phone(w, r)
+            val net = Away(w, File(dir, "net${folders++}"))
+            net.fetcher.checkVersions()
+            val all = tilesOf(asked(r))
+            net.breaksAt = if (last) all.size - 1 else 20
+            p.tap("a")
+            p.rest()
+            val end = p.ends.single()
+            assertEquals(listOf<Any?>(Reconciler.Reason.DONE, 1, true), listOf(end.reason, end.failed, p.recs.single().done), "last $last: ${end.why}")
+            assertEquals(all.sorted(), plain(w.requests).sorted(), "last $last")
         }
     }
 

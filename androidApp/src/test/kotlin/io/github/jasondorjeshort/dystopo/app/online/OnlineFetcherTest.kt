@@ -116,6 +116,20 @@ class OnlineFetcherTest {
         assertEquals("online", f.state)
     }
 
+    /** T628: a block's request that broke off may be made again at once, one that timed out or was refused may not; a view's is remembered as ever. */
+    @Test
+    fun aBlocksRequestThatBrokeOffIsNotRemembered() {
+        for ((why, times) in listOf(java.io.IOException("unexpected end of stream") to 2, java.net.SocketTimeoutException("Read timed out") to 1, null to 1)) {
+            val f = fetcher { if (why != null) throw why else HttpReply(500, ByteArray(0)) }
+            val from = calls.get()
+            repeat(2) { assertIs<Fetch.Unavailable>(f.getForBlock("10.0.2.2_8765", "dem", "9/1/1.png")) }
+            assertEquals(times, calls.get() - from, "$why")
+            val then = calls.get()
+            repeat(2) { f.get("dem", "9/1/2.png") }
+            assertEquals(1, calls.get() - then, "a view, $why")
+        }
+    }
+
     /** T628: a second connect in a row that fails marks the server as down; an answer between them does not let them add up. */
     @Test
     fun twoFailedConnectsInARowMarkTheServer() {
@@ -146,7 +160,7 @@ class OnlineFetcherTest {
             if (answered) now += OnlineFetcher.FRESH_MS + 1 else now += 6_000
             val (at, asked) = now to calls.get()
             repeat(36) { assertFalse(f.get("dem", "9/2/$it.png") is Fetch.Hit) }
-            assertEquals(listOf(3_000L, 1), listOf(now - at, calls.get() - asked), "answered once: $answered")
+            assertEquals(listOf<Any>(3_000L, 1), listOf<Any>(now - at, calls.get() - asked), "answered once: $answered")
         }
     }
 

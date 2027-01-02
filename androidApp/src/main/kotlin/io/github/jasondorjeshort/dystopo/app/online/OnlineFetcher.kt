@@ -10,6 +10,7 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
@@ -57,7 +58,7 @@ class SlowConnect(val ms: Long, val part: String) {
             if (s.part !in url || !next.compareAndSet(s, null)) return
             met = url.substringAfter("://").substringAfter('/')
             Thread.sleep(minOf(s.ms, timeoutMs.toLong()))
-            if (s.ms >= timeoutMs) throw java.net.SocketTimeoutException("failed to connect after ${timeoutMs}ms (slow-connect)")
+            if (s.ms >= timeoutMs) throw SocketTimeoutException("failed to connect after ${timeoutMs}ms (slow-connect)")
         }
     }
 }
@@ -284,7 +285,7 @@ sealed class Fetch {
  * - A negative cache per source: a 404 is remembered for [missingTtlMs], any other failure of one tile for
  *   [failureTtlMs]. When a source cannot be reached at all every lookup skips it for a backoff period
  *   (5 s doubling to 60 s), so a dead server or no network does not stall each tile on a timeout. T628: one failed
- *   connect does not do that to a source that answered within the last [FRESH_MS] (a weak link), a second in a row does.
+ *   connect does not do that to a source that answered for a tile within the last [FRESH_MS] (a weak link), a second in a row does.
  * - T74, content versions: a source's `GET /version` names what each route's tiles depend on (`dem`, `osm`,
  *   `assets`); cache keys carry it (`<source>/dem@<version>/z/x/y.png`), so a server whose DEM changed is
  *   seen at the next check (at most every [versionCheckMs], on a tile request or the probe) or at once from a
@@ -359,6 +360,9 @@ class OnlineFetcher(
         @Volatile var backoffMs = 0L
         /** T628: connects that failed since the last answer. */
         val failedConnects = AtomicInteger()
+
+        /** T628: when it last answered for a tile: that it said its version alone is no sign that tiles come. 0: never. */
+        @Volatile var tileAnsweredAt = 0L
         @Volatile var reachable: Boolean? = null
         @Volatile var lastOkAt = 0L
         @Volatile var lastFailAt = 0L
@@ -608,6 +612,7 @@ class OnlineFetcher(
             skipped(s, clock())?.let { return it }
             val reply = http.get(url)
             noteReachable(s)
+            s.tileAnsweredAt = clock()
             return when (reply.status) {
                 in 200..299 -> {
                     fetches.incrementAndGet()
@@ -649,7 +654,8 @@ class OnlineFetcher(
         } catch (e: IOException) {
             // Connected, then the read failed or timed out: this tile is the problem, not the whole server.
             noteError(s, "${e.javaClass.simpleName}: ${e.message} for $url")
-            s.failedUntil[tile] = clock() + failureTtlMs
+            // T628: a download asks twice for a block at most, and its second time is to be a request: a connection that broke off is often a short outage's.
+            if (store || e is SocketTimeoutException) s.failedUntil[tile] = clock() + failureTtlMs
             return Fetch.Unavailable(e.message ?: e.javaClass.simpleName)
         } finally {
             val ms = (System.nanoTime() - started) / 1_000_000
@@ -979,7 +985,7 @@ class OnlineFetcher(
         // Several requests failing together count once: the backoff grows per attempt, not per thread.
         val now = clock()
         // T628: one slow connect among many that are answered is not the server's end: what waits for it goes out all the same.
-        if (s.failedConnects.incrementAndGet() == 1 && s.lastOkAt != 0L && now - s.lastOkAt in 0..FRESH_MS) return noteError(s, "one connect failed: $message")
+        if (s.failedConnects.incrementAndGet() == 1 && s.tileAnsweredAt != 0L && now - s.tileAnsweredAt in 0..FRESH_MS) return noteError(s, "one connect failed: $message")
         if (now >= s.downUntil) {
             s.backoffMs = if (s.backoffMs == 0L) 5_000L else minOf(s.backoffMs * 2, 60_000L)
             s.downUntil = now + s.backoffMs
@@ -1028,7 +1034,7 @@ class OnlineFetcher(
         /** Negative entries at least this old are retried when the view changes (T41). */
         const val NEGATIVE_RETRY_AGE_MS = 15_000L
 
-        /** T628: a source that answered so lately is not marked down for one failed connect. */
+        /** T628: a source that answered for a tile so lately is not marked down for one failed connect. */
         const val FRESH_MS = 10_000L
 
         /** T74: how often a tile request may ask a source for `/version`. */

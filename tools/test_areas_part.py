@@ -2153,13 +2153,14 @@ class TheStandInIsRead(unittest.TestCase):
 
 class NetBlink(unittest.TestCase):  # T628
     WHOLE = {"tiles": 900, "tilesHeld": 900, "missing": 0, "lacking": 0, "newer": 0, "heldBack": 0}
-    GOOD = {"blink": {"before": 101, "after": 800, "errors": 3, "state": "done", "error": None, "endS": 40.0, "says": ["Downloading 12%", "Saved"], "stands": WHOLE},
+    BACK = {"before": 101, "after": 800, "errors": 3, "backoffSkips": 0, "state": "done", "error": None, "endS": 40.0, "says": ["Downloading 12%", "Saved"], "stands": WHOLE}
+    GOOD = {"blink": BACK, "outage": {**BACK, "backoffSkips": 9},
             "gone": {"state": "partial", "error": "x", "line": part.AWAY_LINE, "endS": 63.0}}
 
     def test_what_a_blink_may_not_do(self):
         self.assertEqual(part.blink_problems(self.GOOD), [])
         for run, more, said in (("blink", {"state": "partial", "endS": 0.5}, "ended partial, 0.5 s"), ("blink", {"after": 0}, "not away in the middle"),
-                                ("blink", {"errors": 0}, "did not notice"), ("blink", {"stands": {**self.WHOLE, "tilesHeld": 899}}, "not whole"),
+                                ("blink", {"errors": 0}, "did not notice"), ("outage", {"backoffSkips": 0}, "did not mark"), ("outage", {"state": "partial"}, "outage: the download ended partial"), ("blink", {"stands": {**self.WHOLE, "tilesHeld": 899}}, "not whole"),
                                 ("blink", {"says": [part.AWAY_LINE]}, "the row said"), ("gone", {"endS": 0.6}, "paused 0.6 s"), ("gone", {"endS": 90.0}, "paused 90.0 s"),
                                 ("gone", {"line": "Saved"}, "its row 'Saved'"), ("gone", {"state": "done"}, "ended done")):
             got = part.blink_problems({**self.GOOD, run: {**self.GOOD[run], **more}})

@@ -6736,6 +6736,7 @@ class FaultyServer:
 
 BLINK_AT = 100  # tiles the phone was given before its server goes: a download at work, and most of circle A is still to come
 BLINK_AWAY_S = 2.0
+OUTAGE_AWAY_S = 4.0  # Windows takes about 2 s to refuse a connect to a closed port, so that a blink may end before the phone marks its server down: this one it does
 AWAY_MOST_S = 75  # Reconciler.MOST_AWAY_MS, 60 s, and the last tries: a connect may take 3 s
 AWAY_LEAST_S = 20  # sooner, and the phone did not wait for its server
 AWAY_LINE = "Paused: the network stopped answering"  # OfflineMapList.stopLine
@@ -6746,18 +6747,22 @@ def tiles_asked(stub):
 
 
 def blink_problems(r):
-    """What a download got wrong whose server was away for a moment, and one whose server did not come back (tools/test_areas_part.py)."""
-    out, b, g = [], r["blink"], r["gone"]
-    if not b["after"]:
-        out.append("blink: no tile was asked for after the server was back: it was not away in the middle of the download")
-    if not b["errors"]:
-        out.append("blink: the phone did not notice that its server was away")
-    if b["state"] != "done":
-        out.append(f"blink: the download ended {b['state']}, {b['endS']} s after the server went: {b['error']}")
-    elif not stands_whole(b["stands"]):
-        out.append(f"blink: the area is not whole: {json.dumps(b['stands'])[:300]}")
-    if AWAY_LINE in b["says"]:
-        out.append(f"blink: the row said {AWAY_LINE!r}")
+    """What the downloads got wrong whose server was away for some seconds, and one whose server did not come back (tools/test_areas_part.py)."""
+    out, g = [], r["gone"]
+    for what in ("blink", "outage"):
+        b = r[what]
+        if not b["after"]:
+            out.append(f"{what}: no tile was asked for after the server was back: it was not away in the middle of the download")
+        if not b["errors"]:
+            out.append(f"{what}: the phone did not notice that its server was away")
+        if b["state"] != "done":
+            out.append(f"{what}: the download ended {b['state']}, {b['endS']} s after the server went: {b['error']}")
+        elif not stands_whole(b["stands"]):
+            out.append(f"{what}: the area is not whole: {json.dumps(b['stands'])[:300]}")
+        if AWAY_LINE in b["says"]:
+            out.append(f"{what}: the row said {AWAY_LINE!r}")
+    if not r["outage"]["backoffSkips"]:
+        out.append("outage: the phone did not mark its server down, so nothing waited for it")
     if g["state"] != "partial" or g["line"] != AWAY_LINE:
         out.append(f"gone: the download ended {g['state']}, its row {g['line']!r}: {g['error']}")
     if not AWAY_LEAST_S <= g["endS"] <= AWAY_MOST_S:
@@ -6766,8 +6771,8 @@ def blink_problems(r):
 
 
 def step_net_blink(ctx):
-    """A download whose server is away for 2 s in its middle ends whole, without a pause; one whose server does not come back pauses a
-    minute later, with the words it always had."""
+    """A download whose server is away for 2 s in its middle, or for 4 s, ends whole, without a pause; one whose server does not come back
+    pauses a minute later, with the words it always had."""
     def line(area):
         return next((x.get("stateLine") or x.get("state") for x in ctx.ask("/areas/rows", timeout=120)["rows"] if x.get("recordId") == area), None)
 
@@ -6789,7 +6794,9 @@ def step_net_blink(ctx):
                 before = counts()
                 ctx.ask(f"/areas/{area}/retry", "POST", 120)
                 ctx.until(f"{BLINK_AT} tiles", lambda: len(tiles_asked(first)) >= BLINK_AT, 120, 0.02)
-            went, given = time.time(), len(tiles_asked(first))  # the port is closed: a connect is refused
+                went, given = time.time(), len(tiles_asked(first))
+                first.how = lambda path: "refuse"  # the connections the phone holds open outlive the port: they end with their next request
+            # the port is closed: a connect is refused
             if away_s is not None:
                 time.sleep(away_s)
                 again = FaultyServer(lambda path: "relay", ctx.server, port)
@@ -6811,7 +6818,7 @@ def step_net_blink(ctx):
             x = {"before": given, "after": len(tiles_asked(again)) if again else 0, "awayS": round(back - went, 1), "state": d["state"], "error": d.get("error"),
                  "failed": d.get("failed"), "endS": round(ended - went, 1), "says": says, "line": line(area), "stands": ctx.stands(area), "waitingPng": png,
                  **{k: n[k] - before[k] for k in n}}
-            x["png"] = frame(f"net-blink-{what}-end")
+            x["png"] = frame(f"net-blink-{what}-end", 0.0 if png else 1.5)  # the sheet is open by then: a paused row may go on soon
             return x
         finally:
             if again:
@@ -6819,12 +6826,12 @@ def step_net_blink(ctx):
             ctx.ask("/packs/ui?show=false", "POST")
             pin_server(ctx, ctx.server)
 
-    def frame(name):
+    def frame(name, settle_s=1.5):
         ctx.ask("/packs/ui?show=true", "POST")
-        time.sleep(1.5)
+        time.sleep(settle_s)
         return ctx.window(name)
 
-    r = {"blink": run("blink", BLINK_AWAY_S), "gone": run("gone", None)}
+    r = {"blink": run("blink", BLINK_AWAY_S), "outage": run("outage", OUTAGE_AWAY_S), "gone": run("gone", None)}
     bad = blink_problems(r)
     return {**r, "error": "; ".join(bad) or None, "ok": not bad}
 # end T628
