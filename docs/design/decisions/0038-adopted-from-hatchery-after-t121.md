@@ -3,7 +3,7 @@
 Date: 2026-10-21
 Status: accepted
 
-Hatchery base: 8ff857edab842e717eabfe9838cdecb0e781c7df (living line, bumped by update-from-hatchery; last 2027-01-01)
+Hatchery base: a2de03f5278188035a04697b9191e1336c6fdd11 (living line, bumped by update-from-hatchery; last 2027-01-01)
 Mechanism: Hatchery ADR 0016 (update by patch over the base-owned set, read from `.claude/hooks/ownership.json` at the base commit), its ADR 0019 (the carry-back channel), and for the adoption itself ADR 0020 here and Hatchery ADR 0004.
 
 Record: T120 (PR #7) and T121 (PR #9) in `docs/TASKS.md` and their 2026-10-21 entries in the
