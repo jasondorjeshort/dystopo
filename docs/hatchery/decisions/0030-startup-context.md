@@ -96,6 +96,10 @@ guide, they do not block.
 12. `.claude/agreement/model-routing.md` keeps the intro rule, the cost ratio and a table of task,
     agent and model, with the critic's override note in its task cell; about 1,100 bytes. The
     "Why" column and the effort pin go to `docs/hatchery/reference/model-routing.md`.
+    Amended 2027-01-01: the agreement file also carries the effort column and the rule for a
+    `coder` launch at high, because the coordinator needs both at launch. The reasons stay in the
+    reference entry. The cost ratio moved to the reference entry the same day, and the critic's
+    override note became the Fable launch rule.
 13. Promised surfaces (ADR 0013): the handoff row is rewritten as the sibling's section 7 gives it.
     The state words, the suffix, the marker line, the generated line and the script's flags are
     promised from the first adopter's migration; no size figure and no warning's wording is. In

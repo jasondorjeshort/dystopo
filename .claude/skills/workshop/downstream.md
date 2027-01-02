@@ -14,9 +14,13 @@ renamed it). The list is outside every repository. One entry per line: a directo
 password or token in it); a blank line and a line that starts with `#` are skipped; a missing file
 is an empty list and prints nothing. A line is data: it is never run, and one that is neither form,
 an option-like line included, is reported and goes nowhere near git. An entry in both files, and a
-directory already read (beside the workshop, or listed under two spellings), is read once. With
-`CLONE=1` a URL is cloned shallow into a temporary directory at every run, so it shows what is
-pushed and nothing newer; with `CLONE=0` it is not cloned.
+directory already read (beside the workshop, or listed under two spellings), is read once. A linked
+worktree beside the workshop (git's directory for it is not the one it shares) is no project of its
+own: its main checkout is read instead, where that is beside the workshop or listed, and a `bad` row
+names it where it is not; a worktree of the workshop is skipped like the workshop. A worktree the
+owner listed by hand is read like any directory. With `CLONE=1` a URL is cloned shallow into a
+temporary directory at every run, so it shows what is pushed and nothing newer; with `CLONE=0` it is
+not cloned.
 
 ## The block
 
@@ -33,7 +37,7 @@ P='^(~/|/|[A-Za-z]:[\\/])'; U='^((https?|ssh|git|file)://[^-[:space:]][^[:space:
     W=$W awk '{ sub(/\r$/, ""); gsub(/^[ \t]+|[ \t]+$/, "") } $0 != "" && $0 !~ /^#/ { print "list\t" ENVIRON["W"] FNR "\t" $0 }' "$f"; done
 } | awk -F'\t' '$1 != "list" || !seen[$3]++' | while IFS=$'\t' read -r k n e; do
   w="downstream-list: $n: $e: not read:"
-  if [ "$k" = beside ]; then d=$e
+  if [ "$k" = beside ]; then d=$e; w="downstream-list: $e: not read:"
   elif [[ $e =~ $K ]]; then printf 'bad\tdownstream-list: %s: not read: a URL with credentials in it; rewrite that line without them\n' "$n"; continue
   elif [[ $e =~ $P ]]; then d=$e; [[ $e == "~/"* ]] && d="$HOME/${e#\~/}"
   elif [[ $e =~ $U ]]; then
@@ -47,8 +51,17 @@ P='^(~/|/|[A-Za-z]:[\\/])'; U='^((https?|ssh|git|file)://[^-[:space:]][^[:space:
   r=$(cd "$d" 2>/dev/null && pwd -P) || { printf 'bad\t%s no such directory\n' "$w"; continue; }
   [ "$r" = "$RP" ] && continue
   [ "$k" = beside ] || { [ -d "$d/docs/design/decisions" ] && grep -rqE "$B" "$d/docs/design/decisions/"; } || { printf 'bad\t%s no base line under docs/design/decisions, so not a downstream project\n' "$w"; continue; }
+  if [ -f "$d/.git" ]; then
+    g=$(git -C "$d" rev-parse --path-format=absolute --git-dir --git-common-dir 2>"$E") || { printf 'bad\t%s git cannot open it through its .git file; for a linked worktree whose main checkout was moved, on the owner'\''s word and in that checkout: git worktree repair %s (%s)\n' "$w" "$(printf '%q' "$r")" "$(head -1 "$E")"; continue; }
+    c=${g#*$'\n'}
+    if [ "$k" = beside ] && [ "${g%%$'\n'*}" != "$c" ]; then
+      M=$(cd "${c%/.git}" && pwd -P); [ "$M" = "$RP" ] || printf 'wt\t%s\t%s\t%s\n' "$w" "$M" "$r"
+      continue
+    fi
+  fi
   printf 'ok\t%s\t%s\t%s\n' "$e" "$d" "$r"
-done | awk -F'\t' '$1 != "ok" || !seen[$4]++' > "$ROWS"
+done | awk -F'\t' '$1 == "wt" { t[++n] = $2; main[n] = $3; self[n] = $4; next } $1 != "ok" || !seen[$4]++
+  END { for (i = 1; i <= n; i++) if (!(main[i] in seen) && !(self[i] in seen)) print "bad\t" t[i] " a linked worktree of " main[i] ", which is not on the list or holds no base line" }' > "$ROWS"
 [ -n "$SP" ] && [ -d "$SP" ] && printf 'tmp\t%s\n' "$SP" >> "$ROWS"; rm -f "$E"
 awk -F'\t' '$1 == "bad" { print $2 }' "$ROWS"
 [ ! -f "$OLD" ] || echo "downstream-list: hatchery-siblings.txt is still there; the coordinator runs the move"
@@ -59,7 +72,7 @@ its last line, and prints nothing else. The rows, tab-separated, one per line:
 
 - `ok`, entry, directory, physical path: a project to read, deduplicated by physical path, the
   first naming kept.
-- `bad`, the line to print: an entry not read.
+- `bad`, the line to print: an entry, or a directory beside the workshop, not read.
 - `url`, where in the list, entry: only with `CLONE=0`, a URL entry, which is then not cloned. Where
   in the list reads `line <n>`, or `hatchery-siblings.txt line <n>` for the old file.
 - `tmp`, directory: only with `CLONE=1`, once, the directory `mktemp -d` made for the clones. The
@@ -73,9 +86,19 @@ What a printed line means:
   the old file. The reasons: no such directory; no base line under `docs/design/decisions/` (a wrong
   directory, a wrong or empty repository, a project not migrated yet); a clone that failed (git's
   first error line follows); a line that is neither a URL nor a path; a URL with credentials in it,
-  which is never printed. Each counts under `not read`, so `0 pending` is never read as nothing to
-  do while that count is not 0. The coordinator asks the owner whether the entry is corrected or
-  removed; no pass removes one.
+  which is never printed; a `.git` file git cannot follow (git's first error line comes last). That
+  is most often a linked worktree whose main checkout was moved: `git worktree repair <worktree
+  path>`, run in the main checkout where it is now, by the owner or on the owner's word, relinks it.
+  Where the main checkout is gone, or no longer has an entry for the worktree, there is nothing to
+  relink, and what becomes of the directory is the owner's. Each counts under `not read`, so `0
+  pending` is never read as nothing to do while that count is not 0. The coordinator asks the owner
+  whether the entry is corrected or removed; no pass removes one.
+- `downstream-list: ../<dir>: not read: <reason>` is a directory beside the workshop, counted the
+  same: the broken link above, or `a linked worktree of <checkout>, which is not on the list or holds
+  no base line`. For the second the coordinator asks the owner whether that checkout is listed. That
+  line can also be printed though the main checkout is read, and then asks for nothing: where the
+  checkout is a submodule or has a separate git directory (the line names the git directory), or is
+  listed in another letter case than the disk's.
 - `downstream-list: hatchery-siblings.txt is still there; the coordinator runs the move` is the
   reminder: the coordinator runs the move (below) in a call of its own.
 

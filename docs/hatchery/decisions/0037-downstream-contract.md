@@ -20,6 +20,16 @@ tip, after `level`; section 6's `stale` gains its second cause, the cut point, a
 Section 4's row also refuses an unpushed tip whose subject starts `Update from Hatchery` (the
 project's own update, which the cut-point test cannot see amended away, or a merged wave's).
 
+Amended 2027-01-01, in sections 2 and 4 only. Section 2: a linked worktree beside the workshop gives
+no `ok` row, since it was read before the list and stood for its repository in place of the real
+checkout; where its main checkout is not read either, a `bad` row names that checkout. A `.git` file
+git cannot follow, in a listed directory too, is a `bad` row. Both reasons are new; the kinds and
+columns are not. Section 4: of several checkouts of one repository the first with a local
+`hatchery-update` branch stands for it, so a checkout without the branch no longer hides one that
+holds it. Where an earlier checkout holds the branch too, a merged leftover included, an update
+prepared in a later one still shows only as `it pulls`. With no such branch, the first that has a
+`<T>`, as before.
+
 ## 1. The split
 
 Every path is under `.claude/skills/`.
@@ -169,7 +179,7 @@ Then the resolver with `CLONE=0`, and per row the first of these that applies:
 | neither `refs/heads/<Branch>` nor `origin/<Branch>` contains the other | `not prepared: <Branch> has diverged from its origin; its own session` | that project's session |
 | its base line, read at `<T>`, is not a commit in the history of `<sha>` | `not prepared: its base line is not a commit of the base; its own session` | that project's session |
 | `<T>` holds no `.claude/hooks/ownership.js` | `not prepared: a first update under ADR 0016; its own session` | that project's session |
-| an earlier row is the same repository | `not prepared: the same repository as <dir>; it pulls` | nobody |
+| another row is the same repository and stands for it | `not prepared: the same repository as <dir>; it pulls` | nobody |
 | a branch `hatchery-update` exists | section 6's line | section 6 |
 | its base line at `<T>` is `<sha>` | `level` | nobody |
 | `<T>` is the local tip, ahead of a set `origin/<Branch>`, its subject starting `WIP:` | `not prepared: <Branch>'s tip is an unpushed WIP: commit; its own session` | that project's session |
@@ -181,7 +191,8 @@ Then the resolver with `CLONE=0`, and per row the first of these that applies:
 whichever of `refs/heads/<Branch>` and `origin/<Branch>` contains the other. Two checkouts are one
 repository when their `origin` URLs are equal after normalising: scheme and user part dropped, the
 `host:path` form read as a URL, the host in lower case, no `.git` suffix, no trailing slash. The
-first checkout of a repository, in the resolver's order, that has a `<T>` is the one prepared.
+one prepared is the first, in the resolver's order, that has a local branch `hatchery-update`; where
+none has, the first that has a `<T>`.
 
 A repository nested in a downstream project is one only when the list names it. For each `ok` row
 the pass counts the directories one level below its root that hold a base line
