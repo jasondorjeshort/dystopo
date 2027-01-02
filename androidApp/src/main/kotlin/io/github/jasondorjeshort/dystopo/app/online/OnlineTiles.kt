@@ -206,17 +206,23 @@ class OnlineTiles(
         behind.remove(if (role == Holdings.Role.DEM) "$z/$x/$y.png" else "$z/$x/$y.pbf")
     }
 
-    /** T602: starts the fetch [fetchBehind] asked for; [BehindRefresh] calls it when the view has its picture. */
-    internal fun startBehind(z: Int, x: Int, y: Int, role: Holdings.Role) {
+    /**
+     * T602: starts the fetch [fetchBehind] asked for; [BehindRefresh] calls it when the view has its picture. T628: one that fails for want of the server stays in
+     * [behind] while [BehindRefresh.again] holds it for another try; [again]: how many it had.
+     */
+    internal fun startBehind(z: Int, x: Int, y: Int, role: Holdings.Role, again: Int = 0) {
         val dem = role == Holdings.Role.DEM
         val path = if (dem) "$z/$x/$y.png" else "$z/$x/$y.pbf"
         if (dem) BehindRefresh.dem.started() else {
             behindStarted.incrementAndGet()
             behindFlying.incrementAndGet()
         }
-        fun failed(missing: Boolean) {
+        val wanted = service.direct.viewWants(z, x, y)
+        fun failed(f: Fetch) {
             if (dem) BehindRefresh.dem.failed() else behindFailed.incrementAndGet()
-            if (!missing) behind.remove(path)
+            if (f is Fetch.Missing) return
+            val away = (f as? Fetch.Unavailable)?.awayMs
+            if (away == null || !runCatching { BehindRefresh.again(BehindRefresh.Behind(this, role, z, x, y, again), away, wanted) }.getOrDefault(false)) behind.remove(path)
         }
         fun done() {
             if (dem) BehindRefresh.poke() else behindFlying.decrementAndGet() // after the refresh is asked for, so [vectorsComing] has no gap
@@ -244,17 +250,17 @@ class OnlineTiles(
                 else if (!dem || fetcher.server != DirectSources.SERVER) toEnd(fetch)
                 else try {
                     // T527: queued on the direct request pool; dropped there when the view has moved on (then given back here).
-                    service.direct.request(service.direct.viewWants(z, x, y), rank = DirectSources.BEHIND_RANK, block = { toEnd(fetch) }).whenComplete { _, e -> if (e is DirectSources.RequestDropped) failed(false) }
+                    service.direct.request(service.direct.viewWants(z, x, y), rank = DirectSources.BEHIND_RANK, block = { toEnd(fetch) }).whenComplete { _, e -> if (e is DirectSources.RequestDropped) failed(Fetch.Unavailable("dropped")) }
                     Fetch.Unavailable("queued")
                 } catch (e: Throwable) {
-                    failed(false)
+                    failed(Fetch.Unavailable("not queued"))
                     done()
                     Fetch.Unavailable("${e.javaClass.simpleName}: ${e.message}")
                 }
             }
         } catch (e: Throwable) { // the pool is closed, or whatever else: counted, and the tile may be asked for again
             android.util.Log.w("OnlineTiles", "a fetch behind did not start", e)
-            failed(false)
+            failed(Fetch.Unavailable("not started"))
             done()
         }
     }

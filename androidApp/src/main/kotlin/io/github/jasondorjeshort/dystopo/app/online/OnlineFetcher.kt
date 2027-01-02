@@ -17,6 +17,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.GZIPInputStream
@@ -32,6 +33,35 @@ fun interface HttpGet {
     fun get(url: String): HttpReply
 }
 
+/**
+ * T628: one connect of [UrlConnectionGet] that takes [ms], as on a weak link, for the device test of it (`POST /debug/online/slow-connect`): the next one for
+ * a URL with [part] in it. A server on the PC cannot do that to one connection alone: its system accepts all of them, or none. Debug builds only.
+ */
+class SlowConnect(val ms: Long, val part: String) {
+    companion object {
+        private val next = AtomicReference<SlowConnect?>()
+        /** What the last one did: the URL's path, or null while it waits for its request. */
+        @Volatile var met: String? = null
+            private set
+
+        fun set(slow: SlowConnect?) {
+            check(io.github.jasondorjeshort.dystopo.app.BuildConfig.DEBUG) { "debug builds only" }
+            met = null
+            next.set(slow)
+        }
+
+        fun json(): Map<String, Any?> = mapOf("pending" to next.get()?.let { mapOf("ms" to it.ms, "part" to it.part) }, "met" to met)
+
+        internal fun hold(url: String, timeoutMs: Int) {
+            val s = next.get() ?: return
+            if (s.part !in url || !next.compareAndSet(s, null)) return
+            met = url.substringAfter("://").substringAfter('/')
+            Thread.sleep(minOf(s.ms, timeoutMs.toLong()))
+            if (s.ms >= timeoutMs) throw java.net.SocketTimeoutException("failed to connect after ${timeoutMs}ms (slow-connect)")
+        }
+    }
+}
+
 /** [HttpGet] over [HttpURLConnection]. */
 class UrlConnectionGet(private val connectTimeoutMs: Int = 3_000, private val readTimeoutMs: Int = 25_000) : HttpGet {
     override fun get(url: String): HttpReply {
@@ -41,6 +71,7 @@ class UrlConnectionGet(private val connectTimeoutMs: Int = 3_000, private val re
         conn.useCaches = false
         try {
             try {
+                SlowConnect.hold(url, connectTimeoutMs)
                 conn.connect()
             } catch (e: IOException) {
                 throw ConnectFailed("${e.javaClass.simpleName}: ${e.message}", e)
@@ -234,8 +265,12 @@ sealed class Fetch {
         val copy: String? = null, val schema: MapSchema? = null,
     ) : Fetch()
     object Missing : Fetch()
-    /** T573a: [reached]: the source itself answered, and it was no: so it is this tile and not the network. False where nobody knows. */
-    class Unavailable(val reason: String, val reached: Boolean = false) : Fetch()
+    /**
+     * T573a: [reached]: the source itself answered, and it was no: so it is this tile and not the network. False where nobody knows.
+     * T628: [awayMs]: no connection to the source was made, and it is marked down for so many ms more (0: it is not); null: it was something
+     * else. [asked] false: nobody was asked for the tile, because of that mark: it says nothing of the tile and is no failure of it.
+     */
+    class Unavailable(val reason: String, val reached: Boolean = false, val awayMs: Long? = null, val asked: Boolean = true) : Fetch()
 }
 
 /**
@@ -248,7 +283,8 @@ sealed class Fetch {
  * - Short timeouts and at most [maxInFlight] requests at once; concurrent requests for one tile share a fetch.
  * - A negative cache per source: a 404 is remembered for [missingTtlMs], any other failure of one tile for
  *   [failureTtlMs]. When a source cannot be reached at all every lookup skips it for a backoff period
- *   (5 s doubling to 60 s), so a dead server or no network does not stall each tile on a timeout.
+ *   (5 s doubling to 60 s), so a dead server or no network does not stall each tile on a timeout. T628: one failed
+ *   connect does not do that to a source that answered within the last [FRESH_MS] (a weak link), a second in a row does.
  * - T74, content versions: a source's `GET /version` names what each route's tiles depend on (`dem`, `osm`,
  *   `assets`); cache keys carry it (`<source>/dem@<version>/z/x/y.png`), so a server whose DEM changed is
  *   seen at the next check (at most every [versionCheckMs], on a tile request or the probe) or at once from a
@@ -321,6 +357,8 @@ class OnlineFetcher(
         val failedUntil = ConcurrentHashMap<String, Long>()
         @Volatile var downUntil = 0L
         @Volatile var backoffMs = 0L
+        /** T628: connects that failed since the last answer. */
+        val failedConnects = AtomicInteger()
         @Volatile var reachable: Boolean? = null
         @Volatile var lastOkAt = 0L
         @Volatile var lastFailAt = 0L
@@ -526,10 +564,7 @@ class OnlineFetcher(
         val now = clock()
         s.missingUntil[tile]?.let { if (now < it) { negativeHits.incrementAndGet(); return Fetch.Missing } else s.missingUntil.remove(tile) }
         s.failedUntil[tile]?.let { if (now < it) { negativeHits.incrementAndGet(); return Fetch.Unavailable("failed recently") } else s.failedUntil.remove(tile) }
-        if (now < s.downUntil) {
-            backoffSkips.incrementAndGet()
-            return Fetch.Unavailable("server unreachable (retry in ${(s.downUntil - now) / 1000 + 1} s): $lastError")
-        }
+        skipped(s, now)?.let { return it }
         val flightKey = "${s.key}/$tile"
         val mine = CompletableFuture<Fetch>()
         val running = inFlight.putIfAbsent(flightKey, mine)
@@ -555,6 +590,14 @@ class OnlineFetcher(
         }
     }
 
+    /** The answer without a request while [s] is marked down at [now], or null. */
+    private fun skipped(s: Source, now: Long): Fetch.Unavailable? {
+        val left = s.downUntil - now
+        if (left <= 0L) return null
+        backoffSkips.incrementAndGet()
+        return Fetch.Unavailable("server unreachable (retry in ${left / 1000 + 1} s): $lastError", awayMs = left, asked = false)
+    }
+
     private fun fetch(s: Source, route: String, path: String, transform: (ByteArray) -> ByteArray, store: Boolean): Fetch {
         val tile = "$route/$path"
         val url = "${s.base()}/$route/$path"
@@ -562,10 +605,7 @@ class OnlineFetcher(
         val started = System.nanoTime()
         try {
             // Another thread may have gone offline while this one waited for a permit.
-            if (clock() < s.downUntil) {
-                backoffSkips.incrementAndGet()
-                return Fetch.Unavailable("server unreachable: $lastError")
-            }
+            skipped(s, clock())?.let { return it }
             val reply = http.get(url)
             noteReachable(s)
             return when (reply.status) {
@@ -605,7 +645,7 @@ class OnlineFetcher(
             }
         } catch (e: ConnectFailed) {
             noteUnreachable(s, e.message ?: "connect failed")
-            return Fetch.Unavailable("server unreachable: ${e.message}")
+            return Fetch.Unavailable("server unreachable: ${e.message}", awayMs = (s.downUntil - clock()).coerceAtLeast(0L))
         } catch (e: IOException) {
             // Connected, then the read failed or timed out: this tile is the problem, not the whole server.
             noteError(s, "${e.javaClass.simpleName}: ${e.message} for $url")
@@ -925,6 +965,7 @@ class OnlineFetcher(
 
     private fun noteReachable(s: Source) {
         s.lastOkAt = clock()
+        s.failedConnects.set(0)
         s.backoffMs = 0L
         s.downUntil = 0L
         if (s.reachable == false) {
@@ -937,6 +978,8 @@ class OnlineFetcher(
     private fun noteUnreachable(s: Source, message: String) {
         // Several requests failing together count once: the backoff grows per attempt, not per thread.
         val now = clock()
+        // T628: one slow connect among many that are answered is not the server's end: what waits for it goes out all the same.
+        if (s.failedConnects.incrementAndGet() == 1 && s.lastOkAt != 0L && now - s.lastOkAt in 0..FRESH_MS) return noteError(s, "one connect failed: $message")
         if (now >= s.downUntil) {
             s.backoffMs = if (s.backoffMs == 0L) 5_000L else minOf(s.backoffMs * 2, 60_000L)
             s.downUntil = now + s.backoffMs
@@ -984,6 +1027,9 @@ class OnlineFetcher(
     companion object {
         /** Negative entries at least this old are retried when the view changes (T41). */
         const val NEGATIVE_RETRY_AGE_MS = 15_000L
+
+        /** T628: a source that answered so lately is not marked down for one failed connect. */
+        const val FRESH_MS = 10_000L
 
         /** T74: how often a tile request may ask a source for `/version`. */
         const val VERSION_CHECK_MS = 15_000L

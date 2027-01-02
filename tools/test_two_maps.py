@@ -432,13 +432,18 @@ assert whats == sorted(["T356:download-skip", "T356:holdings", "T356:request-log
 # T368's block: the network's deeper elevation fetched behind the coarse map, the setting on and off.
 ph = lambda detail, **k: dict({"onlineDetail": detail, "errors": [], "started": 0, "landed": 0, "failed": 0, "inFlight": 0, "waiting": 0, "refreshes": 0,
                                "recent": [], "serves": "rainier-wide", "z15": {}, "upgraded": 0}, **k)
-t368_good = {"phases": [ph(1, started=24, landed=24, refreshes=1, serves="cache", upgraded=6), ph(0)]}
+t368_good = {"phases": [ph(1, started=25, landed=24, failed=1, askedAgain=1, slow="dem/15/1/1.png", refreshes=1, serves="cache", upgraded=6), ph(0)]}
 assert part.t368_assertions({"t368": t368_good}) == [], part.t368_assertions({"t368": t368_good})
 assert part.t368_assertions({}) == []
-t368_bad = {"phases": [ph(1, started=24, landed=20, inFlight=4, recent=[{"ended": "style changed"}], refreshes=1, serves="rainier-wide"), ph(0, started=3)]}
+t368_bad = {"phases": [ph(1, started=24, landed=20, inFlight=4, failed=1, askedAgain=1, slow="dem/15/1/1.png", recent=[{"ended": "style changed"}], refreshes=1, serves="rainier-wide"), ph(0, started=3)]}
 whats = sorted(f["what"] for f in part.t368_assertions({"t368": t368_bad}))
 assert whats == sorted(["T368:fetch-behind", "T368:refresh", "T368:holdings-on", "T368:upgraded", "T368:setting-off-fetched"]), whats
 assert [part.t368_phase_red(p) for p in t368_good["phases"] + t368_bad["phases"]] == [False, False, True, True]
+# T628: a connect that took too long: what it left is asked for again, and the step says so when it was not, or when none was slow.
+for lost, want in ((dict(failed=16, landed=8, askedAgain=0), "T628:tiles-lost"), (dict(failed=0, landed=25, askedAgain=0), "T628:tiles-lost"), (dict(slow=None), "T628:no-slow-connect")):
+    whats = [f["what"] for f in part.t368_assertions({"t368": {"phases": [{**t368_good["phases"][0], **lost}, ph(0)]}})]
+    assert want in whats, (lost, whats)
+assert part.behind_busy({"behind": {"dem": {}, "again": 2}}) == "the fetches behind the view: to ask for again 2"
 seen = []
 said = lambda errors, ago: {"fetcher": {"errors": errors, "msSinceFailure": ago, "lastError": "unreachable: x", "backoffMs": 5000, "backoffSkips": 15}}
 for on, now in ((said(0, None), 100.0), (None, 101.0), (said(1, 500), 102.0), (said(1, 1500), 103.0), (said(3, 200), 104.0)):

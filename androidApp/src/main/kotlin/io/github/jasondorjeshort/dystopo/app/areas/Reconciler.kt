@@ -38,6 +38,7 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.thread
@@ -159,6 +160,9 @@ internal interface LoopDay {
  * ([Fetch.Unavailable.reached]); the area and the blocks that failed come last in the next run, so that what a source never gives does not
  * keep the rest from coming. A source that refused all it was asked for an area, [STALL_TILES] tiles or more of both layers together, three runs in a row, holds back
  * all that is still due of it there: the number of requests to a host that says no does not grow with the area.
+ *
+ * **A short outage** (T628): a tile nobody was asked for, as the source is marked down for some seconds ([Fetch.Unavailable.asked]), did not fail: the pass
+ * waits the mark out and asks for it again. Only [MOST_AWAY_MS] in a row without an answer end the pass in [Reason.NETWORK].
  *
  * **What a tap renews** (T625): tiles whose source names a newer version, always. Those that are only old by age ([BlockNeed.byAge]), and of which nobody knows whether the
  * source has others, only where the tap was an Update's or the area lacked nothing at it ([Asks.Tap.update]): a Save in Edit shape and its Continue bring the new
@@ -934,6 +938,9 @@ internal class Reconciler(
         private val inARow = AtomicInteger()
         private val answers = AtomicInteger()
 
+        /** T628: when a tile was first not asked for, as the source was marked down, with no answer of it since; 0: none. */
+        private val awaySince = AtomicLong()
+
         /** By layer: the tiles that the source itself refused, and those it answered. */
         private val refused = BlockLayer.entries.associateWith { AtomicInteger() }
         private val gave = BlockLayer.entries.associateWith { AtomicInteger() }
@@ -1304,6 +1311,23 @@ internal class Reconciler(
         /** T583b: whether [f] says that there is no tile where the server has just listed one, at the same version: a block is not made less for that. */
         private fun isGone(t: BlockGather.Tile, f: Fetch) = (f is Fetch.Missing || f is Fetch.Hit && f.bytes.isEmpty()) && there[t.key]?.contains(t.index) == true && src.copyOf(t.key.layer) == t.copy
 
+        private fun answer(t: BlockGather.Tile): Fetch = try {
+            asTile(t.key.layer, src.get(t)).let { f -> if (isGone(t, f)) Fetch.Unavailable("the server lists this tile and gave none", reached = true) else f }
+        } catch (e: Exception) {
+            Fetch.Unavailable(e.message ?: e.javaClass.simpleName)
+        }
+
+        /** T628: waits out the mark that [skip] tells of. False: the pass is over, or ends here, the source having been away for too long. */
+        private fun outwaits(skip: Fetch.Unavailable): Boolean {
+            val at = now()
+            val since = awaySince.updateAndGet { if (it == 0L || it > at) at else it } // a clock set back begins anew
+            val left = since + MOST_AWAY_MS - at
+            if (left > 0L) return pause((skip.awayMs ?: 0L).coerceIn(1L, left))
+            stalled = true
+            stop(Reason.NETWORK, skip.reason)
+            return false
+        }
+
         /** The answer for [t], or null where it may not be asked for: the pass is stopped, or the grant does not cover it. */
         private fun ask(t: BlockGather.Tile): Fetch? {
             if (stopped.get() != null || cause == Cause.SILENT) return null
@@ -1312,11 +1336,12 @@ internal class Reconciler(
                 grantSpent = true
                 return null
             }
-            val f = try {
-                asTile(layer, src.get(t)).let { f -> if (isGone(t, f)) Fetch.Unavailable("the server lists this tile and gave none", reached = true) else f }
-            } catch (e: Exception) {
-                Fetch.Unavailable(e.message ?: e.javaClass.simpleName)
+            var f = answer(t)
+            while (f is Fetch.Unavailable && !f.asked) {
+                if (!outwaits(f)) return null
+                f = answer(t)
             }
+            if (f is Fetch.Hit && !f.cached || f is Fetch.Missing || f is Fetch.Unavailable && (f.reached || src.nearby && f.awayMs == null)) awaySince.set(0L)
             if (f is Fetch.Hit && !f.cached) {
                 val n = f.bytes.size.toLong()
                 if (bounded(layer)) asks.got(area.id, HOST, n) else if (tap != null) asks.counted(area.id, if (src.public) ELEVATION_HOST else SERVER, n)
@@ -1353,6 +1378,9 @@ internal class Reconciler(
         /** T151's stall: so many tiles in a row that do not come, or so many in all, end the pass. */
         const val STALL_TILES = 48
         const val MAX_FAILED_TILES = 512
+
+        /** T628: a pass waits so long in a row for a source that is marked down: its marks of 5, 10 and 20 s, and short for someone who watches. */
+        const val MOST_AWAY_MS = 60_000L
 
         /** T583b: how often a pass asks again for what the server is still working out. */
         const val PENDING_ASKS = 3

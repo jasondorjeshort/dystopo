@@ -477,6 +477,7 @@ $areasSteps = [ordered]@{
     'pieces-waits' = @{ s = 244; from = 'T578c' }
     'pieces-plan' = @{ s = 266; from = 'T578c' }
     'joined' = @{ s = 900; from = 'est: T578e, two circles with their routes, the major roads, a long drive four times' }
+    'net-blink' = @{ s = 240; from = 'est: T628, a circle, and a part of one with a minute of waiting' }
     'search-shards' = @{ s = 106; from = 'T580' }
     'search-detail' = @{ s = 44; from = 'T580' }
     'search-box' = @{ s = 91; from = 'T580' }

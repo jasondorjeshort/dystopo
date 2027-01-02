@@ -66,6 +66,49 @@ class BehindHold<T>(private val quietMs: Long = QUIET_MS, private val mostMs: Lo
 }
 
 /**
+ * T628: a fetch behind that failed for want of its server waits here, without a thread, until the server's mark is over, and is then asked
+ * for again: [most] times a tile, whose count [tries] its asker carries. More than [keep] are not held. Times in elapsed ms. Thread-safe, pure, tested.
+ */
+class BehindAgain<T>(private val most: Int = MOST, private val keep: Int = BehindHold.KEEP) {
+    private class Due<T>(val at: Long, val what: T)
+
+    private val waiting = ArrayList<Due<T>>()
+
+    val size: Int @Synchronized get() = waiting.size
+
+    /** How many were asked for again so far. */
+    var asked = 0L
+        @Synchronized get
+        private set
+
+    /** [t] failed at [now], asked for again [tries] times before; the server is marked down for [awayMs] more. When to look ([due]), in ms; null: [t] is given up. */
+    @Synchronized
+    fun add(now: Long, awayMs: Long, tries: Int, t: T): Long? {
+        if (tries >= most || waiting.size >= keep) return null
+        val wait = awayMs + AFTER_MS
+        waiting += Due(now + wait, t)
+        return wait
+    }
+
+    /** What is to be asked for now, in the order it failed; it is held no more. */
+    @Synchronized
+    fun due(now: Long): List<T> {
+        val (go, stay) = waiting.partition { it.at <= now }
+        waiting.clear()
+        waiting += stay
+        asked += go.size
+        return go.map { it.what }
+    }
+
+    companion object {
+        const val MOST = 3
+
+        /** So long after the mark, or after one slow connect that made none. */
+        const val AFTER_MS = 500L
+    }
+}
+
+/**
  * T602: hands each tile [hold] lets go to [start]. One that cannot be started goes to [dropped], which must forget that it was asked
  * for, or no view would ever ask for it again; it keeps no other from starting. Pure, tested.
  */

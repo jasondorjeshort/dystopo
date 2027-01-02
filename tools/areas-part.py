@@ -6674,6 +6674,162 @@ def step_joined(ctx):
 # end T578e
 
 
+# T628
+class FaultyServer:
+    """A server on this PC that misbehaves, for the phone at [url]. how(path) says what becomes of a request: "silent", accepted and never
+    answered, until the phone closes it; "refuse", closed at once without an answer; anything else, answered as [server] does. It may be
+    replaced while this runs, as for a server that is away for some seconds. [log]: each request, its time, and when the phone gave it up."""
+
+    def __init__(self, how=lambda path: "silent", server=None, port=0):
+        self.how, self.log, upstream, me = how, [], server and on_pc(server), self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def do_GET(self):
+                at = {"path": self.path, "at": time.time(), "how": me.how(self.path), "closed": None}
+                me.log.append(at)
+                if at["how"] in ("silent", "refuse"):
+                    self.close_connection = True
+                    if at["how"] == "silent":
+                        try:
+                            self.connection.recv(1)  # a GET sends no more: this ends when the phone closes the connection, or [__exit__] does
+                        except OSError:
+                            pass
+                        at["closed"] = time.time()
+                    return
+                try:
+                    with urllib.request.urlopen((upstream or "http://127.0.0.1:0") + self.path, timeout=90) as r:
+                        status, kind, body = r.status, r.headers.get("Content-Type"), r.read()
+                except urllib.error.HTTPError as e:
+                    status, kind, body = e.code, e.headers.get("Content-Type"), e.read()
+                except OSError as e:
+                    status, kind, body = 502, "text/plain", str(e).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", kind or "application/octet-stream")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_):
+                pass
+
+        class Server(http.server.ThreadingHTTPServer):
+            daemon_threads, block_on_close = True, False
+
+            def handle_error(self, request, address):  # the phone closed a connection while it was written to
+                pass
+        self.server = Server(("127.0.0.1", port), Handler)
+        self.url = f"http://10.0.2.2:{self.server.server_address[1]}"
+
+    def asked(self, path="/route?"):
+        return [x for x in self.log if x["path"].startswith(path)]
+
+    def __enter__(self):
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        return self
+
+    def __exit__(self, *_):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+BLINK_AT = 100  # tiles the phone was given before its server goes: a download at work, and most of circle A is still to come
+BLINK_AWAY_S = 2.0
+AWAY_MOST_S = 75  # Reconciler.MOST_AWAY_MS, 60 s, and the last tries: a connect may take 3 s
+AWAY_LEAST_S = 20  # sooner, and the phone did not wait for its server
+AWAY_LINE = "Paused: the network stopped answering"  # OfflineMapList.stopLine
+
+
+def tiles_asked(stub):
+    return [x for x in stub.log if re.match(r"/(osm|dem)/\d+/", x["path"])]
+
+
+def blink_problems(r):
+    """What a download got wrong whose server was away for a moment, and one whose server did not come back (tools/test_areas_part.py)."""
+    out, b, g = [], r["blink"], r["gone"]
+    if not b["after"]:
+        out.append("blink: no tile was asked for after the server was back: it was not away in the middle of the download")
+    if not b["errors"]:
+        out.append("blink: the phone did not notice that its server was away")
+    if b["state"] != "done":
+        out.append(f"blink: the download ended {b['state']}, {b['endS']} s after the server went: {b['error']}")
+    elif not stands_whole(b["stands"]):
+        out.append(f"blink: the area is not whole: {json.dumps(b['stands'])[:300]}")
+    if AWAY_LINE in b["says"]:
+        out.append(f"blink: the row said {AWAY_LINE!r}")
+    if g["state"] != "partial" or g["line"] != AWAY_LINE:
+        out.append(f"gone: the download ended {g['state']}, its row {g['line']!r}: {g['error']}")
+    if not AWAY_LEAST_S <= g["endS"] <= AWAY_MOST_S:
+        out.append(f"gone: it paused {g['endS']} s after the server went, not within {AWAY_LEAST_S} to {AWAY_MOST_S} s")
+    return out
+
+
+def step_net_blink(ctx):
+    """A download whose server is away for 2 s in its middle ends whole, without a pause; one whose server does not come back pauses a
+    minute later, with the words it always had."""
+    def line(area):
+        return next((x.get("stateLine") or x.get("state") for x in ctx.ask("/areas/rows", timeout=120)["rows"] if x.get("recordId") == area), None)
+
+    def counts():
+        f = ctx.ask("/online").get("fetcher") or {}
+        return {k: f.get(k) or 0 for k in ("errors", "backoffSkips")}
+
+    def run(what, away_s):
+        """Circle A while its server goes at [BLINK_AT] tiles; it is back [away_s] s later, never where None."""
+        ctx.clear()
+        first = FaultyServer(lambda path: "relay", ctx.server)
+        port = first.server.server_address[1]
+        again = None
+        try:
+            with first:
+                pin_server(ctx, first.url)
+                ctx.until("the server behind a port online", lambda: (lambda f: f.get("server") == first.url and f.get("state") == "online")(ctx.ask("/online").get("fetcher") or {}), 60)
+                area = ctx.ask("/areas/download?parts=before&made=1&state=partial&" + ctx.query("A"), "POST", 120)["id"]
+                before = counts()
+                ctx.ask(f"/areas/{area}/retry", "POST", 120)
+                ctx.until(f"{BLINK_AT} tiles", lambda: len(tiles_asked(first)) >= BLINK_AT, 120, 0.02)
+            went, given = time.time(), len(tiles_asked(first))  # the port is closed: a connect is refused
+            if away_s is not None:
+                time.sleep(away_s)
+                again = FaultyServer(lambda path: "relay", ctx.server, port)
+                again.__enter__()
+            back = time.time()
+            says, png = [], None
+
+            def over():
+                nonlocal png
+                d, now = ctx.ask("/areas/download"), line(area)
+                if now not in says:
+                    says.append(now)
+                if not png and time.time() - went > 12:
+                    png = frame(f"net-blink-{what}-waiting")
+                return d if d.get("id") == area and d.get("state") in ENDED else None
+            d = ctx.until(f"the end of the download, {what}", over, 600, 0.5)
+            ended = time.time()
+            n = counts()
+            x = {"before": given, "after": len(tiles_asked(again)) if again else 0, "awayS": round(back - went, 1), "state": d["state"], "error": d.get("error"),
+                 "failed": d.get("failed"), "endS": round(ended - went, 1), "says": says, "line": line(area), "stands": ctx.stands(area), "waitingPng": png,
+                 **{k: n[k] - before[k] for k in n}}
+            x["png"] = frame(f"net-blink-{what}-end")
+            return x
+        finally:
+            if again:
+                again.__exit__()
+            ctx.ask("/packs/ui?show=false", "POST")
+            pin_server(ctx, ctx.server)
+
+    def frame(name):
+        ctx.ask("/packs/ui?show=true", "POST")
+        time.sleep(1.5)
+        return ctx.window(name)
+
+    r = {"blink": run("blink", BLINK_AWAY_S), "gone": run("gone", None)}
+    bad = blink_problems(r)
+    return {**r, "error": "; ".join(bad) or None, "ok": not bad}
+# end T628
+
+
 STEPS = {
     "circle-full": step_circle_full,  # T571
     "overlap-remove": step_overlap_remove,  # T571
@@ -6700,6 +6856,7 @@ STEPS = {
     "pieces-waits": step_pieces_waits,  # T578b
     "pieces-plan": step_pieces_plan,  # T578b
     "joined": step_joined,  # T578e
+    "net-blink": step_net_blink,  # T628
     "search-shards": step_search_shards,  # T580
     "search-detail": step_search_detail,  # T580
     "search-box": step_search_box,  # T580

@@ -160,7 +160,7 @@ def behind_busy(on):
     """What the fetches behind the view still do, or None (`GET /online` `behind`)."""
     b = get(on, "behind") or {}
     d = b.get("dem") or {}
-    for name, n in (("in flight", d.get("inFlight")), ("waiting", d.get("waiting")), ("refreshing", b.get("refreshing")), ("deferred", b.get("deferred"))):
+    for name, n in (("in flight", d.get("inFlight")), ("waiting", d.get("waiting")), ("refreshing", b.get("refreshing")), ("deferred", b.get("deferred")), ("to ask for again", b.get("again"))):
         if n:
             return f"the fetches behind the view: {name} {n}"
     return None
@@ -1402,6 +1402,9 @@ def t356_assertions(table):
 # onlineDetail) read first and put back. It reads the clock only in its waits (the refresh is held until the camera rests and
 # the batch settles: up to 60 s for `behind.dem` to show nothing in flight or waiting and no refresh running); it depends on
 # no earlier part, only on the fixture this part installed.
+# T628: in the phase with it on, the first connect for a z15 elevation tile takes 4 s (`POST /debug/online/slow-connect`: the stub's system accepts
+# every connection at once, so it cannot hold one back). Asserted: it was met, that one fetch failed, every one that failed was asked for again,
+# and the rest landed: no tile is lost, and the point's tile is the finer one as above.
 # When a check of a phase fails, the phase keeps why its fetches did (`fetcher`: `lastError`, `recentErrors`, `backoffSkips`; `failures`:
 # when the app noted a failed request, read once a second) and the emulator's log since the phase's restart (raw/t368-detail<n>-logcat.txt).
 def t368_failure(seen, on, now):
@@ -1430,6 +1433,9 @@ def t368_behind(dev, what, max_s=60.0, failures=None):
     return b
 
 
+T368_SLOW_MS = 4000  # T628: past the 3 s the app gives a connect
+
+
 def t368_collect(dev, raw_dir):
     out = {"phases": []}
     place = next(p for p in fx.PLACES if p["id"] == "wide-only")
@@ -1454,9 +1460,13 @@ def t368_collect(dev, raw_dir):
             cold(dev, f"t368/{detail}")
             before = t368_behind(dev, f"t368/{detail}, the start's view").get("dem") or {}  # its own fetches are not the ones counted
             _, pre, _ = dev.call("/stats/requests?limit=1")
+            asked0 = get(dev.call("/online")[1], "behind", "askedAgain") or 0
+            if detail:
+                dev.call(f"/debug/online/slow-connect?ms={T368_SLOW_MS}&path=/dem/15/", "POST")
             dev.call(f"/camera?lat={lat}&lon={lon}&zoom=14&bearing=0", "POST")
             failures = []
             b = t368_behind(dev, f"t368/{detail}", failures=failures)
+            slow = dev.call("/debug/online/slow-connect")[1] if detail else None
             _, on1, _ = dev.call("/online")
             _, req, e1 = dev.call("/stats/requests?limit=1500")
             _, h, e2 = dev.call(f"/holdings?z=14&lat={lat}&lon={lon}")
@@ -1466,6 +1476,7 @@ def t368_collect(dev, raw_dir):
                   "failed": (d.get("failed") or 0) - (before.get("failed") or 0), "inFlight": d.get("inFlight"), "waiting": d.get("waiting"),
                   "refreshes": (d.get("refreshes") or 0) - (before.get("refreshes") or 0),
                   "recent": [r for r in ((b or {}).get("recent") or []) if r.get("ended") or r.get("skipped")][-4:],
+                  "askedAgain": (get(b, "askedAgain") or 0) - asked0, "slow": get(slow, "met"),
                   "serves": get(h, "dem", "serves"), "failures": failures,
                   "fetcher": {k: get(on1, "fetcher", k) for k in ("errors", "backoffSkips", "lastError", "recentErrors")}}
             req = req or {}
@@ -1493,6 +1504,7 @@ def t368_collect(dev, raw_dir):
         out["error"] = f"{type(e).__name__}: {e}"[:300]
     finally:
         try:
+            dev.call("/debug/online/slow-connect?ms=0", "POST")
             dev.call("/settings?server=" + urllib.parse.quote(server0, safe=""), "POST")
             dev.call(f"/firstrun/direct?on={1 if direct0 else 0}", "POST")
             dev.call(f"/settings?onlineDetail={0 if detail0 in (False, 0, '0') else 1}", "POST")
@@ -1525,6 +1537,10 @@ def t368_assertions(table):
     if on:
         if not on.get("started") or on.get("landed", 0) + on.get("failed", 0) != on.get("started") or on.get("inFlight") or on.get("waiting"):
             out.append({"what": "T368:fetch-behind", "on": {k: on.get(k) for k in ("started", "landed", "failed", "inFlight", "waiting")}})
+        if not on.get("slow"):
+            out.append({"what": "T628:no-slow-connect"})
+        elif not on.get("failed") or on["failed"] != on.get("askedAgain"):
+            out.append({"what": "T628:tiles-lost", "on": {k: on.get(k) for k in ("slow", "failed", "askedAgain", "failures")}})
         if not on.get("refreshes") or on.get("recent"):
             out.append({"what": "T368:refresh", "refreshes": on.get("refreshes"), "endedOrSkipped": on.get("recent")})
         if on.get("serves") != "cache":

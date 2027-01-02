@@ -97,7 +97,7 @@ internal class OnlineSource(
 
     override fun copyOf(layer: BlockLayer): String = own.prefix(layer.route)
     override fun ready(): Boolean = ready.invoke()
-    override fun get(t: BlockGather.Tile): Fetch = from(own, t).let { if (nearby) ofPhone(it) else it }.also { told(t, it) }
+    override fun get(t: BlockGather.Tile): Fetch = from(own, t).let { if (nearby) ofPhone(it) else it }.also { if (it !is Fetch.Unavailable || it.asked) told(t, it) } // T628: what nobody was asked for did not fail
 
     /** T586: what a phone nearby does not have may well exist: only a map source can say that there is none. */
     private fun ofPhone(got: Fetch): Fetch = if (got is Fetch.Missing) Fetch.Unavailable("not on that phone") else got

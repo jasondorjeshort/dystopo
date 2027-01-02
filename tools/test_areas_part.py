@@ -2151,5 +2151,31 @@ class TheStandInIsRead(unittest.TestCase):
             at.server.server_close()
 
 
+class NetBlink(unittest.TestCase):  # T628
+    WHOLE = {"tiles": 900, "tilesHeld": 900, "missing": 0, "lacking": 0, "newer": 0, "heldBack": 0}
+    GOOD = {"blink": {"before": 101, "after": 800, "errors": 3, "state": "done", "error": None, "endS": 40.0, "says": ["Downloading 12%", "Saved"], "stands": WHOLE},
+            "gone": {"state": "partial", "error": "x", "line": part.AWAY_LINE, "endS": 63.0}}
+
+    def test_what_a_blink_may_not_do(self):
+        self.assertEqual(part.blink_problems(self.GOOD), [])
+        for run, more, said in (("blink", {"state": "partial", "endS": 0.5}, "ended partial, 0.5 s"), ("blink", {"after": 0}, "not away in the middle"),
+                                ("blink", {"errors": 0}, "did not notice"), ("blink", {"stands": {**self.WHOLE, "tilesHeld": 899}}, "not whole"),
+                                ("blink", {"says": [part.AWAY_LINE]}, "the row said"), ("gone", {"endS": 0.6}, "paused 0.6 s"), ("gone", {"endS": 90.0}, "paused 90.0 s"),
+                                ("gone", {"line": "Saved"}, "its row 'Saved'"), ("gone", {"state": "done"}, "ended done")):
+            got = part.blink_problems({**self.GOOD, run: {**self.GOOD[run], **more}})
+            self.assertEqual(len(got), 1, got)
+            self.assertIn(said, got[0])
+
+    def test_a_server_that_goes_and_comes_back_on_its_port(self):
+        first = part.FaultyServer(lambda path: "refuse")
+        port = first.server.server_address[1]
+        with first:
+            with self.assertRaises(OSError):
+                urllib.request.urlopen(f"http://127.0.0.1:{port}/osm/14/1/2.pbf", timeout=10)
+        self.assertEqual([x["path"] for x in part.tiles_asked(first)], ["/osm/14/1/2.pbf"])
+        with part.FaultyServer(lambda path: "refuse", port=port) as again:
+            self.assertEqual(again.url, first.url)
+
+
 if __name__ == "__main__":
     unittest.main()

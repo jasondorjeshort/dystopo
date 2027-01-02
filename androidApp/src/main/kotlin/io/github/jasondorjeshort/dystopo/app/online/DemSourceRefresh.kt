@@ -245,13 +245,13 @@ enum class Landing {
 
 /**
  * T602: a fetch behind a drawn tile run to its end, whatever throws: [get] it, [land] it, then either [tell] its refresh or say it
- * [failed] (true: the source has none), exactly one of them, and [done] last. One that lands but cannot be judged is a new tile:
+ * [failed] (with why: the source has none, or it did not come), exactly one of them, and [done] last. One that lands but cannot be judged is a new tile:
  * drawn once too often rather than not at all. A fetch left counted would hold every later refresh back.
  */
-internal fun behindToItsEnd(get: () -> Fetch, land: (Fetch.Hit) -> Landing, tell: (Landing, Int) -> Unit, failed: (Boolean) -> Unit, done: () -> Unit): Fetch {
+internal fun behindToItsEnd(get: () -> Fetch, land: (Fetch.Hit) -> Landing, tell: (Landing, Int) -> Unit, failed: (Fetch) -> Unit, done: () -> Unit): Fetch {
     try {
         val f = try { get() } catch (e: Throwable) { Fetch.Unavailable("${e.javaClass.simpleName}: ${e.message}") }
-        if (f is Fetch.Hit) tell(try { land(f) } catch (_: Throwable) { Landing.NEW }, f.bytes.size) else failed(f is Fetch.Missing)
+        if (f is Fetch.Hit) tell(try { land(f) } catch (_: Throwable) { Landing.NEW }, f.bytes.size) else failed(f)
         return f
     } finally {
         done()
@@ -279,8 +279,8 @@ object BehindRefresh {
     /** Whether the launch's first view was loaded, or let go of ([BehindHold]): a point read asks for nothing before it. */
     @Volatile var launchLoaded = false
 
-    /** T602: a tile to fetch behind the view, asked of [tiles]. */
-    class Behind(val tiles: OnlineTiles, val role: io.github.jasondorjeshort.dystopo.packs.Holdings.Role, val z: Int, val x: Int, val y: Int)
+    /** T602: a tile to fetch behind the view, asked of [tiles]. T628: [again]: how often it was asked for again for want of the server. */
+    class Behind(val tiles: OnlineTiles, val role: io.github.jasondorjeshort.dystopo.packs.Holdings.Role, val z: Int, val x: Int, val y: Int, val again: Int = 0)
 
     /**
      * T602: what waits for the view's whole picture, elevation and vector tiles. During the launch the fetches held its fully-loaded
@@ -292,7 +292,7 @@ object BehindRefresh {
         start = { b ->
             launchLoaded = true
             // A tile asked of a source since replaced is dropped: the new one's style asks again.
-            if (b.tiles === io.github.jasondorjeshort.dystopo.app.DystopoApp.instance.tiles.online) b.tiles.startBehind(b.z, b.x, b.y, b.role)
+            if (b.tiles === io.github.jasondorjeshort.dystopo.app.DystopoApp.instance.tiles.online) b.tiles.startBehind(b.z, b.x, b.y, b.role, b.again)
         },
         dropped = { b, e ->
             android.util.Log.w("BehindRefresh", "a fetch behind did not start", e)
@@ -304,6 +304,28 @@ object BehindRefresh {
     fun ask(b: Behind) {
         waits.ask(android.os.SystemClock.elapsedRealtime(), b) { io.github.jasondorjeshort.dystopo.app.DystopoApp.instance.map.behindView() }
         if (waits.size > 0) poke()
+    }
+
+    /** T628: the tiles whose server was away, until it may be asked again. */
+    private val retries = BehindAgain<Pair<Behind, () -> Boolean>>()
+
+    /**
+     * T628: the fetch of [b] failed for want of its server, which is marked down for [awayMs] more: once that is over it is asked for again, if it is still
+     * [wanted]. False: it was asked for often enough, and only the map's own asking begins anew. A tile that waits here holds back no refresh ([coming]).
+     */
+    fun again(b: Behind, awayMs: Long, wanted: () -> Boolean): Boolean {
+        val wait = retries.add(android.os.SystemClock.elapsedRealtime(), awayMs, b.again, Behind(b.tiles, b.role, b.z, b.x, b.y, b.again + 1) to wanted) ?: return false
+        ticker.schedule(::askAgain, wait, java.util.concurrent.TimeUnit.MILLISECONDS)
+        return true
+    }
+
+    private fun askAgain() {
+        for ((b, wanted) in retries.due(android.os.SystemClock.elapsedRealtime())) try {
+            if (wanted()) ask(b) else b.tiles.notStarted(b.z, b.x, b.y, b.role)
+        } catch (e: Throwable) {
+            android.util.Log.w("BehindRefresh", "a fetch behind was not asked for again", e)
+            b.tiles.notStarted(b.z, b.x, b.y, b.role)
+        }
     }
 
     /** T602: tiles of [role] wait to be fetched, or are being started. */
@@ -373,7 +395,7 @@ object BehindRefresh {
     }
 
     /** T391: `refreshing` is also true from the batch's take until its record (the swap built and posted, not yet run). */
-    fun json(): Map<String, Any?> = linkedMapOf("dem" to dem.json(), "refreshing" to (SeamlessDemRefresh.running || dem.announcing > 0), "launchLoaded" to launchLoaded, "deferred" to waits.size, "recent" to synchronized(recent) { recent.toList() })
+    fun json(): Map<String, Any?> = linkedMapOf("dem" to dem.json(), "refreshing" to (SeamlessDemRefresh.running || dem.announcing > 0), "launchLoaded" to launchLoaded, "deferred" to waits.size, "again" to retries.size, "askedAgain" to retries.asked, "recent" to synchronized(recent) { recent.toList() })
 
     const val TICK_MS = 250L
     private const val KEEP = 12

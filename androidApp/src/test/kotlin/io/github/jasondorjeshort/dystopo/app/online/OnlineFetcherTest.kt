@@ -104,6 +104,82 @@ class OnlineFetcherTest {
         assertEquals(1, f.generation, "one offline-to-online transition")
     }
 
+    /** T628: one connect among many that takes too long is that tile's loss: what waits for the same server goes out. */
+    @Test
+    fun oneSlowConnectFailsNoOtherTile() {
+        val f = fetcher { url -> if (url.endsWith("/3.png")) { now += 3_000; throw ConnectFailed("connect timed out") } else HttpReply(200, byteArrayOf(7)) }
+        val got = (1..36).map { f.get("dem", "15/1/$it.png") }
+        assertEquals(listOf(3), got.indices.filter { got[it] !is Fetch.Hit }.map { it + 1 })
+        assertEquals(36, calls.get())
+        assertEquals(0L, f.backoffSkips.get())
+        assertEquals(0L, assertIs<Fetch.Unavailable>(got[2]).awayMs, "no connection, and no mark")
+        assertEquals("online", f.state)
+    }
+
+    /** T628: a second connect in a row that fails marks the server as down; an answer between them does not let them add up. */
+    @Test
+    fun twoFailedConnectsInARowMarkTheServer() {
+        var up = true
+        val f = fetcher { if (up) HttpReply(200, byteArrayOf(7)) else throw ConnectFailed("connection refused") }
+        var n = 0
+        fun ask(works: Boolean): Fetch { up = works; return f.get("dem", "9/1/${++n}.png") }
+        ask(true)
+        repeat(3) { ask(false); assertIs<Fetch.Hit>(ask(true)) }
+        assertEquals(0L, assertIs<Fetch.Unavailable>(ask(false)).awayMs)
+        val second = assertIs<Fetch.Unavailable>(ask(false))
+        assertEquals(listOf<Any?>(5_000L, true), listOf(second.awayMs, second.asked))
+        now += 2_000
+        val asked = calls.get()
+        val skipped = assertIs<Fetch.Unavailable>(ask(true))
+        assertEquals(listOf<Any?>(3_000L, false, asked), listOf(skipped.awayMs, skipped.asked, calls.get()), "nobody was asked, and how long the mark lasts")
+        assertEquals("offline", f.state)
+    }
+
+    /** T628: without a network a view waits for as many connects as before the rule: one, where nothing answered lately. */
+    @Test
+    fun anOfflinePhoneWaitsNoLonger() {
+        for (answered in listOf(false, true)) {
+            var up = answered
+            val f = fetcher { if (up) HttpReply(200, byteArrayOf(7)) else { now += 3_000; throw ConnectFailed("connect timed out") } }
+            f.get("dem", "9/1/${if (answered) 1 else 2}.png")
+            up = false
+            if (answered) now += OnlineFetcher.FRESH_MS + 1 else now += 6_000
+            val (at, asked) = now to calls.get()
+            repeat(36) { assertFalse(f.get("dem", "9/2/$it.png") is Fetch.Hit) }
+            assertEquals(listOf(3_000L, 1), listOf(now - at, calls.get() - asked), "answered once: $answered")
+        }
+    }
+
+    /**
+     * T628: what failed behind a drawn tile for want of the server comes after its mark, without the map's asking; a tile asked for in vain
+     * three times more is given up.
+     */
+    @Test
+    fun aFetchBehindIsAskedForAgainAfterTheMark() {
+        for (forGood in listOf(false, true)) {
+            val from = now
+            val f = fetcher { if (forGood || now - from < 2_000) throw ConnectFailed("connection refused") else HttpReply(200, byteArrayOf(7)) }
+            val again = BehindAgain<Pair<String, Int>>()
+            val landed = ArrayList<String>()
+            val givenUp = ArrayList<String>()
+            val tries = HashMap<String, Int>()
+            fun start(path: String, n: Int) {
+                tries.merge(path, 1, Int::plus)
+                val got = f.get("dem", path)
+                if (got is Fetch.Hit) landed += path
+                else if (again.add(now, assertIs<Fetch.Unavailable>(got).awayMs!!, n, path to n + 1) == null) givenUp += path
+            }
+            val paths = (1..24).map { "15/${if (forGood) 2 else 1}/$it.png" }
+            paths.forEach { start(it, 0) }
+            assertEquals(24, again.size, "all wait, and none holds a thread")
+            assertEquals(emptyList(), again.due(now + 5_000), "not while the mark lasts")
+            while (again.size > 0 && now - from < 300_000) { now += 250; again.due(now).forEach { (path, n) -> start(path, n) } }
+            assertEquals(if (forGood) emptyList<String>() to paths else paths to emptyList(), landed.sortedBy(paths::indexOf) to givenUp.sortedBy(paths::indexOf))
+            assertEquals(setOf(if (forGood) 1 + BehindAgain.MOST else 2), tries.values.toSet())
+            assertTrue(now - from <= if (forGood) 40_000 else 6_000, "${now - from} ms")
+        }
+    }
+
     /**
      * T391 (the closing sweep of wave 49, `features-sky` peaks-tiles): the probe's failures count among the errors and apart
      * from them, so a reader can tell the probe loop's tries from its own work's.

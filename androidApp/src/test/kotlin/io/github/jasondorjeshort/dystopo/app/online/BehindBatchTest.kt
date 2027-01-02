@@ -132,7 +132,7 @@ class BehindBatchTest {
             val b = BehindBatch(quietMs = 400, holdMs = 8_000)
             val ends = ArrayList<String>()
             b.started()
-            behindToItsEnd(get, land, { how, size -> ends += "$how"; how.tell(b, OsmRefreshCoalescer(), 0, size) {} }, { ends += "failed $it"; b.failed() }, { ends += "done" })
+            behindToItsEnd(get, land, { how, size -> ends += "$how"; how.tell(b, OsmRefreshCoalescer(), 0, size) {} }, { ends += "failed ${it is Fetch.Missing}"; b.failed() }, { ends += "done" })
             assertEquals(listOf(mapOf("the fetch" to "failed false", "the reader" to "NEW", "neither" to "HELD", "missing" to "failed true").getValue(name), "done"), ends, name)
             assertEquals(if (name == "the reader") 1 else 0, b.take(1_000, false), "$name: drawn once too often rather than not at all")
             assertFalse(b.pending, "$name: nothing is left counted")

@@ -5,8 +5,13 @@ import io.github.jasondorjeshort.dystopo.app.blocks.BlockStore
 import io.github.jasondorjeshort.dystopo.app.blocks.MoveAhead
 import io.github.jasondorjeshort.dystopo.app.blocks.ext
 import io.github.jasondorjeshort.dystopo.app.online.BothStores
+import io.github.jasondorjeshort.dystopo.app.online.ConnectFailed
 import io.github.jasondorjeshort.dystopo.app.online.Fetch
 import io.github.jasondorjeshort.dystopo.app.online.HeldReader
+import io.github.jasondorjeshort.dystopo.app.online.HttpReply
+import io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher
+import io.github.jasondorjeshort.dystopo.app.online.TileCache
+import io.github.jasondorjeshort.dystopo.app.online.VersionPins
 import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.areas.AreaAsk
 import io.github.jasondorjeshort.dystopo.areas.AreaLimit
@@ -103,6 +108,10 @@ class ReconcilerTest {
 
         /** What a request says while the source is [away]: the server's fetcher, or another. */
         var awayWords = "server unreachable (retry in 5 s)"
+
+        /** T628: the tiles come through the app's own fetcher ([Away]); [waited] is called when a pass has waited so many ms. */
+        var fetcher: OnlineFetcher? = null
+        var waited: (Long) -> Unit = {}
 
         /** T586: the source is a phone nearby, as on a phone that has no other. */
         var nearby = false
@@ -238,6 +247,7 @@ class ReconcilerTest {
                 w.clock += 10
                 val copy = w.copyOf(t.key.layer)
                 val name = "$copy/${t.path}"
+                w.fetcher?.let { return@synchronized it.getForBlock(w.name, t.key.layer.route, t.path) }
                 w.requests += name
                 when {
                     w.away -> Fetch.Unavailable(w.awayWords)
@@ -266,6 +276,7 @@ class ReconcilerTest {
             store, held, this, releases, asks, ledger, { src }, dropLoose = { l -> step("drop loose", null); l.forEach { w.loose -= it } }, day = limit,
             maps = { maps(it) }, givenUp = { w.gaveUp(it.dataset, it.owner) }, now = { w.clock }, parallel = parallel, pool = tilePool,
             pace = if (paced) Pace({ w.clock }, later = { timer = it }) else null, told = { said += it }, execute = { queued = it },
+            wait = { synchronized(w) { w.clock += it; w.waited(it) } },
         )
 
 
@@ -1301,6 +1312,89 @@ class ReconcilerTest {
             assertEquals(emptyList(), p.asks.all, what)
         }
     }
+
+    // T628
+    /** What a server was asked, and how often a connect to it failed, while it is away from [awayFrom] to [awayTo] on the phone's clock. */
+    private class Away(val w: World, cache: File) {
+        var awayFrom = Long.MAX_VALUE
+        var awayTo = Long.MAX_VALUE
+        var refused = 0
+        val fetcher = OnlineFetcher("http://${w.name}", TileCache(cache, 1 shl 20, { false }), { url ->
+            if (w.clock in awayFrom until awayTo) { refused++; throw ConnectFailed("connection refused") }
+            val at = url.substringAfter("http://${w.name}/")
+            if (at == "version") HttpReply(200, MiniJson.encode(mapOf("osm" to w.map, "dem" to w.dem)).toByteArray()) else {
+                val layer = BlockLayer.entries.first { at.startsWith("${it.route}/") }
+                val name = "${w.copyOf(layer)}/${at.substringAfter('/')}"
+                w.requests += name
+                HttpReply(200, w.bytes(layer, name), mapOf("x-dystopo-schema" to w.schema.key, "x-dystopo-version" to if (layer == BlockLayer.MAP) w.map else w.dem))
+            }
+        }, clock = { w.clock }).also { it.pins = VersionPins.None; w.fetcher = it }
+    }
+
+    /** A server away for 2 s in the middle of a download, or at the last tiles: it ends whole, and no tile is asked for twice. */
+    @Test
+    fun aShortOutagePausesNoDownload() {
+        for (parallel in listOf(1, 3)) for (few in listOf(false, true)) {
+            val what = "$parallel at once, few left $few"
+            val w = World()
+            val r = a.copy(depth = 13, wide = 1.5)
+            val p = Phone(folder(r), w, parallel)
+            val net = Away(w, File(dir, "net${folders++}"))
+            net.fetcher.checkVersions()
+            val all = tilesOf(asked(r))
+            val at = if (few) all.size - 4 else 20
+            w.script = { _ -> if (w.requests.size >= at && net.awayFrom == Long.MAX_VALUE) { net.awayFrom = clock; net.awayTo = clock + 2_000 } }
+            p.tap("a")
+            p.rest()
+            assertEquals(listOf(Reconciler.Reason.DONE), p.ends.map { it.reason }, "$what: ${p.ends.last().why}")
+            assertTrue(p.recs.single().done && net.refused > 0, what)
+            assertEquals(all.sorted(), plain(w.requests).sorted(), what)
+            assertEquals(emptyList(), p.asks.all, what)
+            assertTrue(p.ends.single().failed <= 6, "$what: ${p.ends.single().failed} failed")
+        }
+    }
+
+    /** One that stays away: the download pauses a minute after its last answer, having asked a few times; then it goes on. */
+    @Test
+    fun aServerThatStaysAwayPausesTheDownloadWithinAMinute() {
+        val w = World()
+        val p = phone(w, a.copy(depth = 13, wide = 1.5))
+        val net = Away(w, File(dir, "net${folders++}"))
+        net.fetcher.checkVersions()
+        w.script = { _ -> if (w.requests.size >= 20 && net.awayFrom == Long.MAX_VALUE) net.awayFrom = clock }
+        p.tap("a")
+        p.rest()
+        val took = w.clock - 1_000 - net.awayFrom // [rest]'s own second
+        assertEquals(Reconciler.Reason.NETWORK, p.ends.single().reason)
+        assertTrue(took in 35_000..Reconciler.MOST_AWAY_MS + 1_000, "$took ms")
+        assertTrue(net.refused <= 6, "asked ${net.refused} times")
+        assertEquals(listOf<Any>(0, listOf("a")), listOf(p.loop.standing("a")!!.heldBack, p.asks.all.map { it.area }))
+        net.awayTo = w.clock
+        w.clock += 60_000
+        p.rest()
+        assertTrue(p.recs.single().done)
+        assertEquals(emptyList(), p.asks.all)
+    }
+
+    /** A cancel and a stop by the system end the wait at once. */
+    @Test
+    fun aStopEndsTheWaitForAServerThatIsAway() {
+        for (cancel in listOf(true, false)) {
+            val w = World()
+            val p = phone(w, a.copy(depth = 13, wide = 1.5))
+            val net = Away(w, File(dir, "net${folders++}"))
+            net.fetcher.checkVersions()
+            w.script = { _ -> if (w.requests.size >= 20 && net.awayFrom == Long.MAX_VALUE) net.awayFrom = clock }
+            val waits = ArrayList<Long>()
+            w.waited = { ms -> waits += ms; if (waits.size == 2) { if (cancel) p.cancel("a") else p.loop.pause() } }
+            p.tap("a")
+            p.rest()
+            assertEquals(if (cancel) Reconciler.Reason.CANCELLED else Reconciler.Reason.PAUSED, p.ends.single().reason)
+            assertEquals(2, waits.size, "no step more")
+            assertTrue(waits.sum() <= 500, "$waits")
+        }
+    }
+    // end T628
 
     /** A stretch the source cannot give, longer than the stall: the rest of the area comes all the same. */
     @Test
