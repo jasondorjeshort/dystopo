@@ -989,10 +989,15 @@ def step_area_readers(ctx):
     def trip_without_tiles():
         """A trip over the map kept while the server answers 404 to every tile: its area has notes alone, and the map's lines stay as they were."""
         class NoTiles(Slow):
-            def answer(self, body):
-                if re.match(r"/(osm|dem)/\d+/", self.path):
-                    return 404, b"none here", {"Content-Type": "text/plain"}
-                return super().answer(body)
+            def __init__(self, ctx):
+                super().__init__(ctx, 0)
+
+                class Handler(self.server.RequestHandlerClass):
+                    def answer(self, body):
+                        if re.match(r"/(osm|dem)/\d+/", self.path):
+                            return 404, b"none here", {"Content-Type": "text/plain"}
+                        return super().answer(body)
+                self.server.RequestHandlerClass = Handler
         contour_share = _load("android_firstrun", "android-firstrun.py").contour_share
         made = None
 
@@ -1012,7 +1017,7 @@ def step_area_readers(ctx):
         measure("before")
         fx.network(dev, True)
         try:
-            with NoTiles(ctx, 0):
+            with NoTiles(ctx):
                 made = ctx.ask(f"/routes?points={ALTA_VISTA[0]},{ALTA_VISTA[1]};{PANORAMA[0]},{PANORAMA[1]}&mode=crow&name=T638&wait=60000", "POST", 120)["id"]
                 ctx.ask(f"/routes/{made}/corridor?keep=1&wait=300000", "POST", 330)
 
