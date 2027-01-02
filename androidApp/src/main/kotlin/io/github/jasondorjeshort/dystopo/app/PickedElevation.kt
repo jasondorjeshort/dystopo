@@ -29,6 +29,9 @@ import kotlin.math.floor
  * there and no more by its size: what was made from it is made once more. What a tile's copy and bytes are named by, and what that
  * relies on: [ElevationLooks.storedName]. A contour tile's look holds what the tile is to be sampled with too
  * ([options]), so that it is made at the zooms that were looked at: at any other there is nothing to find, and the tile is blank.
+ *
+ * T638: an area's note that its source has no tile ([HeldTile.noted], what [HeldTiles.find] gives where no copy has one) is held, so never
+ * [lacking] and never asked for, but it has no cells: the look goes on to the wider zooms under it, and the made tile is drawn from those.
  */
 class PickedElevation private constructor(private val tiles: LinkedHashMap<TileId, HeldTile?>, private val top: Set<TileId>, private val core: Set<TileId>, private val named: Map<TileId, String>, private val cuts: Map<TileId, PackBounds>, private val full: Set<TileId>, /** [HeldPicks.generation] as it was looked at. */ val generation: Long, /** What a contour tile over these is sampled with: the options its windows were planned by; null for any other look. */ val options: ContourTileOptions? = null) {
     /** A square or box of cells of [zoom] from ([x], [y]) on (global pixels); [halo] of them on each side are the neighbours' ground. */
@@ -42,8 +45,8 @@ class PickedElevation private constructor(private val tiles: LinkedHashMap<TileI
         d.digest().take(8).joinToString("") { "%02x".format(it) }
     }
 
-    /** An area holds one of the tiles. */
-    val areas: Boolean = tiles.values.any { isArea(it) }
+    /** An area holds one of the tiles, or noted that its source has none where a browsed one answers (T638). */
+    val areas: Boolean = tiles.values.any { isArea(it) || it?.how == HeldTile.How.BROWSED && it.insteadOf != null }
 
     /** A map holds one of the tiles. */
     val maps: Boolean = tiles.values.any { it?.ofMap == true }
@@ -114,7 +117,7 @@ class PickedElevation private constructor(private val tiles: LinkedHashMap<TileI
                             tiles[t] = h
                             if (h != null && (!h.clipped || whole(h))) full += t
                         }
-                        if (t !in full) all = false
+                        if (t !in full || tiles[t]?.noted == true) all = false // T638: nothing to read in a note
                         if (z == first) top += t
                     }
                     if (i == 0) forTiles(w, z, own = true) { core += it }
@@ -289,9 +292,11 @@ class PickedTile(
         asked = fetched
         read.clear()
         made = true
-        return DepthBlend(low, HeldTiles.MAX_DEM, has = { z, x, y -> from.has(z, x, y) || fetched(z, x, y) || open?.invoke(z, x, y) == true }, cut = if (from.hasCuts) from::cut else null) { z, x, y ->
+        // T638: a note has no cells. Made from what is held it is a gap, and the tiles beside it fade as at any; while the network is asked it is none, as before.
+        fun has(z: Int, x: Int, y: Int) = from.has(z, x, y) && (asks || from.at(z, x, y)?.noted != true)
+        return DepthBlend(low, HeldTiles.MAX_DEM, has = { z, x, y -> has(z, x, y) || fetched(z, x, y) || open?.invoke(z, x, y) == true }, cut = if (from.hasCuts) from::cut else null) { z, x, y ->
             val h = from.at(z, x, y)
-            if (h != null) read(h, from.nameAt(z, x, y)!!)
+            if (h != null) (if (h.noted) null else read(h, from.nameAt(z, x, y)!!))
             else if (fetched(z, x, y)) TileId(z, x, y).let { t -> if (t !in read) read[t] = fetch(z, x, y); read[t]?.cells } // once: every zoom of the surface sees the same
             else null
         }

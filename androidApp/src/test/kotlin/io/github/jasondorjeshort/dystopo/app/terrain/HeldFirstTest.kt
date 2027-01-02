@@ -78,12 +78,13 @@ class HeldFirstTest {
 
     private inner class Phone(
         val maps: List<OneMap>, val areas: List<Area>, browsed: Set<Triple<Int, Int, Int>> = emptySet(), val online: ElevationSource? = null, val byDepth: Boolean = false,
-        picks: ((BlockKey) -> HeldBlock)? = null, viewed: ElevationSource? = online,
+        picks: ((BlockKey) -> HeldBlock)? = null, viewed: ElevationSource? = online, notes: String? = null,
     ) {
         private val all = maps.map { it.holding } + areas.map { it.holding }
         private val cache = Holdings.Holding("cache", Holdings.Kind.CACHE, Holdings.Stored(0, 14), Holdings.Stored(0, 14), cells = { _, z, x, y -> Triple(z, x, y) in browsed })
         val held = HeldTiles(
             maps.map { it.holding }, { areas.map { it.holding } }, { cache }, { _, _ -> byteArrayOf(1) }, sourceSet = true,
+            readCopy = { copy, _, _, _, _ -> if (copy == "$notes/dem") null else byteArrayOf(1) }, stampOf = { copy, _, _, _, _ -> if (copy == "$notes/dem") null else "1" },
             picks = picks ?: { key -> Holdings.block(key, all) }, readMap = { _, _, _, _, _ -> byteArrayOf(1) },
         )
         val first = HeldFirst(held, maps.map { it.held }, areas.associate { it.holding.id to it.source }, viewed, byDepth, areasFrom = 8)
@@ -127,6 +128,19 @@ class HeldFirstTest {
         val (z, x, y) = tile(14)
         assertEquals(listOf("area:area"), Phone(emptyList(), listOf(half)).first(z, x, y).map { it.name })
         assertEquals(9f, Phone(emptyList(), listOf(half), online = net, byDepth = true).height(14))
+    }
+
+    /** T638: a kept trip whose source had no elevation lies over an area's or a map's ground. */
+    @Test
+    fun aTripsNotesHideNeitherAnAreasNorAMapsHeight() {
+        val trip = Area("trip", Float.NaN, 14, dateMs = 9)
+        val area = Phone(emptyList(), listOf(trip, Area("area", 2f, 14, dateMs = 1)), notes = "trip")
+        val map = Phone(listOf(OneMap("map", 1f, 14)), listOf(trip), notes = "trip")
+        fun point(p: Phone) = heldPoint(FoundTiles(p.held), p.first, p.maps.map { it.held }, lat, lon)
+        val want = (11..14).associate { z -> "z$z" to "door 2.0 1.0, views 2.0 1.0" } + ("point" to "z14 held 14, map:map")
+        assertEquals(want, (11..14).associate { z -> "z$z" to "door ${area.drawn(z)} ${map.drawn(z)}, views ${area.height(z)} ${map.height(z)}" } + ("point" to "z${point(area).zoom} held ${point(area).held}, ${point(map).map?.id}"))
+        // Only the note: nothing is held at the point, as before.
+        assertEquals(null, point(Phone(emptyList(), listOf(trip), notes = "trip")).zoom)
     }
 
     @Test
