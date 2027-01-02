@@ -29,8 +29,8 @@ enum class BlockState {
     MET,
 }
 
-/** T563: one block to ask of the source, to [depth], and why. */
-data class BlockNeed(val key: BlockKey, val depth: Int, val state: BlockState)
+/** T563: one block to ask of the source, to [depth], and why. T625: [byAge]: it is [BlockState.STALE] by its age alone; nothing says that the source has other data. */
+data class BlockNeed(val key: BlockKey, val depth: Int, val state: BlockState, val byAge: Boolean = false)
 
 /**
  * T563 (ADR 0089 item 7): what an act lets go: [blocks] (whole ones, or only lower levels), written down with the
@@ -161,29 +161,28 @@ class BlockPlan(
         val offer = offer(key)
         val all = copies(key)
         val to = if (offer == null) depth else depthOf(key, depth, offer.dataset, all)
-        return BlockNeed(key, to, stateOf(key, to, offer, all.filterNot { goes(it, offer?.dataset) }.map(clock::of)))
+        val (state, by) = stateOf(key, to, offer, all.filterNot { goes(it, offer?.dataset) }.map(clock::of))
+        return BlockNeed(key, to, state, byAge = by == Newer.AGE)
     }
 
     /** Whether [copy] was given up for one of [dataset], which is never given up for itself. */
     private fun goes(copy: BlockCopy, dataset: String?) = copy.dataset != dataset && givenUp(copy)
 
-    private fun stateOf(key: BlockKey, to: Int, offer: SourceOffer?, held: List<BlockCopy>): BlockState {
+    private fun stateOf(key: BlockKey, to: Int, offer: SourceOffer?, held: List<BlockCopy>): Pair<BlockState, Newer?> {
         // A mounted map is the user's own choice for its ground, whatever it is worth and whether its tiles are marked or not.
-        if (held.any { it.origin == BlockOrigin.PACK && it.completeTo(to) }) return BlockState.MET
-        val pick = BlockPick.pick(held, to)?.copy?.takeIf { it.completeTo(to) } ?: return BlockState.MISSING
-        if (offer == null || worse(key)?.let { stands(it, offer, key) } == true) return BlockState.MET
+        if (held.any { it.origin == BlockOrigin.PACK && it.completeTo(to) }) return BlockState.MET to null
+        val pick = BlockPick.pick(held, to)?.copy?.takeIf { it.completeTo(to) } ?: return BlockState.MISSING to null
+        if (offer == null || worse(key)?.let { stands(it, offer, key) } == true) return BlockState.MET to null
         // With the clock behind the app's build every date is later than the cause's: only what has one up to now was fetched since.
         val since = sinceMs != null && pick.fetchedAtMs >= sinceMs && (!clock.behind || pick.fetchedAtMs <= nowMs)
-        if (since && pick.dataset == offer.dataset) return BlockState.MET
+        if (since && pick.dataset == offer.dataset) return BlockState.MET to null
         // Asked only for what a commit would keep: a block to this depth, at the source's rank, or at the pick's where that is not known.
         val gives = sourceRank(key, held, offer, to)
         val coming = BlockCopy("", offer.dataset, to, gives ?: pick.rank, clock.of(offer.version), nowMs)
-        return when {
-            !wins(key, coming, held, to) -> BlockState.MET
-            gives != null && gives > pick.rank -> BlockState.BETTER
-            !since && !offer.nearby && !isProtected(key, pick) && newer(offer, pick, key) -> BlockState.STALE
-            else -> BlockState.MET
-        }
+        if (!wins(key, coming, held, to)) return BlockState.MET to null
+        if (gives != null && gives > pick.rank) return BlockState.BETTER to null
+        val by = if (since || offer.nearby || isProtected(key, pick)) null else newer(offer, pick, key)
+        return (if (by == null) BlockState.MET else BlockState.STALE) to by
     }
 
     /**
@@ -222,19 +221,22 @@ class BlockPlan(
     private fun stands(note: WorseNote, offer: SourceOffer, key: BlockKey): Boolean =
         note.dataset == offer.dataset && note.version == offer.version && (offer.version != BlockVersion() || !clock.isOld(note.atMs, key.layer.maxAgeMs))
 
+    /** T625: what says that the source's data is newer: its version, or only the age of what is here. */
+    private enum class Newer { VERSION, AGE }
+
     /**
      * Within one dataset the version it announces is never newer than itself; else a later data date is, or, where one has none,
-     * another name; without names the age decides. Names say nothing between two datasets: there it is the dates, else the age.
+     * another name; without names the age decides. Names say nothing between two datasets: there it is the dates, else the age. Null: it is not newer.
      */
-    private fun newer(offer: SourceOffer, copy: BlockCopy, key: BlockKey): Boolean {
+    private fun newer(offer: SourceOffer, copy: BlockCopy, key: BlockKey): Newer? {
         val name = offer.version.name?.takeIf { copy.dataset == offer.dataset && copy.version.name != null }
         val theirs = offer.version.dataMs?.takeUnless(clock::isAhead)
         val ours = copy.version.dataMs
         return when {
-            name != null && name == copy.version.name -> false
-            theirs != null && ours != null -> theirs > ours
-            name != null -> true
-            else -> clock.isOld(copy.fetchedAtMs, key.layer.maxAgeMs)
+            name != null && name == copy.version.name -> null
+            theirs != null && ours != null -> Newer.VERSION.takeIf { theirs > ours }
+            name != null -> Newer.VERSION
+            else -> Newer.AGE.takeIf { clock.isOld(copy.fetchedAtMs, key.layer.maxAgeMs) }
         }
     }
 

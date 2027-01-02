@@ -207,7 +207,7 @@ internal object MapFiles : FileAreas.Host {
         val by = Areas.idOf(new)
         Areas.mapGoes(a.box)
         val out = files.replace(id, by) {
-            val started = AreaLoop.start(new, Areas.get(id)?.name ?: a.name, null, contours = false, by = Asks.By.USER)
+            val started = AreaLoop.start(new, Areas.get(id)?.name ?: a.name, null, contours = false, by = Asks.By.USER, update = true)
             Areas.letGo(ReleaseLog.Kind.FILE, id) { all -> all.filter { it.id != id } }
             started
         }

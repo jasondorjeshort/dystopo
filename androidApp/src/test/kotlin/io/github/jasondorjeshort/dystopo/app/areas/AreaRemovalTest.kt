@@ -364,7 +364,7 @@ class AreaRemovalTest {
     /** T573a: whoever writes an entry down for himself gives it back at his end, however he ends, or nobody deletes before the next start. */
     @Test
     fun anEntryIsGivenBackHoweverItsCallerEnds() {
-        for ((of, file) in listOf("fun Areas.remove(" to "AreaRemoval", "fun Areas.reshape(" to "AreaEdit"))
+        for ((of, file) in listOf("fun Areas.remove(" to "AreaRemoval", "fun Areas.reshaped(" to "AreaEdit"))
             assertTrue("letGo?.let(AreaLoop::giveBack)" in File("src/main/kotlin/io/github/jasondorjeshort/dystopo/app/areas/$file.kt").readText().substringAfter(of).substringBefore("\n}").substringAfterLast("} finally {", ""), of)
     }
 

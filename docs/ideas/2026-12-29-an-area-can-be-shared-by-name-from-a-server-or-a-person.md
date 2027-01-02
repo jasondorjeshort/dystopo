@@ -1,7 +1,7 @@
 ---
 date: 2026-12-29
 kind: feature
-related: [2026-11-01-share-links-carry-the-map-options.md]
+related: [2026-11-01-share-links-carry-the-map-options.md, 2027-01-01-building-a-map-on-the-server-is-not-usable-yet.md]
 ---
 
 # An area can be shared: a named outline that a server or a person offers, downloaded as any area
@@ -26,10 +26,12 @@ the size shown first, as for an area drawn by hand.
 - What a changed or withdrawn area on the server does to the phones that took it.
 - A server with elevation or map data the public sources lack: the area must then come from that server, and say so.
 
+2027-01-01 (T634): `docs/design/proposals/0090-shared-areas.md` weighs the ways, reviewed by a critic twice. The owner answered its question 1 ("1a", a larger box).
+`docs/design/decisions/0090-a-shared-area-is-a-small-file.md` decides the file. Nothing is built.
+
 Plan:
-- A proposal and a critic first (`proposal` skill): it is a format and a server route that other phones will read.
-- Two steps. (1) The server keeps named areas and lists them; "From server" shows them, and a tap opens the area's sheet with its size.
-  The files in `/catalog` stay served for older apps. (2) "Share" on an area's row gives a link or a small file that opens the same sheet.
-- With (1) built, the catalogue's client and `PackDownloader` leave the app; until then T589 keeps them.
-- Verify: an area made on a server and one shared from a phone arrive on a second phone with the same name, outline and detail; a link
-  taken back answers no more; no share sends tiles, tracks or a position.
+- **Decided, to build (ADR 0090):** "Share" on an area's row gives a small file with the name, the outline and the detail; opening it opens the area editor. An area placed around a
+  point goes out as a larger box. First the spike that settles the file's ending and type, then the record, opening, sharing.
+- **Not decided, not to be built from this block:** the server's named areas under "From server" (the proposal's questions 3 to 5), a link (question 6), and whether "Share with a nearby phone" follows the same
+  rules (question 2). They wait for the owner's answers. Until the server's list is built, `GET /catalog`, its client and `PackDownloader` stay.
+- Verify: an area shared from a phone arrives on a second phone with the same name, detail and previewed outline; no share sends tiles, tracks or a position.

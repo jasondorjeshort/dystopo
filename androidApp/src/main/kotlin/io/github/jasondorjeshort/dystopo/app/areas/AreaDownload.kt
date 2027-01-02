@@ -181,10 +181,10 @@ object AreaDownload {
      * done. [tripId]: the trip it was made for; [byApp]: no tap of the user's, so it ends no
      * cancel's wait and brings no roads; [with]: it comes with the user's tap on that area and spends its grant. `download` in the answer: its job, which may be about to begin; `queued` and `behind`: it waits for that area,
      * or for the count of the map tiles. Refused by the budget or by the public host's cap it throws, and its row says why. [of]: the ask is that
-     * row's own, whatever id its area has (T573c).
+     * row's own, whatever id its area has (T573c). T625: [update]: as [AreaLoop.start] has it.
      */
-    fun start(area: AreaOfInterest, name: String? = null, tripId: String? = null, contours: Boolean = false, byApp: Boolean = false, with: String? = null, of: String? = null): Map<String, Any?> {
-        return AreaLoop.start(tiled(area), name, tripId, contours, if (byApp) Asks.By.APP else Asks.By.USER, with, of)
+    fun start(area: AreaOfInterest, name: String? = null, tripId: String? = null, contours: Boolean = false, byApp: Boolean = false, with: String? = null, of: String? = null, update: Boolean? = null): Map<String, Any?> {
+        return AreaLoop.start(tiled(area), name, tripId, contours, if (byApp) Asks.By.APP else Asks.By.USER, with, of, update)
     }
 
     /** T589: [a] as the loop downloads it: a box as the rectangle it is, any other shape unchanged. Pure, tested. */
@@ -194,7 +194,10 @@ object AreaDownload {
     }
 
     /** The same for an area on the list. */
-    fun startOrQueue(r: Areas.Record, byApp: Boolean = false, with: String? = null): Map<String, Any?> = start(r.area, r.name, r.tripId, byApp = byApp, with = with, of = r.id)
+    fun startOrQueue(r: Areas.Record, byApp: Boolean = false, with: String? = null, update: Boolean? = null): Map<String, Any?> = start(r.area, r.name, r.tripId, byApp = byApp, with = with, of = r.id, update = update)
+
+    /** T625: the row's Update, which renews also what is only old by age, whatever the area lacks besides. */
+    fun startUpdate(r: Areas.Record): Map<String, Any?> = startOrQueue(r, update = true)
 
     /** The user cancels the download of [id], or whichever is at work; false: there is none. */
     fun cancel(id: String? = null): Boolean = AreaLoop.cancel(id)
@@ -414,7 +417,7 @@ object AreaDownload {
     fun startRaise(id: String): Map<String, Any?> {
         val r = Areas.get(id) ?: throw NoSuchElementException("no area '$id'")
         check(r.raise != null) { "area ${r.name} has no raise of detail waiting" }
-        return start(r.area, r.name, r.tripId)
+        return start(r.area, r.name, r.tripId, update = false) // T625: the added detail alone
     }
     // end T386
 

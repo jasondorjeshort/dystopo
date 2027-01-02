@@ -76,8 +76,8 @@ if printf '%s\n' "$out" | grep -qE ': pending \(((https?|ssh|git|file)://|[A-Za-
 ```
 
 The report carries every line of both blocks and the two count lines. `m` is the number of `bad`
-rows, the entries the resolver did not read (`downstream.md`, what a printed line means); each
-counts under `not read` on both count lines.
+rows, each a list entry or a directory beside the workshop that the resolver did not read
+(`downstream.md`, what a printed line means); each counts under `not read` on both count lines.
 
 - `downstream-list: clones kept in <dir>` comes last, only when a project reached by URL has a
   pending idea: its checkout is `<dir>/<line>-<repo>` (`old<line>-<repo>` for a line of the old
