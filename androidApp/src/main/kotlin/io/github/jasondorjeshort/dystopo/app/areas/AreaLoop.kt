@@ -129,6 +129,9 @@ internal object AreaLoop {
         runCatching { DownloadWorker.handOver(app, trigger, r.name to r.estimateBytes) }.onFailure { Log.w(TAG, "the download chain could not be enqueued", it) }
     }
 
+    /** T625: [act] puts area [id] on the list and taps it at its end; till then it does not go on by itself ([Reconciler.beforeTap]). */
+    fun <T> beforeTap(id: String, act: () -> T): T = loop.beforeTap(id, act)
+
     /** The user cancels [id], or whichever area is at work; false: it is neither at work nor waiting for its turn. */
     fun cancel(id: String?): Boolean {
         val of = id ?: at ?: return false

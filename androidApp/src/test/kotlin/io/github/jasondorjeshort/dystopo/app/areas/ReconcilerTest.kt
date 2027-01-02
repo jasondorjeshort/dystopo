@@ -330,7 +330,7 @@ class ReconcilerTest {
 
         fun more(id: String, depth: Int) = change(id) { it.copy(id = "$id+", depth = depth, done = false) }
         /** T625: an edit of the shape: [by] squares wider. */
-        fun wider(id: String, by: Int) = change(id) { it.copy(wide = it.wide + by, done = false) }
+        fun wider(id: String, by: Int, resumes: Boolean = false) = change(id) { it.copy(wide = it.wide + by, done = false, resumes = resumes) }
         /** "Later": the detail beyond [depth] waits. */
         fun later(id: String, depth: Int) = change(id) { it.copy(held = depth) }
         fun unsettle(id: String) = change(id) { it.copy(settled = false) }
@@ -1117,6 +1117,29 @@ class ReconcilerTest {
             assertEquals(emptyList(), p.asks.all)
             assertTrue(p.loop.standing("a")!!.newer > 0, "what is old stays so")
         }
+    }
+
+    /** A Save puts the wider area on the list a while before its tap: a wake between the two does not begin it, so the tap's pass brings, and counts, all. */
+    @Test
+    fun aWakeBetweenASaveAndItsTapBeginsNothing() {
+        val p = phone(World()).also { it.w.fill(it, a) }
+        val w = p.w
+        fun widened() { w.requests.clear(); p.causes.clear(); p.ends.clear(); p.wider("a", 1, resumes = true) }
+        p.loop.beforeTap("a") {
+            widened()
+            p.rest()
+            assertEquals(listOf(0, 0), listOf(w.requests.size, p.ends.size), "before the tap")
+            p.tap("a")
+        }
+        p.rest()
+        assertEquals(listOf(Reconciler.Cause.TAP), p.causes)
+        assertEquals(w.requests.size, p.ends.single().fetched)
+        assertTrue(w.requests.isNotEmpty() && p.recs.single().done)
+        // Where its tap is refused, or something throws, it goes on by itself.
+        runCatching { p.loop.beforeTap("a") { widened(); error("refused") } }
+        p.queued!!.also { p.queued = null }.run()
+        assertEquals(listOf(Reconciler.Cause.RESUME), p.causes)
+        assertTrue(w.requests.isNotEmpty() && p.recs.single().done)
     }
 
     /** The grant ends the Save, and each Continue goes on in a new process. */

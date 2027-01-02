@@ -690,7 +690,8 @@ class EditShapeTest {
     /** Save, of a shape or of a detail alone: at its start, and again as the list is changed. */
     @Test
     fun saveAsksWhetherTheAreaMayChange() {
-        val save = body("AreaEdit", "fun Areas.reshape(")
+        assertTrue("AreaLoop.beforeTap(area.id) { reshaped(" in body("AreaEdit", "fun Areas.reshape("), "T625: the loop leaves the area to the tap")
+        val save = body("AreaEdit", "fun Areas.reshaped(")
         assertAsksFirst(save, "val e = editOf(")
         val made = save.substringAfter("rekey(")
         assertTrue(made.indexOf("check(!isReplacing(r.id)) { EDIT_REPLACING }") in 0 until made.indexOf("e.record("))

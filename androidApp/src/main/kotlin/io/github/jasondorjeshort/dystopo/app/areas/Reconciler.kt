@@ -387,6 +387,24 @@ internal class Reconciler(
         return true
     }
 
+    /** The areas whose tap is about to be stored ([beforeTap]). */
+    private val awaited: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /**
+     * T625: [act] puts area [id] on the list unfinished and then taps it, which takes a while between the two: until it is over the area does not go on by
+     * itself. Else a wake that falls between them fetched all of it without its tap, and the tap's own pass found nothing to do. Where no tap came of it, it goes
+     * on by itself afterwards, and so it does after a kill: this is kept in memory.
+     */
+    fun <T> beforeTap(id: String, act: () -> T): T {
+        awaited += id
+        try {
+            return act()
+        } finally {
+            awaited -= id
+            if (asks.of(id) == null) wake("no tap came")
+        }
+    }
+
     /**
      * The user cancels area [id], a download or the refresh of a finished one: written into its record at once, so that no kill brings it back;
      * where that fails it holds for this process. Nothing but a tap takes it back. For a removed area only the pass ends. The roads rows that
@@ -794,7 +812,7 @@ internal class Reconciler(
         val taps = open.filter { turns[it]?.waits != true }
         taps.minWithOrNull(compareBy({ stalls[it.area] ?: 0 }, { it.area !in under }))?.let { return Choice(s.areas.getValue(it.area), it, Cause.TAP) }
         if (src.public) return unsettled(s, src, passed)
-        s.listing.areas.filter { may(it) && !it.done && it.resumes && it.pinned && it.id !in cancels }.minWithOrNull(compareBy({ stalls[it.id] ?: 0 }, { it.want.createdAt }, { it.id }))?.let { return Choice(it, null, Cause.RESUME) }
+        s.listing.areas.filter { may(it) && !it.done && it.resumes && it.pinned && it.id !in cancels && it.id !in awaited }.minWithOrNull(compareBy({ stalls[it.id] ?: 0 }, { it.want.createdAt }, { it.id }))?.let { return Choice(it, null, Cause.RESUME) }
         val allowance = day.allowance()
         if (!allowance.automatic) return unsettled(s, src, passed)
         val own = s.listing.areas.filter { kept(it) && it.id !in passed && it.id !in refreshed }

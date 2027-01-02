@@ -312,7 +312,10 @@ private fun Areas.raisesInOneTap(e: AreaEdit): Boolean =
  * different. A download that cannot start is said on the row ([EDIT_SAVED]) and is no failure of the edit. [chunkDelayMs] slows the
  * deletes for a frame; [onSaved]: the list is saved, and what is left to do takes a while. Not on the UI thread, nor with a lock held.
  */
-internal fun Areas.reshape(id: String, area: AreaOfInterest, name: String, chunkDelayMs: Long = 0, onSaved: () -> Unit = {}): Map<String, Any?> {
+internal fun Areas.reshape(id: String, area: AreaOfInterest, name: String, chunkDelayMs: Long = 0, onSaved: () -> Unit = {}): Map<String, Any?> =
+    AreaLoop.beforeTap(area.id) { reshaped(id, area, name, chunkDelayMs, onSaved) } // T625: what is lacking comes by the tap at the end, not by itself before it
+
+private fun Areas.reshaped(id: String, area: AreaOfInterest, name: String, chunkDelayMs: Long, onSaved: () -> Unit): Map<String, Any?> {
     val t0 = System.currentTimeMillis()
     val r = get(id)?.takeIf { it.id == id } ?: throw NoSuchElementException(EDIT_GONE)
     editRefusal(r)?.let { throw IllegalStateException(it) }
