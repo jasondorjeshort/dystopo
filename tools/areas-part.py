@@ -896,6 +896,14 @@ def noted_problems(lines):
     return out
 
 
+def resumed_problems(r):
+    """T638: what is wrong with a download that went on right after the network came back. By what the area has then: a request that the change of network broke
+    is made again by the same run, and still counts in `failed`."""
+    if r["state"] == "done" and stands_whole(r["stands"]):
+        return []
+    return [f"the area: {r['state']}, failed {r['failed']}: {r['error']}; it stands {json.dumps(r['stands'])[:150]}"]
+
+
 def step_area_readers(ctx):
     """A route's card kept on the screen while tiles come under it. One area at Paradise and no map, offline: water and both end
     names on a route, the known height of a long press and of the scale bar, the summits of the public Skyline loop, each by its debug route; then the same with the phone's own map and no
@@ -904,6 +912,7 @@ def step_area_readers(ctx):
     restart; and of a printed sheet of the area while the map's own ground is on the screen. T638: the contour lines of the map under a
     trip kept from a server that has no tile there."""
     dev, bad, credits, readings, card, lines = ctx.dev, [], {}, {}, {}, {}
+    resumed = {}  # T638
     here = f"around={READERS[0]},{READERS[1]}&radiusM=4000&detail={DETAIL}&name=T567"
     track = row_open = None
 
@@ -1082,8 +1091,14 @@ def step_area_readers(ctx):
         credit("part-download", of=key)
         fx.network(dev, True)
         ctx.ready()
+        # T638: with what the phone said of its requests before and after (a tile's request that broke is named; the skips are a count)
+        said = lambda: {k: v for k, v in (ctx.ask("/online").get("fetcher") or {}).items() if k in ("errors", "backoffSkips", "fetches", "recentErrors")}
+        resumed["before"] = said()
         ctx.ask(f"/areas/{area}/retry", "POST", 120)
-        ctx.whole(area, "the area")
+        d = ctx.ended(area, "the download of the area", 900, 1.0)
+        resumed.update({k: d.get(k) for k in ("state", "fetched", "failed", "error")}, after=said(), stands=ctx.stands(area))
+        if resumed_problems(resumed):
+            raise RuntimeError(resumed_problems(resumed)[0] + ctx.lacked(area))
         ctx.ask("/online/cache/clear", "POST", 300)  # only what the area holds
         fx.network(dev, False)
         dev.restart()  # no tile fetched in this process: the credit has nothing but the copies to go by
@@ -1126,7 +1141,7 @@ def step_area_readers(ctx):
             except Exception as e:
                 bad.append(f"{what} not put back: {type(e).__name__}: {e}"[:200])
     bad += credit_problems(credits)
-    return {"readings": readings, "credits": credits, "card": card, "lines": lines, "error": "; ".join(bad) or None, "ok": not bad}
+    return {"readings": readings, "credits": credits, "card": card, "resumed": resumed, "lines": lines, "error": "; ".join(bad) or None, "ok": not bad}
 # end T567
 
 
