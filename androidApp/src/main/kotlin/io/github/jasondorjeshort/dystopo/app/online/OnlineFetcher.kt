@@ -283,7 +283,7 @@ sealed class Fetch {
  *
  * - Short timeouts and at most [maxInFlight] requests at once; concurrent requests for one tile share a fetch.
  * - A negative cache per source: a 404 is remembered for [missingTtlMs], any other failure of one tile for
- *   [failureTtlMs]. When a source cannot be reached at all every lookup skips it for a backoff period
+ *   [failureTtlMs] (T628: but not a block's request whose connection broke off). When a source cannot be reached at all every lookup skips it for a backoff period
  *   (5 s doubling to 60 s), so a dead server or no network does not stall each tile on a timeout. T628: one failed
  *   connect does not do that to a source that answered for a tile within the last [FRESH_MS] (a weak link), a second in a row does.
  * - T74, content versions: a source's `GET /version` names what each route's tiles depend on (`dem`, `osm`,
