@@ -27,8 +27,8 @@ decides.
    owner has already settled what the options rest on. Each option says which of its behaviours
    would be a user setting and why (ADR 0044).
 3. Add the proposal to `docs/design/proposals/README.md`.
-4. Set Status to `under review`. Launch a critic (the most capable model) with `brief-critic.md`
-   filled in. The critic writes `NNNN-critic-review.md` beside the proposal.
+4. Set Status to `under review`. Launch a critic (Opus-class with `effort: high`; Fable for a choice
+   that is hard to reverse: a language, a UI toolkit, data storage) with `brief-critic.md` filled in. The critic writes `NNNN-critic-review.md` beside the proposal.
 5. Revise. In "Critic's objections and responses", number every objection, give the response, and
    state the resolution (accepted, accepted with change, rejected because). Correct factual errors in
    the body in place. Do not delete rejected options; they are the record.

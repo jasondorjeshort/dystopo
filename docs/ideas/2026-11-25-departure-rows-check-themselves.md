@@ -27,6 +27,8 @@ says which recorded departures are stale.
 - Rows that name a part of a file (a harness case, a policy block): the check can only say the file differs.
 - Whether this is the base's (`ownership.js`) or stays a project script.
 
+Came up again: 2027-01-01, coordinator (claude-opus-5-6), the update to a2de03f: `.claude/skills/proposal/template.md` had differed from the base with no row, found only by an agent's reading; the row was added the same day.
+
 Plan: one pass, a project script, so no base-owned file changes and no new departure row: the table is this
 project's (ADR 0038), and the base can take the script later through its queue. `node tools/departure-check.js` reads
 the `Hatchery base:` line and the `## Departures` table of `docs/design/decisions/0038-adopted-from-hatchery-after-t121.md`

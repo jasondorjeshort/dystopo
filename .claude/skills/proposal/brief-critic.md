@@ -1,4 +1,4 @@
-# Brief for the critic (fill in and send as the Agent prompt; most capable model)
+# Brief for the critic (fill in and send as the Agent prompt; model and effort: `SKILL.md`, step 4)
 
 Review proposal `docs/design/proposals/NNNN-<title>.md` of the Dystopo project. Read `CLAUDE.md`, the
 proposal, and the files it cites (PLANNING sections, ADRs, code), in that order.
