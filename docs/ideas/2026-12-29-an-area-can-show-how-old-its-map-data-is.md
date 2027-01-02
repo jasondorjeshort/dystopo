@@ -1,7 +1,6 @@
 ---
 date: 2026-12-29
 kind: feature
-related: [2026-12-29-an-edit-of-the-shape-renews-map-tiles-old-by-age.md]
 ---
 
 # An area can show how old its map data is, by its oldest tile

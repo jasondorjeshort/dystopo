@@ -4532,9 +4532,113 @@ def step_asks(ctx):
     return {**r, "error": "; ".join(bad) or None, "ok": not bad}
 # end T573c
 
+# T625
+OLD_SIZE = 2_000  # the bytes of a map tile: the taps go by the tiles, 85 of a z11 square
+OLD_SQUARES, OLD_WIDER = (6, 5), 13  # the z11 squares, east by north, whose tiles are made old in one tap; how many north once widened: two taps, and three with the old ones
+OLD_AT, OLD_VIEW = (46.55, -121.70), (46.55, -121.70, 5.9)  # the middle of its southern side, south of the public Rainier; the camera that has the wider one above the card
+OLD_SAID = re.compile(r"so it takes about (\d+) taps\. ")
+
+
+def old_problems(o):
+    """An area of the public source whose map tiles are only old by age, widened, and then updated ([edit_old])."""
+    bad, shown = [], o["shown"]
+    if not o["aged"] or not o["newer"]["before"]:
+        bad.append(f"{o['aged']} blocks made old, and {o['newer']['before']} are")
+    if not o["said"] or o["said"] < 2 or taps_for(shown["downloadMapTiles"] + o["held"], o["size"]) <= o["said"]:
+        bad.append(f"{o['said']} taps said for {shown['downloadMapTiles']} tiles beside {o['held']}: it proves nothing about the old ones")
+    if shown["renewsTiles"] or shown["renewsLine"]:
+        bad.append(f"the card says {shown['renewsLine']!r}, {shown['renewsTiles']} tiles")
+    if len(o["taps"]) != o["said"]:
+        bad.append(f"{o['said']} taps said and {len(o['taps'])} used: {o['taps']}")
+    if o["again"]:
+        bad.append(f"{o['again']} tiles asked for that were on the phone")
+    if o["state"] != "Update available" or not o["newer"]["after"]:
+        bad.append(f"after them the row says {o['state']!r}, and {o['newer']['after']} blocks are old")
+    u = o["update"]
+    if u["lacks"] or u["newer"] or u["state"] != "Saved":
+        bad.append(f"the update: {json.dumps(u)}")
+    return ["old tiles: " + b for b in bad]
+
+
+def squares_ring(at, east, north):
+    """A rectangle's corners (lat, lon) inside the outer ones of [east] by [north] z11 squares, the southernmost row through [at], which is in the middle
+    from west to east: north-west, north-east, south-east, south-west."""
+    n = 1 << 11
+    x = math.floor((at[1] + 180) / 360 * n) - east // 2
+    y = math.floor((1 - math.asinh(math.tan(math.radians(at[0]))) / math.pi) / 2 * n)
+    p = lambda px, py: (round(math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * py / n)))), 6), round(px / n * 360 - 180, 6))
+    west, far, top, foot = x + 0.3, x + east - 0.3, y - north + 1.3, y + 0.7
+    return [p(west, top), p(far, top), p(far, foot), p(west, foot)]
+
+
+def edit_old(ctx, frames):
+    """T625: a rectangle around the public Rainier from the stand-in of the public source, whose map tiles are then made old; they have no version. Its
+    northern corners dragged on, it asks for the new ground alone, in as many taps as the card said, Save and Continue; Update then asks for the old ones."""
+    newer = lambda area: ctx.ask(f"/areas/cells?id={urllib.parse.quote(area)}", timeout=120)["standing"]["newer"]
+    act = lambda area, action: ctx.ask(f"/areas/rows/action?id=area:{area}&action={urllib.parse.quote(action)}", "POST", 120)
+    ctx.clear()
+    with StandIn(ctx, OLD_SIZE) as at:
+        ring = ";".join("%s,%s" % p for p in squares_ring(OLD_AT, *OLD_SQUARES))
+        q = f"ring={urllib.parse.quote(ring)}&minZoom=8&maxZoom=14&demMaxZoom=8&name=T625%20old"  # the stand-in has no elevation to give
+        area = ctx.ask("/areas/download?parts=before&made=1&state=partial&" + q, "POST", 120)["id"]
+        ctx.ask(f"/areas/{area}/retry", "POST", 120)
+        ctx.whole(area, "the area whose tiles get old")
+        row_built(ctx, area)
+        aged = ctx.ask(f"/areas/fixture/older?id={urllib.parse.quote(area)}&blocks=1000&version=none", "POST", 300)["blocks"]
+        o = {"size": at.made.size, "aged": len(aged), "newer": {"before": newer(area)}}
+        act(area, "Edit shape")
+        j = ctx.ask("/areas/picker?wait=60000", timeout=120)
+        had = on_phone(ctx)
+        o["held"] = len(had)
+        ctx.ask(f"/camera?lat={OLD_VIEW[0]}&lon={OLD_VIEW[1]}&zoom={OLD_VIEW[2]}", "POST")
+        ctx.still()
+        corners = j["drawing"]["ring"]
+        top = squares_ring(OLD_AT, OLD_SQUARES[0], OLD_WIDER)[:2]
+        for i in sorted(range(len(corners)), key=lambda i: -corners[i][0])[:2]:
+            to = min(top, key=lambda p: abs(p[1] - corners[i][1]))
+            j = ctx.ask(f"/areas/draw/touch?op=drag&index={i}&to={to[0]},{to[1]}&wait=60000", "POST", 120)
+        ctx.still()
+        frames.append(ctx.window("edit-old-widened"))
+        said = OLD_SAID.search(j["tapsLine"] or "")
+        o.update(said=int(said[1]) if said else None, tapsLine=j["tapsLine"], shown={k: j["editing"].get(k) for k in ("downloadTiles", "downloadMapTiles", "downloadBytes", "renewsTiles", "renewsLine")})
+        at.log(clear=True)
+        area = ctx.ask("/areas/picker/download", "POST", 600)["id"]
+        at.settled(area)
+        got = at.asked()
+        o.update(taps=[got["asked"]], again=len(got["tiles"] & had), rowBetween=row_of(ctx, area), state=row_built(ctx, area))
+        ctx.ask(f"/areas/ui?show=true&detail=area:{area}", "POST")
+        time.sleep(1.5)
+        frames.append(ctx.window("edit-old-continue"))
+        while "Continue" in row_of(ctx, area)["actions"] and len(o["taps"]) < 5:  # not [continued]: with its old tiles the finished row never says "Saved"
+            have = on_phone(ctx)
+            at.log(clear=True)
+            act(area, "Continue")
+            at.settled(area)
+            got = at.asked()
+            o.update(taps=o["taps"] + [got["asked"]], again=o["again"] + len(got["tiles"] & have), state=row_built(ctx, area))
+        time.sleep(1.5)
+        frames.append(ctx.window("edit-old-saved"))
+        ctx.ask("/packs/ui?show=false", "POST")
+        o["newer"]["after"] = newer(area)
+        o["row"] = row_of(ctx, area)
+        at.log(clear=True)
+        act(area, "Update")
+        at.settled(area)
+        # the blocks made old: z11 with the zooms under it, and the overview's single tiles
+        old = {"/".join(k.split("/")[1:]) for k in aged}
+
+        def was_aged(t):
+            z, x, y = map(int, t.split("/"))
+            d = max(z - 11, 0)
+            return f"{z - d}/{x >> d}/{y >> d}" in old
+        asked = at.asked()["tiles"]
+        o["update"] = {"asked": len(asked), "lacks": len([t for t in had if was_aged(t) and t not in asked]), "newer": newer(area), "state": row_built(ctx, area), "actions": row_of(ctx, area)["actions"]}
+    ctx.clear()
+    return o
+# end T625
+
 # T575
 EDIT_OFF = 0.10  # how far the line shown before Save may be from what came and went
-EDIT_OVER = 0.25  # how far above what came the bytes shown for a download may be: 160 kB for each elevation tile, where these have some 135 to 175
 # T619: circles of 5 km, widened to twice their size: where, and how far the bytes shown may be from those that come. Mount Rainier; the North Slope plain; and
 # Bonneville, whose circle holds salt flats and widens into the hills beside them, which its own tiles cannot tell (BONNEVILLE).
 EDIT_AT = {"steep": (46.853, -121.76, 0.20), "flat": (69.95, -149.20, 0.20), "hills beside": (40.75, -113.87, 0.25)}
@@ -4780,7 +4884,7 @@ def edit_shape_problems(r):
         bad.append("grown: nothing came")
     elif abs(grown["came"] - grown["shown"]["downloadTiles"]) > EDIT_OFF * grown["came"]:
         bad.append(f"grown: {grown['shown']['downloadTiles']} tiles shown and {grown['came']} came")
-    if not (1 - EDIT_OFF) * grown["cameBytes"] <= grown["shown"]["downloadBytes"] <= (1 + EDIT_OVER) * grown["cameBytes"]:
+    if off(grown["shown"]["downloadBytes"], grown["cameBytes"]):
         bad.append(f"grown: {grown['shown']['downloadBytes']} bytes shown and {grown['cameBytes']} came")
     if off(grown["stored"], grown["cameBytes"] - grown["freedBytes"]):
         bad.append(f"grown: Storage counts {grown['stored']} bytes more, and {grown['cameBytes']} came")
@@ -4810,13 +4914,14 @@ def edit_shape_problems(r):
         bad.append(f"refused: {json.dumps(r['refused'])[:200]}")
     for name, x in r["sizes"].items():
         bad += sizes_problems(name, x)
-    return bad + (guard_problems(r["guard"]) if "guard" in r else [])
+    return bad + (guard_problems(r["guard"]) if "guard" in r else []) + (old_problems(r["old"]) if "old" in r else [])
 
 
 def step_edit_shape(ctx):
     """T575: an area at Mount Rainier edited as its row's Edit shape does: a corner taken into the next square by the card's point controls and
     back again, then Less detail, each saved and compared with the line shown before; an edit undone; a trip's corridor refused. T619: then
-    the sizes shown of a steep and a flat area that are widened ([edit_sizes]), and one that the budget stops ([edit_guard]). Outside Mount Rainier the map
+    the sizes shown of a steep and a flat area that are widened ([edit_sizes]), and one that the budget stops ([edit_guard]). T625: one whose
+    tiles are only old by age ([edit_old]). Outside Mount Rainier the map
     tiles are made ones, all of one size ([FlatMap]): the North Slope and Bonneville test the price of the elevation, and of the map only the count."""
     r = {"frames": []}
     ctx.only()
@@ -4903,6 +5008,7 @@ def step_edit_shape(ctx):
         ctx.ask(f"/areas/{line}", "DELETE", 120)
         ctx.ask("/packs/ui?show=false", "POST")
     r["sizes"] = edit_sizes(ctx, r["frames"], r)
+    r["old"] = edit_old(ctx, r["frames"])  # T625
     bad = edit_shape_problems(r)
     return {**r, "error": "; ".join(bad) or None, "ok": not bad}
 # end T575

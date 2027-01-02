@@ -295,7 +295,7 @@ internal fun Areas.editCost(e: AreaEdit): EditCost {
     val cache = OnlineService.get(app).cache
     if (e.fetches || !e.old.blocksOnly) cache.awaitReady("an edit of an area")
     val ask = AreaAsk.of(e.area)
-    val downloads = if (e.fetches && OnlineService.get(app).fetcher != null) areaFetch(AreaLoop.asked(ask), AreaLoop.cost(ask, instead = e.old.id)) else null
+    val downloads = if (e.fetches && OnlineService.get(app).fetcher != null) areaFetch(AreaLoop.asked(ask), AreaLoop.cost(ask, instead = e.old.id, update = false)) else null
     val before = all()
     val after = afterEdit(before, e.old.id, e.record(e.old, e.old.name, raise = false))
     val gone = releaseList.letsGo(before, after, e.old.id, ReleaseLog.Kind.SHAPE)
@@ -305,14 +305,17 @@ internal fun Areas.editCost(e: AreaEdit): EditCost {
 
 /** T575: what the public map source allows of added detail in one download, which cannot come in parts ([LoopTaps]). */
 private fun Areas.raisesInOneTap(e: AreaEdit): Boolean =
-    OnlineService.get(app).fetcher?.server != DirectSources.SERVER || !AreaLimit.overDirectCap(AreaLoop.cost(AreaAsk.of(e.area), instead = e.old.id).mapTiles)
+    OnlineService.get(app).fetcher?.server != DirectSources.SERVER || !AreaLimit.overDirectCap(AreaLoop.cost(AreaAsk.of(e.area), instead = e.old.id, update = false).mapTiles)
 
 /**
  * T575: the area [id] becomes [area] with the name [name]. The list is saved first; thrown out of here with [NOTHING_CHANGED] nothing is
  * different. A download that cannot start is said on the row ([EDIT_SAVED]) and is no failure of the edit. [chunkDelayMs] slows the
  * deletes for a frame; [onSaved]: the list is saved, and what is left to do takes a while. Not on the UI thread, nor with a lock held.
  */
-internal fun Areas.reshape(id: String, area: AreaOfInterest, name: String, chunkDelayMs: Long = 0, onSaved: () -> Unit = {}): Map<String, Any?> {
+internal fun Areas.reshape(id: String, area: AreaOfInterest, name: String, chunkDelayMs: Long = 0, onSaved: () -> Unit = {}): Map<String, Any?> =
+    AreaLoop.beforeTap(area.id) { reshaped(id, area, name, chunkDelayMs, onSaved) } // T625: what is lacking comes by the tap at the end, not by itself before it
+
+private fun Areas.reshaped(id: String, area: AreaOfInterest, name: String, chunkDelayMs: Long, onSaved: () -> Unit): Map<String, Any?> {
     val t0 = System.currentTimeMillis()
     val r = get(id)?.takeIf { it.id == id } ?: throw NoSuchElementException(EDIT_GONE)
     editRefusal(r)?.let { throw IllegalStateException(it) }
@@ -425,9 +428,9 @@ internal fun Areas.editCount(id: String, area: AreaOfInterest): EditCount {
     return EditCount(area, e.changed, c, refusal, e.fetches && down == null, down?.takeIf { public }?.let { tapsCardLine(it.vectorTiles, it.vectorBytes) }, heldRows(held), e.id)
 }
 
-/** The tap that Save is. What refuses it stands on the row, which offers Continue (or Start); the edit is saved all the same, and [saved] says so. */
+/** The tap that Save is: of the new ground alone, and not of tiles here that are only old by age (T625). What refuses it stands on the row, which offers Continue (or Start); the edit is saved all the same, and [saved] says so. */
 private fun begin(r: Areas.Record, contours: Boolean, saved: String?): Map<String, Any?> = try {
-    linkedMapOf("started" to true, "start" to AreaLoop.start(r.area, r.name, null, contours, Asks.By.USER, of = r.id))
+    linkedMapOf("started" to true, "start" to AreaLoop.start(r.area, r.name, null, contours, Asks.By.USER, of = r.id, update = false))
 } catch (x: IllegalStateException) {
     val why = startRefused(x.message, saved, raise = r.raise != null)
     Areas.update(r.id) { it.copy(error = why, autoResume = (it.autoResume ?: AutoResume()).let { a -> a.copy(stopped = a.stopped ?: AutoResume.STOP_CAP) }) }

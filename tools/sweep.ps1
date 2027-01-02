@@ -465,7 +465,7 @@ $areasSteps = [ordered]@{
     'grant' = @{ s = 318; from = 'T573c, red runs that went to the end' }
     'unfinished' = @{ s = 263; from = 'T573a' }
     'asks' = @{ s = 116; from = 'T573c' }
-    'edit-shape' = @{ s = 350; from = 'T619: one area with three edits, three widened, one that the budget stops' }
+    'edit-shape' = @{ s = 640; from = 'T625, 640 s on a PC with other work' }
     'list-states' = @{ s = 420; from = 'est: T576, four downloads, removals and frames' }
     'list-opens' = @{ s = 420; from = 'T618: 409 s; 20,572 blocks made up, four openings and a slow download' }
     'whole-blocks' = @{ s = 640; from = 'T620: 512 and 634 s, 1,183 with the PC at 90% load; 34,089 blocks made up, six starts, two counts, asks under a slow download' }

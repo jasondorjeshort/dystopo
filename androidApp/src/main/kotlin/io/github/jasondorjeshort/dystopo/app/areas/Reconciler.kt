@@ -160,6 +160,10 @@ internal interface LoopDay {
  * keep the rest from coming. A source that refused all it was asked for an area, [STALL_TILES] tiles or more of both layers together, three runs in a row, holds back
  * all that is still due of it there: the number of requests to a host that says no does not grow with the area.
  *
+ * **What a tap renews** (T625): tiles whose source names a newer version, always. Those that are only old by age ([BlockNeed.byAge]), and of which nobody knows whether the
+ * source has others, only where the tap was an Update's or the area lacked nothing at it ([Asks.Tap.update]): a Save in Edit shape and its Continue bring the new
+ * ground alone, and a new area takes the old tiles of its ground as they are.
+ *
  * **A cancel** is in the area's record and stays, over a new day, the app's next opening and a restart, until the user taps the area
  * (Download, Update, Continue, Retry, a change of detail that is started) or it gets another record (another shape or detail).
  *
@@ -364,14 +368,15 @@ internal class Reconciler(
      * The user asks for area [id], or the app does ([by]). A user's tap takes an earlier cancel back, in the record too and before it is stored:
      * a kill between the two leaves an area that is not cancelled, and a later cancel is never undone. False: it could not be stored, and nothing
      * happens. [with]: it comes with the tap on that area and spends its grant ([Asks.tap]). What a cancel or a Remove of an area ended of the
-     * rows its tap had brought, the next tap on it takes back, and so does another area's that brings the row.
+     * rows its tap had brought, the next tap on it takes back, and so does another area's that brings the row. T625: [update]: whether it renews what is only old by
+     * age; null: as an Update that is not done yet, or where the area lacks nothing now.
      */
-    fun tap(id: String, by: Asks.By = Asks.By.USER, with: String? = null): Boolean {
+    fun tap(id: String, by: Asks.By = Asks.By.USER, with: String? = null, update: Boolean? = null): Boolean {
         val back = (if (by == Asks.By.USER) listOf(id) + asks.endedBy(id) else if (with != null && asks.hasEnded(id)) listOf(id) else emptyList())
         val was = ArrayList<String>()
         try {
             for (x in back) if (areas.setCancelled(x, false)) was += x
-            asks.tap(id, by, with)
+            asks.tap(id, by, with, update ?: (asks.isUpdating(id) || lacksNothing(id)))
         } catch (e: IOException) {
             for (x in was) runCatching { areas.setCancelled(x, true) }
             return false
@@ -380,6 +385,24 @@ internal class Reconciler(
         sets()?.ownAsked(id)?.let { own -> ledger.clear(id) { own.depth(it) != null } }
         wake("tap", if (by == Asks.By.USER) Waker.USER else Waker.OTHER)
         return true
+    }
+
+    /** The areas whose tap is about to be stored ([beforeTap]). */
+    private val awaited: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /**
+     * T625: [act] puts area [id] on the list unfinished and then taps it, which takes a while between the two: until it is over the area does not go on by
+     * itself. Else a wake that falls between them fetched all of it without its tap, and the tap's own pass found nothing to do. Where no tap came of it, it goes
+     * on by itself afterwards, and so it does after a kill: this is kept in memory.
+     */
+    fun <T> beforeTap(id: String, act: () -> T): T {
+        awaited += id
+        try {
+            return act()
+        } finally {
+            awaited -= id
+            if (asks.of(id) == null) wake("no tap came")
+        }
     }
 
     /**
@@ -391,6 +414,15 @@ internal class Reconciler(
         stop(id)
         end(id)
         wake("cancel")
+    }
+
+    /** T625: whether the blocks of area [id] are all here, whatever their age, but for tiles that it does not reach with its own shape. */
+    private fun lacksNothing(id: String): Boolean {
+        val s = sets() ?: return false
+        val ground = OwnGround(s.areas[id]?.asked ?: return false)
+        val src = source()
+        val plan = plan(s, { null })
+        return s.ownAsked(id).walk().all { (key, depth) -> plan.needTo(key, depth).let { it.state != BlockState.MISSING || src != null && atEdge(it, src.copyOf(key.layer), ground) } }
     }
 
     private fun stop(id: String) {
@@ -502,7 +534,9 @@ internal class Reconciler(
             all.count - lacking(o.dataset + o.version.name?.let { "@$it" }.orEmpty(), n.key, n.depth).count { (z, x, y) -> all.has(BlockTiles.index(n.key, z, x, y)) }
         } ?: 0
         val ground = a.asked?.let(::OwnGround)
-        return AreaStanding.of(s.ownAsked(id), plan, ::there, { isHeldBack(it, plan.offer(it)) }, ground = { ground!!.tiles(it.key, it.depth) }, known = { offers.isNotEmpty() }, speaks = a.done && a.pinned && !a.gated && a.settled, size = store::sizeOf, kept = { isKept(it, plan.offer(it)) })
+        return AreaStanding.of(s.ownAsked(id), plan, ::there, { isHeldBack(it, plan.offer(it)) }, ground = { ground!!.tiles(it.key, it.depth) }, known = { offers.isNotEmpty() }, speaks = a.done && a.pinned && !a.gated && a.settled, size = store::sizeOf, kept = { isKept(it, plan.offer(it)) },
+            // T625: what the tap under way renews, or the next one would: a finished area's is an Update.
+            renews = asks.of(id)?.update ?: if (a.done || asks.isUpdating(id)) true else null)
     }
 
     /** The blocks [id] asks for, with how each stands; empty where [standing] is null. */
@@ -551,9 +585,10 @@ internal class Reconciler(
      * What a pass over all that [ask] wants would bring now, whether or not such an area is on the list: each block as deep as anyone who asks
      * wants it, as the pass fetches it. The bytes of the older blocks that go are theirs; those that come go by the size of the tiles that the blocks have
      * of this ground already ([TileSizes], T619). It looks at every block: not for a thread that draws.
-     * T575: [instead]: it takes the place of that area, which asks for nothing then.
+     * T575: [instead]: it takes the place of that area, which asks for nothing then. T625: [update]: whether the pass renews what is only old by age ([tap]);
+     * null: where nothing is lacking.
      */
-    fun cost(ask: AreaAsk, instead: String? = null): LoopApp.Cost {
+    fun cost(ask: AreaAsk, instead: String? = null, update: Boolean? = null): LoopApp.Cost {
         val src = source() ?: return LoopApp.Cost(0L)
         val offers = offersOf(src)
         val own = asked(ask)
@@ -565,6 +600,9 @@ internal class Reconciler(
             wanted?.plus(own) ?: own, 0L, now(), ::copies, { offers[it.layer] }, worse = { k -> offers[k.layer]?.let { ledger.worse(k, it.dataset) } },
             asked = asked?.plus(own) ?: own, builtMs = builtMs, givenUp = givenUp,
         )
+        val ground = OwnGround(ask)
+        val needs = own.walk().mapNotNull { (key, _) -> plan.need(key) }.toList()
+        val renewsOld = update ?: needs.none { it.state == BlockState.MISSING && !atEdge(it, src.copyOf(it.key.layer), ground) }
         val estimates = BlockLayer.entries.associateWith { 0L }.toMutableMap()
         val sizes = TileSizes.Held()
         var replaces = 0L
@@ -572,10 +610,11 @@ internal class Reconciler(
         var mapTiles = 0L
         var tiles = 0L
         var ofMaps = 0L
-        for ((key, _) in own.walk()) {
-            val n = plan.need(key) ?: continue
+        for (n in needs) {
+            val key = n.key
             if (n.state != BlockState.MISSING) store.sizeOf(n, sizes)
             if (n.state == BlockState.STALE && isKept(key, offers[key.layer])) continue // T583b
+            if (n.byAge && !renewsOld) continue // T625
             if (n.state == BlockState.MET) {
                 if (maps(key).any { it.completeTo(n.depth) } && store.copies(key).none { it.copy.completeTo(n.depth) }) ofMaps += lacking(src.copyOf(key.layer), key, n.depth).size
                 continue
@@ -672,7 +711,7 @@ internal class Reconciler(
         }
         try { pace?.ended(area, end) } finally { areas.ended(area, end) } // T583a: the job of a pass ends with it
         // After the record: killed between the two, the tap finds nothing to fetch and goes at the next start. One made meanwhile stays.
-        if (tap != null && end.reason == Reason.DONE && end.left == 0 && end.edges == 0) asks.drop(area.id, tap)
+        if (tap != null && end.reason == Reason.DONE && end.left == 0 && end.edges == 0) asks.drop(area.id, tap, done = end.heldBack == 0)
         val rests = end.reason in setOf(Reason.PAUSED, Reason.NETWORK, Reason.FULL, Reason.DISK, Reason.UNREADABLE)
         if (rests) refreshed -= area.id // goes on at the next wake
         if (end.reason == Reason.NETWORK) stalls[area.id] = ++stallCount else if (end.reason != Reason.PAUSED) stalls -= area.id
@@ -773,7 +812,7 @@ internal class Reconciler(
         val taps = open.filter { turns[it]?.waits != true }
         taps.minWithOrNull(compareBy({ stalls[it.area] ?: 0 }, { it.area !in under }))?.let { return Choice(s.areas.getValue(it.area), it, Cause.TAP) }
         if (src.public) return unsettled(s, src, passed)
-        s.listing.areas.filter { may(it) && !it.done && it.resumes && it.pinned && it.id !in cancels }.minWithOrNull(compareBy({ stalls[it.id] ?: 0 }, { it.want.createdAt }, { it.id }))?.let { return Choice(it, null, Cause.RESUME) }
+        s.listing.areas.filter { may(it) && !it.done && it.resumes && it.pinned && it.id !in cancels && it.id !in awaited }.minWithOrNull(compareBy({ stalls[it.id] ?: 0 }, { it.want.createdAt }, { it.id }))?.let { return Choice(it, null, Cause.RESUME) }
         val allowance = day.allowance()
         if (!allowance.automatic) return unsettled(s, src, passed)
         val own = s.listing.areas.filter { kept(it) && it.id !in passed && it.id !in refreshed }
@@ -1030,8 +1069,8 @@ internal class Reconciler(
         /** What there is to renew of the overview above, last of all. */
         private fun above(): List<BlockNeed> = if (cause != Cause.TAP && !auto) emptyList() else goesOn()?.let { olderAbove(it, area.id, planNow(it)) }.orEmpty().filter(::isDue)
 
-        /** Whether this pass sees to [n]. */
-        private fun isDue(n: BlockNeed) = n.state != BlockState.MET && (n.state != BlockState.STALE || cause != Cause.RESUME && n.key !in spared)
+        /** Whether this pass sees to [n]. T625: what is only old by age it leaves, unless the tap was an Update's. */
+        private fun isDue(n: BlockNeed) = n.state != BlockState.MET && (n.state != BlockState.STALE || cause != Cause.RESUME && n.key !in spared && (tap == null || tap.update || !n.byAge))
 
         /** T583b: [through] with the server's listing asked for first. What it is still working out is looked at last, and waited for so often at most. */
         private fun compared(todo: List<BlockNeed>) {

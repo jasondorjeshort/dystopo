@@ -109,7 +109,7 @@ internal class LoopRecordsTest {
 
         /** While what it takes is counted, and nobody holds the list. */
         var counting: () -> Unit = {}
-        override fun cost(r: Areas.Record) = cost.also { counting() }
+        override fun cost(r: Areas.Record, update: Boolean?) = cost.also { counting() }
         override fun held(r: Areas.Record) = held.also { count() }
         override fun versions() = mapOf("home" to mapOf("osm" to version))
         override fun versionChanges() = changes

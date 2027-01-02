@@ -329,6 +329,8 @@ class ReconcilerTest {
         }
 
         fun more(id: String, depth: Int) = change(id) { it.copy(id = "$id+", depth = depth, done = false) }
+        /** T625: an edit of the shape: [by] squares wider. */
+        fun wider(id: String, by: Int, resumes: Boolean = false) = change(id) { it.copy(wide = it.wide + by, done = false, resumes = resumes) }
         /** "Later": the detail beyond [depth] waits. */
         fun later(id: String, depth: Int) = change(id) { it.copy(held = depth) }
         fun unsettle(id: String) = change(id) { it.copy(settled = false) }
@@ -1077,6 +1079,168 @@ class ReconcilerTest {
         assertEquals(said, taps)
         assertEquals(0L, left())
     }
+
+    // ---- T625: tiles that are only old by age ----
+
+    /** [r], whole, of a source that names no versions, and 40 days later: its map tiles are old by age alone. Large tiles make a tap's grant small. */
+    private fun aged(r: Rec, public: Boolean = true, large: Boolean = false): Phone {
+        val w = World().apply { map = ""; dem = ""; this.public = public; if (public) schema = MapSchema.PUBLIC; if (large) tileBytes = 100_000 }
+        val p = phone(w, r)
+        for (n in 1..20) if (!p.recs.single().done) { p.tap("a"); p.rest(); p.spentGoes() }
+        assertTrue(p.recs.single().done)
+        w.clock += 40 * day
+        w.requests.clear()
+        p.ends.clear()
+        assertTrue(p.loop.standing("a")!!.newer > 0)
+        return p
+    }
+
+    /** As [LoopRecords.ended]: a tap that has spent its grant goes. */
+    private fun Phone.spentGoes() { if (ends.lastOrNull()?.reason == Reconciler.Reason.GRANT) for (t in asks.all) asks.drop(t.area, t) }
+
+    private fun osmOf(r: Rec) = tilesOf(asked(r)).filterTo(HashSet()) { it.startsWith("osm") }
+
+    @Test
+    fun aWiderAreaAsksForItsNewGroundAlone() {
+        for (public in listOf(true, false)) {
+            val p = aged(a.copy(depth = 14), public)
+            val w = p.w
+            val had = tilesOf(keptBy(p.recs)).toSet()
+            p.wider("a", 1)
+            val said = p.loop.cost(p.recs.single().kept)
+            p.tap("a")
+            p.rest()
+            assertEquals(emptyList(), plain(w.requests).filter { it in had }, "public $public: nothing that was here")
+            assertEquals(osmOf(p.recs.single()) - had, plain(w.requests).filterTo(HashSet()) { it.startsWith("osm") })
+            assertEquals(listOf(w.requests.size.toLong(), 0L), listOf(said.tiles, said.renews), "what was said before")
+            assertTrue(p.recs.single().done)
+            assertEquals(emptyList(), p.asks.all)
+            assertTrue(p.loop.standing("a")!!.newer > 0, "what is old stays so")
+        }
+    }
+
+    /** A Save puts the wider area on the list a while before its tap: a wake between the two does not begin it, so the tap's pass brings, and counts, all. */
+    @Test
+    fun aWakeBetweenASaveAndItsTapBeginsNothing() {
+        val p = phone(World()).also { it.w.fill(it, a) }
+        val w = p.w
+        fun widened() { w.requests.clear(); p.causes.clear(); p.ends.clear(); p.wider("a", 1, resumes = true) }
+        p.loop.beforeTap("a") {
+            widened()
+            p.rest()
+            assertEquals(listOf(0, 0), listOf(w.requests.size, p.ends.size), "before the tap")
+            p.tap("a")
+        }
+        p.rest()
+        assertEquals(listOf(Reconciler.Cause.TAP), p.causes)
+        assertEquals(w.requests.size, p.ends.single().fetched)
+        assertTrue(w.requests.isNotEmpty() && p.recs.single().done)
+        // Where its tap is refused, or something throws, it goes on by itself.
+        runCatching { p.loop.beforeTap("a") { widened(); error("refused") } }
+        p.queued!!.also { p.queued = null }.run()
+        assertEquals(listOf(Reconciler.Cause.RESUME), p.causes)
+        assertTrue(w.requests.isNotEmpty() && p.recs.single().done)
+    }
+
+    /** The grant ends the Save, and each Continue goes on in a new process. */
+    @Test
+    fun aWiderAreaContinuedAsksForItsNewGroundAlone() {
+        var p = aged(a.copy(depth = 14, wide = 1.05, dem = false), large = true)
+        val w = p.w
+        val had = osmOf(p.recs.single())
+        p.wider("a", 3)
+        val new = osmOf(p.recs.single()) - had
+        val cost = p.loop.cost(p.recs.single().kept)
+        assertEquals(listOf(new.size.toLong(), 0L), listOf(cost.mapTiles, cost.renews))
+        var taps = 0
+        while (!p.recs.single().done && taps < 20) {
+            p.tap("a")
+            taps++
+            p = Phone(p.at, w) // killed right after the tap
+            p.rest()
+            p.spentGoes()
+            p = Phone(p.at, w)
+            assertEquals(emptyList(), plain(w.requests).filter { it in had }, "tap $taps")
+            assertEquals(new.size - plain(w.requests).toSet().size.toLong(), p.loop.standing("a")!!.mapLeft.let { if (p.recs.single().done) 0L else it }, "tap $taps: what the row counts its taps by")
+        }
+        assertEquals(new, plain(w.requests).toSet())
+        assertTrue(taps >= 2, "$taps taps")
+        assertEquals(AreaLimit.taps(cost.mapTiles, new.size * 100_004L).count, taps)
+    }
+
+    @Test
+    fun aNewAreaTakesTheOldTilesOfItsGroundAsTheyAre() {
+        val p = aged(a)
+        val had = tilesOf(keptBy(p.recs)).toSet()
+        p.add(a.copy(id = "n", wide = 1.05))
+        p.tap("n")
+        p.rest()
+        assertTrue(p.w.requests.isNotEmpty())
+        assertEquals(emptyList(), plain(p.w.requests).filter { it in had })
+        assertTrue(p.recs.all { it.done })
+    }
+    /** An Update's tap says so: what is old comes, and what the area lacks. Its grant ends it, a kill comes between, and Continue, which says nothing, brings the rest. */
+    @Test
+    fun anUpdateThatRanOutOfItsTapRenewsTheRestAtTheNext() {
+        for (wider in listOf(false, true)) { // finished, or with new ground that the first tap does not get done either
+            var p = aged(a.copy(depth = 14, wide = 1.05, dem = false).let { if (wider) it else it.copy(wide = 5.05) }, large = true)
+            val w = p.w
+            if (wider) p.wider("a", 3)
+            val all = osmOf(p.recs.single())
+            val cost = p.loop.cost(p.recs.single().kept, update = true)
+            assertEquals(all.size.toLong(), cost.mapTiles)
+            var taps = 0
+            while ((taps == 0 || p.asks.isUpdating("a")) && taps < 20) {
+                assertTrue(p.loop.tap("a", update = if (taps == 0) true else null))
+                taps++
+                p = Phone(p.at, w)
+                p.rest()
+                p.spentGoes()
+                p = Phone(p.at, w)
+                val rest = p.loop.standing("a")!!
+                val over = rest.mapLeft - (all.size - plain(w.requests).toSet().size) // an older block counts whole until all of its new tiles are here
+                assertTrue(over in 0L until 2 * 85, "wider $wider, tap $taps: the next taps are counted by ${rest.mapLeft}, $over more than are left")
+            }
+            assertEquals(all, plain(w.requests).toSet(), "wider $wider")
+            assertEquals(0, p.loop.standing("a")!!.newer)
+            assertTrue(taps >= 2, "$taps taps")
+            // The old block that a tap ends in is begun again by the next: its first tiles are then older than that tap.
+            val twice = w.requests.size - w.requests.toSet().size
+            assertTrue(twice < taps * 85, "wider $wider: $twice of ${all.size} tiles twice in $taps taps")
+            assertEquals(AreaLimit.taps(cost.mapTiles + twice, (all.size + twice) * 100_004L).count, taps)
+            assertTrue(p.recs.single().done)
+        }
+    }
+
+    /** A tap that says nothing, on an area that has all its ground, is as an Update's; so is the tap of a file written before taps said it. */
+    @Test
+    fun aTapOnAnAreaThatLacksNothingRenews() {
+        val p = aged(a)
+        val cost = p.loop.cost(p.recs.single().kept)
+        assertEquals(osmOf(a).size.toLong(), cost.renews)
+        assertEquals(0L, p.loop.cost(p.recs.single().kept, update = false).tiles)
+        p.tap("a")
+        assertTrue(p.asks.of("a")!!.update)
+        p.rest()
+        assertEquals(osmOf(a), plain(p.w.requests).toSet())
+        assertEquals(0, p.loop.standing("a")!!.newer)
+    }
+
+    /** What the source names a newer version of comes with a Save too, or the area would be of two versions. */
+    @Test
+    fun aWiderAreaRenewsWhatTheSourceNamesNewer() {
+        val w = World()
+        val p = phone(w, a)
+        w.fill(p, a)
+        w.map = "20990101_000000_pt"
+        w.requests.clear()
+        p.wider("a", 1)
+        assertTrue(p.loop.cost(p.recs.single().kept, update = false).renews > 0)
+        assertTrue(p.loop.tap("a", update = false))
+        p.rest()
+        assertEquals(osmOf(p.recs.single()), plain(w.requests).filterTo(HashSet()) { it.startsWith("osm") })
+    }
+    // end T625
 
     // ---- Failures ----
 
